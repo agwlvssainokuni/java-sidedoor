@@ -48,6 +48,9 @@ import org.springframework.core.MethodParameter;
 import org.springframework.util.ReflectionUtils;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonIdentityInfo;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.ObjectIdGenerators;
 
 @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class ValueConverterTest {
@@ -64,6 +67,9 @@ class ValueConverterTest {
             @Nullable LocalDateTime dateTime, @Nullable LocalTime time, @Nullable OffsetDateTime offset,
             @Nullable String string, @Nullable Object object, @Nullable Character character, @Nullable DayOfWeek day,
             @Nullable List<LocalDate> dates, @JsonFormat(pattern = "yyyy/MM/dd") @Nullable LocalDate formatted) {
+    }
+
+    record Properties(Map<String, Object> properties) {
     }
 
     interface Repository<T> {
@@ -128,6 +134,14 @@ class ValueConverterTest {
         abstract Map<String, List<Long>> longListMap();
 
         abstract Map<Integer, String> integerKeyMap();
+
+        abstract Map<String, Object> stringKeyMap();
+
+        abstract Properties properties();
+
+        abstract Order order();
+
+        abstract IdentifiedHolder identifiedHolder();
 
         abstract Optional<Dto> optionalDto();
 
@@ -415,6 +429,91 @@ class ValueConverterTest {
         assertThat(convert(dto, "dto")).isSameAs(dto);
         List<Dto> list = new ArrayList<>(List.of(dto));
         assertThat(convert(list, "dtoList")).isSameAs(list);
+    }
+
+    interface Party {
+    }
+
+    /** JPA のエンティティのように、直列化すると失敗し、また、直列化では写せない項目を持つクラス。 */
+    static class Member implements Party {
+
+        @JsonIgnore
+        public final String secret = "s";
+
+        public Object getLazy() {
+            throw new IllegalStateException("lazy");
+        }
+    }
+
+    record Order(@Nullable Member member, @Nullable Party party, @Nullable Object object, List<Party> parties) {
+    }
+
+    @Test
+    void 項目に入れた変換先の型のインスタンスはそのまま渡す() {
+        Member member = new Member();
+        Order order = (Order) convert(
+                Map.of("member", member, "party", member, "object", member, "parties", List.of(member)), "order");
+        assertThat(order.member()).isSameAs(member);
+        assertThat(order.party()).isSameAs(member);
+        assertThat(order.object()).isSameAs(member);
+        assertThat(order.parties()).containsExactly(member);
+    }
+
+    /** 双方向の関連を JSON にするための、よくある書き方。 */
+    @JsonIdentityInfo(generator = ObjectIdGenerators.PropertyGenerator.class, property = "id")
+    static class Identified {
+
+        public long id = 1;
+
+        public List<Identified> links = List.of(this);
+    }
+
+    record IdentifiedHolder(Identified one, List<Identified> list) {
+    }
+
+    @Test
+    void 識別子で参照を表すクラスのインスタンスもそのまま渡す() {
+        Identified identified = new Identified();
+        IdentifiedHolder holder = (IdentifiedHolder) convert(
+                Map.of("one", identified, "list", List.of(identified)), "identifiedHolder");
+        assertThat(holder.one()).isSameAs(identified);
+        assertThat(holder.list()).containsExactly(identified);
+        IdentifiedHolder created = (IdentifiedHolder) convert(
+                Map.of("one", Map.of("id", 2, "links", List.of()), "list", List.of(2)), "identifiedHolder");
+        assertThat(created.one().id).isEqualTo(2);
+        assertThat(created.list()).containsExactly(created.one());
+    }
+
+    /** 変換先の型のインスタンスでなければ、項目の名前を合わせて作り直す。 */
+    @Test
+    void 項目に入れた別の型のオブジェクトは変換先の型へ変換する() {
+        record Source(int val, String name) {
+        }
+        Source source = new Source(1, "a");
+        Dto dto = new Dto(1L, "a");
+        assertThat(convert(source, "dto")).isEqualTo(dto);
+        assertThat(convert(List.of(source), "dtoList")).isEqualTo(List.of(dto));
+        assertThat(convert(source, "stringKeyMap")).isEqualTo(Map.of("val", 1, "name", "a"));
+        assertThat(convert(Map.of("dto", source, "list", List.of(source, dto)), "nested"))
+                .isEqualTo(new Nested(dto, List.of(dto, dto), null, null, null));
+        assertThat(convert(Map.of("properties", source), "properties"))
+                .isEqualTo(new Properties(Map.of("val", 1, "name", "a")));
+        // 文字列や数値の項目に、toString などで黙って変わった値が入らないようにする。
+        assertThatExceptionOfType(ValueConversionException.class)
+                .isThrownBy(() -> convert(Map.of("name", source), "dto"));
+        assertThatExceptionOfType(ValueConversionException.class)
+                .isThrownBy(() -> convert(Map.of("val", source), "dto"));
+    }
+
+    @Test
+    void 変換できないときのメッセージに解決した型の名前を含める() {
+        assertThatExceptionOfType(ValueConversionException.class)
+                .isThrownBy(() -> converter.convert(Map.of("vall", 1), parameter(DtoRepository.class, "save", 0)))
+                .withMessageContaining("を " + Dto.class.getName() + " に変換できません");
+        assertThatExceptionOfType(ValueConversionException.class)
+                .isThrownBy(() -> converter.convert(List.of(Map.of("vall", 1)),
+                        parameter(DtoRepository.class, "saveAll", 0)))
+                .withMessageContaining("を java.lang.Iterable<" + Dto.class.getName() + "> に変換できません");
     }
 
     @Test

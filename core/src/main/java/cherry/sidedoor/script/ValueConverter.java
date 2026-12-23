@@ -28,6 +28,7 @@ import org.springframework.core.convert.TypeDescriptor;
 import org.springframework.util.ClassUtils;
 
 import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JacksonModule;
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.cfg.CoercionAction;
 import tools.jackson.databind.cfg.CoercionInputShape;
@@ -45,10 +46,17 @@ public class ValueConverter {
     private final JsonMapper jsonMapper;
 
     public ValueConverter(@Nullable ClassLoader classLoader) {
+        // 先に加えたモジュールほど、読み書きの処理の外側になる。
+        JacksonModule scalars = new StrictScalarModule(conversionService);
+        JsonMapper copyingMapper = jsonMapper(classLoader, scalars);
+        this.jsonMapper = jsonMapper(classLoader, new JavaObjectModule(copyingMapper), scalars);
+    }
+
+    private static JsonMapper jsonMapper(@Nullable ClassLoader classLoader, JacksonModule... modules) {
         // 書き間違いに気付けるよう、未知の項目と空文字はエラーにする。
-        this.jsonMapper = JsonMapper.builder()
+        return JsonMapper.builder()
                 .findAndAddModules(classLoader)
-                .addModule(new StrictScalarModule(conversionService))
+                .addModules(modules)
                 .withCoercionConfigDefaults(
                         config -> config.setCoercion(CoercionInputShape.EmptyString, CoercionAction.Fail))
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
@@ -85,15 +93,24 @@ public class ValueConverter {
                 failure = e;
             }
         }
+        String typeName = type.toString();
         try {
-            return jsonMapper.convertValue(value, javaType(type, jsonMapper.getTypeFactory(), 0));
+            JavaType javaType = javaType(type, jsonMapper.getTypeFactory(), 0);
+            typeName = typeName(javaType);
+            return jsonMapper.convertValue(value, javaType);
         } catch (RuntimeException | StackOverflowError e) {
             if (failure != null) {
                 e.addSuppressed(failure);
             }
             throw new ValueConversionException(
-                    "%s の値を %s に変換できません: %s".formatted(value.getClass().getTypeName(), type, e.getMessage()), e);
+                    "%s の値を %s に変換できません: %s".formatted(value.getClass().getTypeName(), typeName, e.getMessage()),
+                    e);
         }
+    }
+
+    /** メッセージに使う型の名前。{@link ResolvableType} の文字列表現では、型変数が {@code ?} になる。 */
+    private static String typeName(JavaType type) {
+        return type.isArrayType() ? typeName(type.getContentType()) + "[]" : type.toCanonical();
     }
 
     private static boolean isContainer(Object value) {
