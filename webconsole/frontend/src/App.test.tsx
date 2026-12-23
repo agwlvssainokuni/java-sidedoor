@@ -1,0 +1,240 @@
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { App } from './App'
+
+const SS = 'cherry.sidedoor.demo.SampleService'
+const M2 = 'toBeInvoked2(java.lang.Long,java.lang.Long)'
+
+interface Call { method: string; path: string; params: URLSearchParams; body?: any }
+let calls: Call[]
+let stubs: { className: string; method: string; script: string }[]
+let invokeHandler: (body: any) => Response | Promise<Response>
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+function installFetch() {
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const u = new URL(url, 'http://x')
+    const call: Call = {
+      method: init?.method ?? 'GET',
+      path: u.pathname.replace('/sidedoor/v1', ''),
+      params: u.searchParams,
+      body: init?.body ? JSON.parse(init.body as string) : undefined,
+    }
+    calls.push(call)
+    const cn = u.searchParams.get('className')
+    switch (`${call.method} ${call.path}`) {
+      case 'GET /beans':
+        if (!cn) return json(200, { beans: [{ beanName: 'sampleService', className: SS }] })
+        return cn === SS
+          ? json(200, { beans: [{ beanName: 'sampleService', className: SS }] })
+          : json(404, { code: 'CLASS_NOT_FOUND', message: `not found: ${cn}` })
+      case 'GET /methods':
+        return cn === SS
+          ? json(200, { methods: [
+              { method: 'toBeInvoked0()', shortMethod: 'toBeInvoked0()', returnType: 'void', declaringClass: SS },
+              { method: M2, shortMethod: 'toBeInvoked2(Long,Long)', returnType: 'java.lang.Long', declaringClass: SS },
+            ] })
+          : json(404, { code: 'CLASS_NOT_FOUND', message: `not found: ${cn}` })
+      case 'GET /stubs':
+        return json(200, { stubs })
+      case 'DELETE /stubs': {
+        const n = stubs.length
+        stubs = []
+        return json(200, { removed: n })
+      }
+      case 'GET /stub': {
+        const s = stubs.find((x) => x.className === cn && x.method === u.searchParams.get('method'))
+        return s ? json(200, s) : json(404, { code: 'STUB_NOT_FOUND', message: 'none' })
+      }
+      case 'PUT /stub': {
+        const s = { className: cn!, method: u.searchParams.get('method')!, script: call.body.script }
+        stubs = [...stubs.filter((x) => x.method !== s.method), s]
+        return json(200, s)
+      }
+      case 'DELETE /stub': {
+        const before = stubs.length
+        stubs = stubs.filter((x) => !(x.className === cn && x.method === u.searchParams.get('method')))
+        return json(200, { removed: before - stubs.length })
+      }
+      case 'POST /invocations':
+        return invokeHandler(call.body)
+    }
+    return json(404, { code: 'X', message: call.path })
+  }))
+}
+
+const returned = (text: string) =>
+  json(200, { outcome: 'RETURNED', className: SS, method: M2, type: 'java.lang.Long', value: 1, text })
+
+beforeEach(() => {
+  calls = []
+  stubs = []
+  invokeHandler = () => returned('7')
+  installFetch()
+})
+afterEach(() => vi.unstubAllGlobals())
+
+async function selectTarget(user: ReturnType<typeof userEvent.setup>) {
+  await user.type(screen.getByLabelText('クラス'), SS)
+  await user.tab() // blur で確定
+  await waitFor(() => expect(screen.getByRole('option', { name: /toBeInvoked2/ })).toBeInTheDocument())
+  await user.selectOptions(screen.getByLabelText('メソッド'), M2)
+}
+
+describe('App', () => {
+  it('対象が揃うまで実行できず、揃えば正規の method を送る(Bean は自動なら送らない)', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    const run = screen.getByRole('button', { name: '実行' })
+    expect(run).toBeDisabled()
+    await selectTarget(user)
+    expect(run).toBeEnabled()
+    await user.click(run)
+    const region = screen.getByRole('region', { name: '結果' })
+    await within(region).findByText('7')
+    const body = calls.find((c) => c.path === '/invocations')!.body
+    expect(body).toEqual({ className: SS, method: M2 })
+  })
+
+  it('Bean を選ぶと beanName を送り、結果は text を表示する', async () => {
+    const user = userEvent.setup()
+    invokeHandler = () => returned('9007199254740993')
+    render(<App />)
+    await selectTarget(user)
+    await user.selectOptions(screen.getByLabelText('Bean'), 'sampleService')
+    await user.click(screen.getByRole('button', { name: '実行' }))
+    await within(screen.getByRole('region', { name: '結果' })).findByText('9007199254740993')
+    expect(calls.find((c) => c.path === '/invocations')!.body.beanName).toBe('sampleService')
+  })
+
+  it('CLASS_NOT_FOUND を入力欄の近くに表示し、クラスを変えると選択を消す', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await selectTarget(user)
+    const input = screen.getByLabelText('クラス')
+    await user.clear(input)
+    await user.type(input, 'no.Such')
+    await user.tab()
+    expect(await screen.findByText(/CLASS_NOT_FOUND/)).toBeInTheDocument()
+    expect(screen.getByLabelText('メソッド')).toHaveValue('')
+    expect(screen.getByRole('button', { name: '実行' })).toBeDisabled()
+  })
+
+  it('通信中は二重に送信せず、例外・エラーを区別して表示する', async () => {
+    const user = userEvent.setup()
+    let release!: () => void
+    invokeHandler = () =>
+      new Promise((resolve) => {
+        release = () =>
+          resolve(json(200, { outcome: 'THREW', className: SS, method: M2, exception: { type: 'java.lang.IllegalStateException', message: 'boom', stackTrace: ['a.B.c(B.java:1)'], cause: { type: 'java.io.IOException', message: 'disk' } } }))
+      })
+    render(<App />)
+    await selectTarget(user)
+    await user.click(screen.getByRole('button', { name: '実行' }))
+    expect(screen.getByRole('button', { name: '実行' })).toBeDisabled()
+    await user.keyboard('{Control>}{Enter}{/Control}')
+    release()
+    const region = screen.getByRole('region', { name: '結果' })
+    await within(region).findByText('java.lang.IllegalStateException')
+    expect(within(region).getByText('java.io.IOException')).toBeInTheDocument()
+    expect(within(region).getByText(/スタックトレース/)).toBeInTheDocument()
+    expect(calls.filter((c) => c.path === '/invocations')).toHaveLength(1)
+
+    invokeHandler = () => json(422, { code: 'SCRIPT_ERROR', message: 'bad syntax' })
+    await user.click(screen.getByRole('button', { name: '実行' }))
+    await within(region).findByText('bad syntax')
+    expect(within(region).getByText('SCRIPT_ERROR')).toBeInTheDocument()
+  })
+
+  it('JSON でない応答と 401 を区別する', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await selectTarget(user)
+    invokeHandler = () => new Response('<html>x</html>', { status: 200, headers: { 'Content-Type': 'text/html' } })
+    await user.click(screen.getByRole('button', { name: '実行' }))
+    const region = screen.getByRole('region', { name: '結果' })
+    await within(region).findByText(/JSON ではない応答/)
+    invokeHandler = () => new Response('', { status: 401 })
+    await user.click(screen.getByRole('button', { name: '実行' }))
+    await within(region).findByText(/認証が必要です/)
+  })
+
+  it('スタブ一覧から選ぶと対象とスクリプトに反映し、スタブのタブを開く', async () => {
+    const user = userEvent.setup()
+    stubs = [{ className: SS, method: M2, script: '9999' }]
+    render(<App />)
+    const list = screen.getByRole('region', { name: 'スタブ一覧' })
+    await user.click(await within(list).findByRole("button", { name: /^toBeInvoked2/ }))
+    // 候補の取得を待たずに method が確定している
+    expect(screen.getByLabelText('メソッド')).toHaveValue(M2)
+    expect(screen.getByLabelText('クラス')).toHaveValue(SS)
+    expect(screen.getByRole('tab', { name: 'スタブ' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('textbox', { name: '戻り値のスクリプト' })).toHaveTextContent('9999')
+    // 取得後も選択は保たれる
+    await waitFor(() => expect(screen.getByRole('option', { name: /toBeInvoked2\(Long,Long\)/ })).toBeInTheDocument())
+    expect(screen.getByLabelText('メソッド')).toHaveValue(M2)
+  })
+
+  it('登録・解除の結果を表示し、一覧を更新する。全解除は画面内で確認する', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await selectTarget(user)
+    await user.click(screen.getByRole('tab', { name: 'スタブ' }))
+    await user.click(within(screen.getByRole('tabpanel')).getByRole('textbox', { name: '戻り値のスクリプト' }))
+    await user.keyboard('42')
+    await user.click(screen.getByRole('button', { name: '登録' }))
+    expect(await screen.findByText('登録しました。')).toBeInTheDocument()
+    const list = screen.getByRole('region', { name: 'スタブ一覧' })
+    expect(await within(list).findByText('toBeInvoked2(Long,Long)')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '解除' }))
+    expect(await screen.findByText('解除しました。')).toBeInTheDocument()
+    await waitFor(() => expect(within(list).getByText('登録済みのスタブはありません。')).toBeInTheDocument())
+
+    stubs = [{ className: SS, method: M2, script: '1' }]
+    await user.click(within(list).getByRole('button', { name: '再読込み' }))
+    await user.click(await within(list).findByRole('button', { name: '全解除' }))
+    expect(stubs).toHaveLength(1) // 確認するまでは解除しない
+    await user.click(within(list).getByRole('button', { name: 'すべて解除する' }))
+    await waitFor(() => expect(stubs).toHaveLength(0))
+  })
+
+  it('登録済みの対象を選んでも、編集中のスクリプトを黙って上書きしない', async () => {
+    const user = userEvent.setup()
+    stubs = [{ className: SS, method: M2, script: '9999' }]
+    render(<App />)
+    await user.click(screen.getByRole('tab', { name: 'スタブ' }))
+    await user.click(screen.getByRole('textbox', { name: '戻り値のスクリプト' }))
+    await user.keyboard('1+1')
+    await selectTarget(user)
+    expect(await screen.findByText('エディタの内容と異なります。')).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: '戻り値のスクリプト' })).toHaveTextContent('1+1')
+    await user.click(screen.getByRole('button', { name: 'エディタへ読み込む' }))
+    expect(screen.getByRole('textbox', { name: '戻り値のスクリプト' })).toHaveTextContent('9999')
+  })
+
+  it('履歴に残り、選ぶと反映され、消去できる', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await selectTarget(user)
+    await user.click(screen.getByRole('textbox', { name: '引数のスクリプト' }))
+    await user.keyboard('[[1, 2]')
+    await user.click(screen.getByRole('button', { name: '実行' }))
+    const history = screen.getByRole('region', { name: '履歴' })
+    await within(history).findByText('toBeInvoked2(Long,Long)')
+    expect(JSON.parse(localStorage.getItem('sidedoor.history')!)).toHaveLength(1)
+    await user.click(within(history).getByRole('button', { name: '履歴を消去' }))
+    expect(within(history).getByText('呼出しの履歴はありません。')).toBeInTheDocument()
+  })
+
+  it('タブは矢印キーで切り替えられる', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    screen.getByRole('tab', { name: '呼出し' }).focus()
+    await user.keyboard('{ArrowRight}')
+    expect(screen.getByRole('tab', { name: 'スタブ' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'スタブ' })).toHaveFocus()
+  })
+})

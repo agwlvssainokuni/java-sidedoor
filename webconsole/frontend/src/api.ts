@@ -1,0 +1,131 @@
+import type {
+  ApiError,
+  ApiResult,
+  BeanInfo,
+  InvokeResponse,
+  MethodInfo,
+  StubInfo,
+} from './types'
+
+const BASE = '/sidedoor/v1'
+
+function isApiError(v: unknown): v is ApiError {
+  return (
+    typeof v === 'object' &&
+    v !== null &&
+    typeof (v as ApiError).code === 'string' &&
+    typeof (v as ApiError).message === 'string'
+  )
+}
+
+/** 応答を種類ごとの結果に分ける。例外は投げない。 */
+async function request<T>(
+  path: string,
+  init: { method?: string; body?: unknown; signal?: AbortSignal } = {},
+): Promise<ApiResult<T>> {
+  let res: Response
+  let text: string
+  try {
+    res = await fetch(BASE + path, {
+      method: init.method ?? 'GET',
+      headers:
+        init.body === undefined
+          ? { Accept: 'application/json' }
+          : { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      signal: init.signal,
+    })
+    text = await res.text()
+  } catch (e) {
+    if (init.signal?.aborted || (e instanceof DOMException && e.name === 'AbortError')) {
+      return { ok: false, failure: { type: 'aborted' } }
+    }
+    return {
+      ok: false,
+      failure: { type: 'network', message: e instanceof Error ? e.message : String(e) },
+    }
+  }
+
+  let json: unknown
+  let parsed = false
+  try {
+    json = JSON.parse(text)
+    parsed = true
+  } catch {
+    // JSON でない応答は下で扱う。
+  }
+
+  if (res.status === 401) {
+    return {
+      ok: false,
+      failure: { type: 'unauthorized', status: 401, error: parsed && isApiError(json) ? json : undefined },
+    }
+  }
+  if (!parsed) {
+    return {
+      ok: false,
+      failure: { type: 'not-json', status: res.status, snippet: text.slice(0, 300) },
+    }
+  }
+  if (!res.ok) {
+    const error: ApiError = isApiError(json)
+      ? json
+      : { code: 'UNKNOWN', message: `想定外の応答です(HTTP ${res.status})` }
+    return { ok: false, failure: { type: 'http', status: res.status, error } }
+  }
+  return { ok: true, data: json as T }
+}
+
+function query(params: Record<string, string | undefined>): string {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined) q.set(k, v)
+  }
+  const s = q.toString()
+  return s ? `?${s}` : ''
+}
+
+export async function fetchBeans(className?: string, signal?: AbortSignal) {
+  const r = await request<{ beans: BeanInfo[] }>('/beans' + query({ className }), { signal })
+  return r.ok ? { ok: true as const, data: r.data.beans ?? [] } : r
+}
+
+export async function fetchMethods(className: string, signal?: AbortSignal) {
+  const r = await request<{ methods: MethodInfo[] }>('/methods' + query({ className }), { signal })
+  return r.ok ? { ok: true as const, data: r.data.methods ?? [] } : r
+}
+
+export function invoke(
+  body: { className: string; method: string; beanName?: string; script?: string },
+  signal?: AbortSignal,
+) {
+  return request<InvokeResponse>('/invocations', { method: 'POST', body, signal })
+}
+
+export async function fetchStubs(signal?: AbortSignal) {
+  const r = await request<{ stubs: StubInfo[] }>('/stubs', { signal })
+  return r.ok ? { ok: true as const, data: r.data.stubs ?? [] } : r
+}
+
+export function fetchStub(className: string, method: string, signal?: AbortSignal) {
+  return request<StubInfo>('/stub' + query({ className, method }), { signal })
+}
+
+export function putStub(className: string, method: string, script: string, signal?: AbortSignal) {
+  return request<StubInfo>('/stub' + query({ className, method }), {
+    method: 'PUT',
+    body: { script },
+    signal,
+  })
+}
+
+export function deleteStub(className: string, method: string, signal?: AbortSignal) {
+  return request<{ removed: number }>('/stub' + query({ className, method }), {
+    method: 'DELETE',
+    signal,
+  })
+}
+
+export function deleteAllStubs(signal?: AbortSignal) {
+  return request<{ removed: number }>('/stubs', { method: 'DELETE', signal })
+}
