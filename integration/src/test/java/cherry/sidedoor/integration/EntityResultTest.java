@@ -100,6 +100,13 @@ class EntityResultTest extends AppTest {
             assertThat(order.at("/value/0/quantity").intValue()).isEqualTo(5);
             assertThat(order.at("/value/0/customer").isNull()).isTrue();
             assertThat(List.of(customer, order)).noneMatch(each -> each.has("serializationError"));
+
+            // @Transient の項目は、結果には出なくなるが、引数に書いた値はそのまま渡る。
+            String literal = "[{code: 'B1', memo: 'note'}]";
+            assertThat(client.invoke(ProductRepository.class, "save", literal).text("/value/memo")).isEqualTo("note");
+            assertThat(other.invoke(ProductRepository.class, "save", literal).json().get("value").has("memo")).isFalse();
+            other.putStub(ProductRepository.class, "save", "({name: arg0.getMemo()})");
+            assertThat(other.invoke(ProductRepository.class, "save", literal).text("/value/name")).isEqualTo("note");
         }
     }
 }

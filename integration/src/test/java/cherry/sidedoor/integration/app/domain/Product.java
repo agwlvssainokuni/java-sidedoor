@@ -21,6 +21,7 @@ import java.math.BigDecimal;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
+import jakarta.persistence.Transient;
 
 /** 商品。関連を持たない。 */
 @Entity
@@ -35,6 +36,10 @@ public class Product {
     private String name;
 
     private BigDecimal price;
+
+    /** データベースに保存しない項目。 */
+    @Transient
+    private String memo;
 
     protected Product() {
     }
@@ -59,5 +64,9 @@ public class Product {
 
     public BigDecimal getPrice() {
         return price;
+    }
+
+    public String getMemo() {
+        return memo;
     }
 }
