@@ -22,4 +22,4 @@ dependencyResolutionManagement {
     }
 }
 
-include("core", "demo", "cli", "webconsole")
+include("core", "demo", "cli", "webconsole", "integration")
