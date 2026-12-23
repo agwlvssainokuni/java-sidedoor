@@ -192,7 +192,7 @@ Holder.setContext(context);
 
 #### Spring Data JPA
 
-- `className` にはリポジトリのインタフェースを指定する。継承したメソッドの、エンティティや主キーの引数は、消去した型の `Object`(`save(Object)`、`findById(Object)`)でも、リポジトリの型引数の実際の型(`save(Product)`、`findById(Long)`)でも指定できる。一覧、応答の `method`、スタブのキーは消去した型の表記のままである。値は、実際のエンティティや主キーの型へ変換する。
+- `className` にはリポジトリのインタフェースを指定する。継承したメソッドの、エンティティや主キーの引数は、消去した型の `Object`(`save(Object)`、`findById(Object)`)でも、リポジトリの型引数の実際の型(`save(Product)`、`findById(Long)`)でも指定できる。応答の `method` とスタブのキーは消去した型の表記のままで、実際の型は `/methods` の `actualMethod` で分かる。値は、実際のエンティティや主キーの型へ変換する。
 - `Sort` と `Pageable` の引数は Java の型で作る(例 `Java.type("org.springframework.data.domain.PageRequest").of(0, 20)`)。
 - エンティティはオブジェクトリテラルから作れる。関連には、スクリプトで読み込んだエンティティをそのまま入れられる(例 `[{customer: appctx.getBean("customerRepository").findById(1).get(), quantity: 1}]`)。
 - API はトランザクションの外で結果を JSON にするので、読み込んでいない関連があると `serializationError` になる(原因は `LazyInitializationException`)。双方向の関連を読み込んであるときは、循環するため入れ子の深さの上限でエラーになる。
@@ -289,7 +289,7 @@ JSON 出力は、次の1つの文書だけを標準出力に出す。
 
 | 領域 | 内容 |
 | :--- | :--- |
-| 対象 | クラス(Bean の一覧から補完できる入力欄。一覧にない名前も入力できる)、Bean(「自動」または候補)、メソッド(候補から選択) |
+| 対象 | クラス(Bean の一覧から補完できる入力欄。一覧にない名前も入力できる)、Bean(「自動」または候補)、メソッド(候補から選択。総称型の引数がある候補には、実際の型を添えて表示する) |
 | タブ「呼出し」 | 引数のスクリプト、「実行」、結果 |
 | タブ「スタブ」 | 戻り値のスクリプト、「登録」、「解除」 |
 | スタブ一覧 | 登録済みのスタブ。選ぶと対象とスクリプトに反映してスタブのタブを開く。1件ごとの解除、全解除(画面内で確認)、再読込み |

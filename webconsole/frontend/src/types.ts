@@ -41,6 +41,8 @@ export interface MethodInfo {
   shortMethod: string
   returnType: string
   declaringClass: string
+  /** 総称型の引数を実際の型で表した表記。表示のためのもので、消去した型と違うときだけある。 */
+  actualMethod?: string
 }
 
 export interface StubInfo {

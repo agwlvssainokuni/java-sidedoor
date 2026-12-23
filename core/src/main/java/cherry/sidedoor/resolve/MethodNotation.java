@@ -17,9 +17,12 @@
 package cherry.sidedoor.resolve;
 
 import java.lang.reflect.Method;
+import java.util.List;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+
+import org.jspecify.annotations.Nullable;
 
 /** メソッドの表記。 */
 public final class MethodNotation {
@@ -37,8 +40,22 @@ public final class MethodNotation {
         return format(method, Class::getSimpleName);
     }
 
+    /**
+     * 指定されたクラスで型変数を解決した、単純名による表記。例 {@code findById(Long)}
+     *
+     * @return 解決した引数型が、消去した型と同じなら null
+     */
+    public static @Nullable String actual(Method method, Class<?> type) {
+        List<Class<?>> resolved = MethodResolver.resolvedParameterTypes(method, type);
+        return resolved.equals(List.of(method.getParameterTypes())) ? null
+                : format(method.getName(), resolved.stream(), Class::getSimpleName);
+    }
+
     private static String format(Method method, Function<Class<?>, String> typeName) {
-        return Stream.of(method.getParameterTypes()).map(typeName)
-                .collect(Collectors.joining(",", method.getName() + "(", ")"));
+        return format(method.getName(), Stream.of(method.getParameterTypes()), typeName);
+    }
+
+    private static String format(String name, Stream<Class<?>> types, Function<Class<?>, String> typeName) {
+        return types.map(typeName).collect(Collectors.joining(",", name + "(", ")"));
     }
 }

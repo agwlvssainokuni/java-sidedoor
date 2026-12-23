@@ -25,7 +25,7 @@
 - 総称型の引数は、消去した型でも、指定したクラスで型変数を解決した実際の型でも指定できる。例えば `ProductRepository extends JpaRepository<Product, Long>` では、`findById(Object)` でも `findById(Long)` でもよく、`save(Object)` でも `save(Product)` でもよい。
   - まず消去した型で照合し、1つも一致しないときだけ実際の型で照合する。1つの指定の中で両者を混ぜること(`f(T,T)` に対する `f(Object,Long)`)はできない。
   - 型変数は指定したクラスだけで解決し、Bean の実際のクラスは使わない。例えば `CrudRepository` を指定した `findById(Long)` は `METHOD_NOT_FOUND` となる。
-  - 応答の `method` と、`/methods` の `method`・`shortMethod` は、どちらで指定しても消去した型で表す(`findById(java.lang.Object)`)。スタブもこの表記で区別するので、`findById(Long)` で登録したものを `findById(Object)` で取得・解除できる。
+  - 応答の `method` と、`/methods` の `method`・`shortMethod` は、どちらで指定しても消去した型で表す(`findById(java.lang.Object)`)。実際の型は `/methods` の `actualMethod`([§5](#5-入力支援))で添える。スタブもこの表記で区別するので、`findById(Long)` で登録したものを `findById(Object)` で取得・解除できる。
 - 応答の `method` は、引数型を `Class#getTypeName` で表した**正規の表記**(例 `toBeInvoked6(int,int)`、`find(java.lang.String[])`)とする。
 
 ### エラー
@@ -151,3 +151,5 @@
 ```
 
 `shortMethod` は単純名による表記で、ファイル名と画面の表示に使う。同じクラスの候補の中で `shortMethod` が重複するときは、`shortMethod` に正規の表記を入れる。
+
+総称型の引数があり、指定したクラスでの実際の型が消去した型と違う候補には、実際の型を単純名で表した `actualMethod` が付く(例えばリポジトリの `findById(java.lang.Object)` に `"actualMethod": "findById(Long)"`)。`List<T>` のように消去した型が変わらないものや、型変数を解決できないものには付かない。画面の表示のためのもので、まれに別々のメソッドで同じ値になりうるので、メソッドの指定には `method` を使う。

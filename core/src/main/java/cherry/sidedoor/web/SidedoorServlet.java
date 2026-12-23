@@ -32,6 +32,8 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import cherry.sidedoor.AuditLog;
 import cherry.sidedoor.ErrorCode;
 import cherry.sidedoor.SidedoorException;
@@ -99,7 +101,10 @@ public class SidedoorServlet extends HttpServlet {
     record BeansView(List<BeanCandidate> beans) {
     }
 
-    record MethodView(String method, String shortMethod, String returnType, String declaringClass) {
+    /** {@code actualMethod} は、型変数を解決した引数型が消去した型と違うときだけ出力する。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record MethodView(String method, String shortMethod, String returnType, String declaringClass,
+            @Nullable String actualMethod) {
     }
 
     record MethodsView(List<MethodView> methods) {
@@ -197,8 +202,8 @@ public class SidedoorServlet extends HttpServlet {
 
     private Object listMethods(HttpServletRequest request) {
         String methodName = request.getParameter("methodName");
-        List<Method> candidates = MethodResolver
-                .candidates(classResolver.resolve(requiredParameter(request, "className")));
+        Class<?> type = classResolver.resolve(requiredParameter(request, "className"));
+        List<Method> candidates = MethodResolver.candidates(type);
         Map<String, Long> counts = candidates.stream()
                 .collect(Collectors.groupingBy(MethodNotation::shortened, Collectors.counting()));
         return new MethodsView(candidates.stream()
@@ -207,7 +212,8 @@ public class SidedoorServlet extends HttpServlet {
                 .map(method -> new MethodView(MethodNotation.canonical(method),
                         counts.getOrDefault(MethodNotation.shortened(method), 0L) == 1
                                 ? MethodNotation.shortened(method) : MethodNotation.canonical(method),
-                        method.getReturnType().getTypeName(), method.getDeclaringClass().getName()))
+                        method.getReturnType().getTypeName(), method.getDeclaringClass().getName(),
+                        MethodNotation.actual(method, type)))
                 .toList());
     }
 

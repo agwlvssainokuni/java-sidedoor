@@ -321,6 +321,35 @@ class SidedoorApiTest {
     }
 
     @Test
+    void 総称型の引数の実際の型を候補に添える() {
+        String repository = TargetService.ItemRepository.class.getName();
+        Map<String, JsonNode> methods = new HashMap<>();
+        client.get(query("/methods", "className", repository)).json().get("methods")
+                .forEach(method -> methods.put(method.get("method").stringValue(), method));
+        assertThat(methods.get("find(java.lang.Object)").get("actualMethod").stringValue()).isEqualTo("find(Long)");
+        assertThat(methods.get("find(java.lang.Object)").get("shortMethod").stringValue()).isEqualTo("find(Object)");
+        assertThat(methods.get("saveAll(java.lang.Object[])").get("actualMethod").stringValue())
+                .isEqualTo("saveAll(Item[])");
+        assertThat(methods.get("mixed(java.lang.Object,java.lang.String)").get("actualMethod").stringValue())
+                .isEqualTo("mixed(Item,String)");
+        // 消去後の型が同じ List<T> や、総称型でないメソッドには付けない。
+        assertThat(methods.get("listed(java.util.List)").has("actualMethod")).isFalse();
+        assertThat(methods.get("plain(java.lang.String)").has("actualMethod")).isFalse();
+    }
+
+    @Test
+    void 型変数を解決できないときと総称型でないときは実際の型を添えない() {
+        String generic = TargetService.GenericBase.class.getName();
+        assertThat(client.get(query("/methods", "className", generic, "methodName", "find")).body())
+                .isEqualTo("{\"methods\":[{\"method\":\"find(java.lang.Object)\","
+                        + "\"shortMethod\":\"find(Object)\",\"returnType\":\"void\","
+                        + "\"declaringClass\":\"" + generic + "\"}]}");
+        // shortMethod が正規の表記になる重複でも、総称型でなければ付けない。
+        assertThat(client.get(query("/methods", "className", SERVICE, "methodName", "same")).json().get("methods"))
+                .allSatisfy(method -> assertThat(method.has("actualMethod")).isFalse());
+    }
+
+    @Test
     void requestスコープのBeanを呼び出せる() {
         Response response = client.post("/invocations",
                 ApiClient.json(Map.of("className", TargetService.PerRequest.class.getName(), "method", "path")));

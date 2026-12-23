@@ -16,7 +16,7 @@
 
 import { useMemo } from 'react'
 import type { ChangeEvent, KeyboardEvent } from 'react'
-import { classCandidates, simpleClassName } from '../targets'
+import { classCandidates, methodLabel } from '../targets'
 import type { TargetState } from '../useTarget'
 import { Button } from './Button'
 import { failureSummary } from './FailureView'
@@ -110,7 +110,7 @@ export function TargetForm({ target }: { target: TargetState }) {
           {!hasMethod && method && <option value={method}>{method}</option>}
           {methods.map((m) => (
             <option key={m.method} value={m.method}>
-              {m.shortMethod} → {simpleClassName(m.returnType)}
+              {methodLabel(m)}
             </option>
           ))}
         </select>

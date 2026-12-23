@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { BeanInfo } from './types'
+import type { BeanInfo, MethodInfo } from './types'
 
 // 内部実装の Bean が候補を埋めないよう、フレームワークのものは後ろに回す。
 const FRAMEWORK_PREFIXES = [
@@ -54,6 +54,12 @@ export function classCandidates(beans: BeanInfo[]): BeanInfo[] {
 /** 完全修飾名の型を単純名にした表記。methods の候補が手元にないときの代用。 */
 export function toShortMethod(method: string): string {
   return method.replace(/[\w$.]+/g, (t) => t.slice(Math.max(t.lastIndexOf('.'), t.lastIndexOf('$')) + 1))
+}
+
+/** メソッドの選択肢の文言。選択欄が狭くても読めるよう、実際の型は引数のすぐ後ろに置く。 */
+export function methodLabel(m: MethodInfo): string {
+  const types = m.actualMethod?.slice(m.actualMethod.indexOf('(') + 1, -1)
+  return `${m.shortMethod}${types ? ` [実際の型: ${types}]` : ''} → ${simpleClassName(m.returnType)}`
 }
 
 export function simpleClassName(className: string): string {

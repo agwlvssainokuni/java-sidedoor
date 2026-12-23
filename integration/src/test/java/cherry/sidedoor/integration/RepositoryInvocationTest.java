@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -177,21 +178,31 @@ class RepositoryInvocationTest extends AppTest {
                 "productRepository", "purchaseOrderRepository");
     }
 
-    /** 一覧と正規の表記は消去した型のままなので、主キーもエンティティも Object になる。 */
+    /**
+     * 一覧と正規の表記は消去した型のままなので、主キーもエンティティも Object になる。総称型の引数がある候補には、実際の型を
+     * {@code actualMethod} として添える。
+     */
     @ParameterizedTest
-    @CsvSource(delimiter = '|', textBlock = """
-            findById   | findById(Object)   | java.util.Optional
-            save       | save(Object)       | java.lang.Object
-            saveAll    | saveAll(Iterable)  | java.util.List
-            deleteById | deleteById(Object) | void
-            findByCode | findByCode(String) | java.util.Optional
-            require    | require(String)    | cherry.sidedoor.integration.app.domain.Product
+    @CsvSource(delimiter = '|', nullValues = "-", textBlock = """
+            findById   | findById(Object)   | java.util.Optional | findById(Long)
+            save       | save(Object)       | java.lang.Object   | save(Product)
+            saveAll    | saveAll(Iterable)  | java.util.List     | -
+            deleteById | deleteById(Object) | void               | deleteById(Long)
+            findByCode | findByCode(String) | java.util.Optional | -
+            require    | require(String)    | cherry.sidedoor.integration.app.domain.Product | -
             """)
-    void メソッドの候補に継承したものも含まれる(String name, String shortMethod, String returnType) {
+    void メソッドの候補に継承したものも含まれる(String name, String shortMethod, String returnType,
+            @Nullable String actualMethod) {
         Response response = client.get(ApiClient.query("/sidedoor/v1/methods", "className",
                 ProductRepository.class.getName(), "methodName", name));
         assertThat(texts(response.json().get("methods"), "shortMethod")).containsExactly(shortMethod);
         assertThat(texts(response.json().get("methods"), "returnType")).containsExactly(returnType);
+        JsonNode method = response.json().get("methods").get(0);
+        if (actualMethod == null) {
+            assertThat(method.has("actualMethod")).isFalse();
+        } else {
+            assertThat(method.get("actualMethod").stringValue()).isEqualTo(actualMethod);
+        }
     }
 
     @Test
