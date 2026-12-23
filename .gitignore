@@ -1,0 +1,11 @@
+.gradle/
+build/
+bin/
+*.class
+*.log
+hs_err_pid*
+
+node_modules/
+dist/
+test-results/
+playwright-report/

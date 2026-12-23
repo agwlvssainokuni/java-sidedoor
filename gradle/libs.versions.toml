@@ -1,0 +1,13 @@
+[versions]
+spring-boot = "4.1.2"
+graaljs = "25.5.5.0.3"
+picocli = "4.7.7"
+
+[libraries]
+spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
+graal-polyglot = { module = "org.graalvm.polyglot:polyglot", version.ref = "graaljs" }
+graal-js = { module = "org.graalvm.js:js-language", version.ref = "graaljs" }
+picocli = { module = "info.picocli:picocli", version.ref = "picocli" }
+
+[plugins]
+spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }

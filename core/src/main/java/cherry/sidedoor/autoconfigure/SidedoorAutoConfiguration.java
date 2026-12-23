@@ -1,0 +1,158 @@
+/*
+ * Copyright 2026 agwlvssainokuni
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package cherry.sidedoor.autoconfigure;
+
+import jakarta.servlet.http.HttpServlet;
+
+import org.aspectj.lang.ProceedingJoinPoint;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.boot.web.servlet.ServletRegistrationBean;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+
+import cherry.sidedoor.invoke.MethodInvoker;
+import cherry.sidedoor.resolve.BeanResolver;
+import cherry.sidedoor.resolve.ClassResolver;
+import cherry.sidedoor.script.ScriptEvaluator;
+import cherry.sidedoor.script.ValueConverter;
+import cherry.sidedoor.stub.StubFileLoader;
+import cherry.sidedoor.stub.StubInterception;
+import cherry.sidedoor.stub.StubRegistry;
+import cherry.sidedoor.web.ApiJson;
+import cherry.sidedoor.web.RequestGuard;
+import cherry.sidedoor.web.RequestGuardFilter;
+import cherry.sidedoor.web.SidedoorServlet;
+
+/**
+ * 自動構成。
+ *
+ * <p>AspectJ や Web のクラスを参照する Bean は、それらがないクラスパスでも起動できるよう、条件付きの別の構成クラスに置く。
+ */
+@AutoConfiguration
+@EnableConfigurationProperties(SidedoorApiProperties.class)
+public class SidedoorAutoConfiguration {
+
+    private final @Nullable ClassLoader classLoader;
+
+    /**
+     * 対象アプリのクラスローダーは、ここで1度だけ得る。{@link ApplicationContext#getClassLoader()} は、呼び出したスレッドの
+     * コンテキストクラスローダーを返すことがあり、共通の {@code ForkJoinPool} などでは対象アプリのクラスが見えない。
+     */
+    SidedoorAutoConfiguration(ConfigurableListableBeanFactory beanFactory) {
+        this.classLoader = beanFactory.getBeanClassLoader();
+    }
+
+    @Bean
+    ClassResolver sidedoorClassResolver() {
+        return new ClassResolver(classLoader);
+    }
+
+    @Bean
+    BeanResolver sidedoorBeanResolver(ConfigurableApplicationContext applicationContext) {
+        return new BeanResolver(applicationContext);
+    }
+
+    @Bean
+    ScriptEvaluator sidedoorScriptEvaluator(ApplicationContext applicationContext) {
+        return new ScriptEvaluator(applicationContext, classLoader);
+    }
+
+    @Bean
+    ValueConverter sidedoorValueConverter() {
+        return new ValueConverter(classLoader);
+    }
+
+    @Bean
+    MethodInvoker sidedoorMethodInvoker(ClassResolver classResolver, BeanResolver beanResolver,
+            ScriptEvaluator scriptEvaluator, ValueConverter valueConverter) {
+        return new MethodInvoker(classResolver, beanResolver, scriptEvaluator, valueConverter);
+    }
+
+    @Bean
+    StubRegistry sidedoorStubRegistry(ClassResolver classResolver, ScriptEvaluator scriptEvaluator) {
+        return new StubRegistry(classResolver, scriptEvaluator);
+    }
+
+    @Bean
+    StubFileLoader sidedoorStubFileLoader(StubRegistry stubRegistry) {
+        return new StubFileLoader(stubRegistry);
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(ProceedingJoinPoint.class)
+    static class InterceptionConfiguration {
+
+        @Bean
+        StubInterception sidedoorStubInterception(StubRegistry stubRegistry, ScriptEvaluator scriptEvaluator,
+                ValueConverter valueConverter) {
+            return new StubInterception(stubRegistry, scriptEvaluator, valueConverter);
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+    @ConditionalOnClass(HttpServlet.class)
+    @ConditionalOnBooleanProperty(name = "sidedoor.api.enabled", matchIfMissing = true)
+    static class ApiConfiguration {
+
+        private static final String PATH = "/sidedoor/*";
+
+        /** 転送ヘッダの処理や文字コードの設定より後、CORS や認証などのフィルタより前。 */
+        private static final int FILTER_ORDER = Ordered.HIGHEST_PRECEDENCE + 10;
+
+        private final RequestGuard guard;
+
+        private final ApiJson json;
+
+        ApiConfiguration(SidedoorApiProperties properties, ConfigurableListableBeanFactory beanFactory) {
+            this.guard = new RequestGuard(properties.key(), properties.header());
+            this.json = new ApiJson(beanFactory.getBeanClassLoader());
+        }
+
+        @Bean
+        ServletRegistrationBean<SidedoorServlet> sidedoorServlet(ClassResolver classResolver,
+                BeanResolver beanResolver, MethodInvoker methodInvoker, StubRegistry stubRegistry) {
+            return new ServletRegistrationBean<>(
+                    new SidedoorServlet(classResolver, beanResolver, methodInvoker, stubRegistry, guard, json), PATH);
+        }
+
+        @Bean
+        FilterRegistrationBean<RequestGuardFilter> sidedoorRequestGuardFilter(SidedoorApiProperties properties) {
+            if (properties.key() == null) {
+                LoggerFactory.getLogger(SidedoorAutoConfiguration.class).warn(
+                        "sidedoor の HTTP API は保護されていません。だれでも任意のメソッドを呼び出せます。"
+                                + "保護するには sidedoor.api.key に共有キーを設定してください");
+            }
+            FilterRegistrationBean<RequestGuardFilter> registration = new FilterRegistrationBean<>(
+                    new RequestGuardFilter(guard, json));
+            registration.addUrlPatterns(PATH);
+            registration.setOrder(FILTER_ORDER);
+            return registration;
+        }
+    }
+}

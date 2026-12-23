@@ -1,0 +1,401 @@
+/*
+ * Copyright 2026 agwlvssainokuni
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package cherry.sidedoor.invoke;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import org.aopalliance.intercept.MethodInterceptor;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.aop.framework.autoproxy.BeanNameAutoProxyCreator;
+import org.springframework.aop.support.AopUtils;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import cherry.sidedoor.ErrorCode;
+import cherry.sidedoor.SidedoorException;
+import cherry.sidedoor.resolve.BeanResolver;
+import cherry.sidedoor.resolve.ClassResolver;
+import cherry.sidedoor.script.ScriptEvaluator;
+import cherry.sidedoor.script.ValueConverter;
+
+class MethodInvokerTest {
+
+    static final List<String> INTERCEPTED = new ArrayList<>();
+
+    record Dto(Long id, @Nullable LocalDate date) {
+    }
+
+    interface Repository<T> {
+
+        T find(T key);
+
+        default String describe(T key) {
+            return "default:" + key;
+        }
+    }
+
+    @SuppressWarnings("unused")
+    static class Service implements Repository<String> {
+
+        private final String field = "field";
+
+        @Override
+        public String find(String key) {
+            return field + ":" + key;
+        }
+
+        public long add(long a, Long b) {
+            return a + b;
+        }
+
+        public @Nullable Object echo(@Nullable Object value) {
+            return value;
+        }
+
+        public Dto dto(Dto dto, List<Dto> list, Map<String, BigDecimal> map) {
+            return new Dto(dto.id() + list.getFirst().id() + map.get("x").longValueExact(), dto.date());
+        }
+
+        public String varargs(String first, int... rest) {
+            return first + rest.length;
+        }
+
+        public void nothing() {
+        }
+
+        String packagePrivateMethod() {
+            return field;
+        }
+
+        protected String protectedMethod() {
+            return field;
+        }
+
+        private String privateMethod() {
+            return field;
+        }
+
+        public final String finalMethod() {
+            return field;
+        }
+
+        static String staticMethod(int value) {
+            return "static" + value;
+        }
+
+        public void throwChecked() throws IOException {
+            throw new IOException("checked", new IllegalStateException("cause"));
+        }
+
+        public void throwError() {
+            throw new AssertionError("error");
+        }
+    }
+
+    static class SubService extends Service {
+    }
+
+    static class BrokenClass {
+
+        static final int VALUE = Integer.parseInt("x");
+
+        static void run() {
+        }
+    }
+
+    interface Handler<T> {
+
+        String handle(T value);
+
+        default String handleAll(List<T> values) {
+            return "all:" + values.stream().map(this::handle).toList();
+        }
+    }
+
+    static class DtoHandler implements Handler<Dto> {
+
+        @Override
+        public String handle(Dto value) {
+            return "dto" + value.id();
+        }
+    }
+
+    interface DtoHandlerRepository extends Handler<Dto> {
+    }
+
+    /** Spring Data のリポジトリのように、型変数がプロキシのインタフェースでだけ決まるもの。 */
+    static class GenericHandler<T> implements Handler<T> {
+
+        @Override
+        public String handle(T value) {
+            return value.getClass().getSimpleName();
+        }
+    }
+
+    @Configuration
+    static class Config {
+
+        @Bean
+        Service plain() {
+            return new Service();
+        }
+
+        @Bean
+        Service cglib() {
+            return new Service();
+        }
+
+        @Bean
+        Service jdk() {
+            return new Service();
+        }
+
+        @Bean
+        SubService sub() {
+            return new SubService();
+        }
+
+        @Bean
+        DtoHandler plainHandler() {
+            return new DtoHandler();
+        }
+
+        @Bean
+        DtoHandler cglibHandler() {
+            return new DtoHandler();
+        }
+
+        @Bean
+        DtoHandler jdkHandler() {
+            return new DtoHandler();
+        }
+
+        @Bean
+        Object repositoryHandler() {
+            ProxyFactory factory = new ProxyFactory(new GenericHandler<Dto>());
+            factory.setInterfaces(DtoHandlerRepository.class);
+            return factory.getProxy();
+        }
+
+        @Bean
+        static MethodInterceptor recorder() {
+            return invocation -> {
+                INTERCEPTED.add(invocation.getMethod().getName());
+                return invocation.proceed();
+            };
+        }
+
+        @Bean
+        static BeanNameAutoProxyCreator jdkProxies() {
+            return proxies("jdk*", false);
+        }
+
+        @Bean
+        static BeanNameAutoProxyCreator cglibProxies() {
+            return proxies("cglib*", true);
+        }
+
+        private static BeanNameAutoProxyCreator proxies(String name, boolean proxyTargetClass) {
+            BeanNameAutoProxyCreator creator = new BeanNameAutoProxyCreator();
+            creator.setBeanNames(name);
+            creator.setInterceptorNames("recorder");
+            creator.setProxyTargetClass(proxyTargetClass);
+            return creator;
+        }
+    }
+
+    private AnnotationConfigApplicationContext context;
+
+    private MethodInvoker invoker;
+
+    @BeforeEach
+    void setUp() {
+        context = new AnnotationConfigApplicationContext(Config.class);
+        ClassLoader classLoader = getClass().getClassLoader();
+        invoker = new MethodInvoker(new ClassResolver(classLoader), new BeanResolver(context),
+                new ScriptEvaluator(context, getClass().getClassLoader()), new ValueConverter(classLoader));
+        INTERCEPTED.clear();
+    }
+
+    @AfterEach
+    void tearDown() {
+        context.close();
+    }
+
+    private InvocationResult invoke(Class<?> type, String method, String beanName, @Nullable String script) {
+        return invoker.invoke(type.getName(), method, beanName, script);
+    }
+
+    private @Nullable Object call(String method, @Nullable String script) {
+        InvocationResult result = invoke(Service.class, method, "plain", script);
+        assertThat(result.thrown()).isNull();
+        return result.value();
+    }
+
+    private void assertFails(ErrorCode code, String method, @Nullable String script, String message) {
+        assertThatExceptionOfType(SidedoorException.class)
+                .isThrownBy(() -> invoke(Service.class, method, "plain", script))
+                .withMessageContaining(message)
+                .satisfies(e -> assertThat(e.code()).isEqualTo(code));
+    }
+
+    @Test
+    void 引数を宣言の型へ変換して呼び出す() {
+        assertThat(invoke(Service.class, "add", "plain", "[1, 2]"))
+                .isEqualTo(new InvocationResult(Service.class.getName(), "add(long,java.lang.Long)", 3L, null));
+        assertThat(call("dto", "[{id: 1, date: '2026-01-02'}, [{id: 2}], {x: 3}]"))
+                .isEqualTo(new Dto(6L, LocalDate.of(2026, 1, 2)));
+    }
+
+    @Test
+    void 配列とリストは引数の並びになる() {
+        assertThat(call("add", "Java.to([1, 2], 'int[]')")).isEqualTo(3L);
+        assertThat(call("add", "Java.type('java.util.List').of(1, 2)")).isEqualTo(3L);
+        assertThat(call("echo", "[[1, 2]]")).isEqualTo(List.of(1, 2));
+        assertThat(call("varargs", "['a', [1, 2, 3]]")).isEqualTo("a3");
+    }
+
+    @Test
+    void 配列以外は1個の引数になる() {
+        assertThat(call("find", "'x'")).isEqualTo("field:x");
+        assertThat(call("echo", "null")).isNull();
+        assertThat(call("echo", "({a: 1})")).isEqualTo(Map.of("a", 1));
+    }
+
+    @Test
+    void 値がなければ引数なしになる() {
+        for (String script : new String[] { null, "", " \n", "undefined", "// コメント", "[]" }) {
+            assertThat(call("nothing", script)).isNull();
+        }
+    }
+
+    @Test
+    void 引数の過不足と変換の失敗はARGUMENT_MISMATCHになる() {
+        assertFails(ErrorCode.ARGUMENT_MISMATCH, "add", null, "add(long,java.lang.Long)");
+        assertFails(ErrorCode.ARGUMENT_MISMATCH, "add", "[1, 2, 3]", "スクリプトの値は 3 個");
+        assertFails(ErrorCode.ARGUMENT_MISMATCH, "nothing", "null", "スクリプトの値は 1 個");
+        assertFails(ErrorCode.ARGUMENT_MISMATCH, "add", "[1, 'x']", "2 番目の引数");
+        assertFails(ErrorCode.ARGUMENT_MISMATCH, "add", "[null, 1]", "1 番目の引数");
+        assertFails(ErrorCode.ARGUMENT_MISMATCH, "varargs", "['a', 1, 2]", "スクリプトの値は 3 個");
+    }
+
+    @Test
+    void スクリプトのエラーはSCRIPT_ERRORになる() {
+        assertFails(ErrorCode.SCRIPT_ERROR, "nothing", "foo", "foo is not defined");
+        assertFails(ErrorCode.SCRIPT_ERROR, "nothing", "var x = ;", "SyntaxError");
+        assertThatExceptionOfType(SidedoorException.class)
+                .isThrownBy(() -> invoke(Service.class, "nothing", "plain",
+                        "throw new (Java.type('java.io.IOException'))('io')"))
+                .withCauseExactlyInstanceOf(IOException.class)
+                .satisfies(e -> assertThat(e.code()).isEqualTo(ErrorCode.SCRIPT_ERROR));
+    }
+
+    @Test
+    void 呼び出したメソッドが投げた例外を結果として返す() {
+        assertThat(invoke(Service.class, "throwChecked", "plain", null).thrown())
+                .isExactlyInstanceOf(IOException.class).hasMessage("checked").hasRootCauseMessage("cause");
+        assertThat(invoke(Service.class, "throwError", "plain", null).thrown())
+                .isExactlyInstanceOf(AssertionError.class);
+    }
+
+    @Test
+    void クラスの初期化の失敗も結果として返す() {
+        assertThat(invoke(BrokenClass.class, "run", "", null).thrown())
+                .isExactlyInstanceOf(ExceptionInInitializerError.class);
+        // 2回目からは NoClassDefFoundError になる。
+        assertThat(invoke(BrokenClass.class, "run", "", null).thrown())
+                .isExactlyInstanceOf(NoClassDefFoundError.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "plainHandler", "cglibHandler", "jdkHandler" })
+    void 総称型の親を指定しても型変数をBeanのクラスで解決する(String beanName) {
+        assertThat(invoke(Handler.class, "handle", beanName, "({id: 1})").value()).isEqualTo("dto1");
+        assertThat(invoke(Handler.class, "handleAll", beanName, "[[{id: 1}]]").value()).isEqualTo("all:[dto1]");
+        assertThat(invoke(DtoHandler.class, "handleAll", beanName, "[[{id: 1}]]").value()).isEqualTo("all:[dto1]");
+    }
+
+    @Test
+    void 型変数をプロキシのインタフェースで解決する() {
+        for (Class<?> type : List.of(Handler.class, DtoHandlerRepository.class)) {
+            assertThat(invoke(type, "handle", "repositoryHandler", "({id: 1})").value()).isEqualTo("Dto");
+            assertThat(invoke(type, "handleAll", "repositoryHandler", "[[{id: 1}]]").value()).isEqualTo("all:[Dto]");
+        }
+    }
+
+    @Test
+    void 可視性によらず呼び出せる() {
+        for (String method : List.of("privateMethod", "packagePrivateMethod", "protectedMethod", "finalMethod")) {
+            for (String beanName : List.of("plain", "cglib", "jdk")) {
+                assertThat(invoke(Service.class, method, beanName, null).value()).as(method + " " + beanName)
+                        .isEqualTo("field");
+            }
+        }
+        assertThat(INTERCEPTED).containsExactly("packagePrivateMethod", "protectedMethod");
+    }
+
+    @Test
+    void 静的メソッドはBeanがなくても呼び出せる() {
+        assertThat(invoke(Service.class, "staticMethod", "", "1").value()).isEqualTo("static1");
+        assertThat(invoke(SubService.class, "staticMethod", "", "1").value()).isEqualTo("static1");
+    }
+
+    @Test
+    void CGLIBプロキシではアスペクトが効く() {
+        assertThat(AopUtils.isCglibProxy(context.getBean("cglib"))).isTrue();
+        assertThat(invoke(Service.class, "find", "cglib", "'x'").value()).isEqualTo("field:x");
+        assertThat(invoke(Repository.class, "find", "cglib", "'x'").value()).isEqualTo("field:x");
+        assertThat(invoke(Service.class, "describe", "cglib", "'x'").value()).isEqualTo("default:x");
+        assertThat(INTERCEPTED).containsExactly("find", "find", "describe");
+    }
+
+    @Test
+    void JDKプロキシではアスペクトが効く() {
+        assertThat(AopUtils.isJdkDynamicProxy(context.getBean("jdk"))).isTrue();
+        assertThat(invoke(Service.class, "find", "jdk", "'x'").value()).isEqualTo("field:x");
+        assertThat(invoke(Repository.class, "find", "jdk", "'x'").value()).isEqualTo("field:x");
+        assertThat(invoke(Service.class, "describe", "jdk", "'x'").value()).isEqualTo("default:x");
+        assertThat(INTERCEPTED).containsExactly("find", "find", "describe");
+    }
+
+    @Test
+    void JDKプロキシのインタフェースにないメソッドは実体に対して呼ぶ() {
+        assertThat(invoke(Service.class, "add", "jdk", "[1, 2]").value()).isEqualTo(3L);
+        assertThat(INTERCEPTED).isEmpty();
+    }
+
+    @Test
+    void 継承したメソッドを呼び出せる() {
+        assertThat(invoke(SubService.class, "find", "", "'x'"))
+                .isEqualTo(new InvocationResult(SubService.class.getName(), "find(java.lang.String)", "field:x", null));
+    }
+}

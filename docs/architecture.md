@@ -1,0 +1,254 @@
+# 構成と振る舞い
+
+## 1. 全体構成
+
+```mermaid
+flowchart LR
+    Browser["ブラウザ"] -->|HTTP| Console["webconsole<br/>画面の配信・中継・認証"]
+    Console -->|"/sidedoor/** + 共有キー"| API
+    CLI["cli"] -->|"/sidedoor/** + 共有キー"| API
+    subgraph App["対象アプリ(例: demo)"]
+        API["HTTP API"] --> Core["core<br/>呼出し・スタブ"]
+        Aspect["アスペクト(対象アプリが用意)"] --> Core
+        Aspect -.->|横取り| Bean["業務 Bean"]
+    end
+```
+
+| モジュール | パッケージ | 成果物 | 既定ポート |
+| :--- | :--- | :--- | :---: |
+| `core` | `cherry.sidedoor` | `java-sidedoor-core.jar`(対象アプリに組み込むライブラリ) | — |
+| `demo` | `cherry.sidedoor.demo` | `java-sidedoor-demo.jar`(参照実装) | 8080 |
+| `cli` | `cherry.sidedoor.cli` | `java-sidedoor-cli.jar` | — |
+| `webconsole` | `cherry.sidedoor.console` | `java-sidedoor-webconsole.jar`(画面は `webconsole/frontend`) | 9090 |
+| `e2e` | — | Playwright による結合テスト | — |
+
+`cli` と `webconsole` は `core` に依存せず、[HTTP API](api.md) だけで結合する。
+
+## 2. 設定項目
+
+| 項目 | 環境変数 | 既定 | 読むモジュール | 内容 |
+| :--- | :--- | :--- | :--- | :--- |
+| `sidedoor.api.enabled` | `SIDEDOOR_API_ENABLED` | `true` | core | HTTP API の有効・無効 |
+| `sidedoor.api.key` | `SIDEDOOR_API_KEY` | (なし) | core・webconsole・cli | 共有キー。空文字・空白のみは設定エラー |
+| `sidedoor.api.header` | `SIDEDOOR_API_HEADER` | `X-Sidedoor-Api-Key` | core・webconsole・cli | 共有キーのヘッダ名 |
+| `sidedoor.console.backend-url` | `SIDEDOOR_CONSOLE_BACKENDURL` | `http://localhost:8080` | webconsole | 対象アプリの URL(コンテキストパスを含めてよい) |
+| `sidedoor.console.connect-timeout` | | `5s` | webconsole | 接続の時間切れ |
+| `sidedoor.console.read-timeout` | | `5m` | webconsole | 応答待ちの時間切れ |
+| `sidedoor.console.users[].username` / `.password` | | (なし) | webconsole | Basic 認証の利用者 |
+| — | `SIDEDOOR_URL` | `http://localhost:8080` | cli | 接続先(`--url` が優先) |
+
+cli は Spring を使わないため、環境変数だけを読む。cli では、共有キーの空文字は未設定として扱い、空白のみを引数エラーとする(CI で未定義の変数が空文字になるため。キーが必要な対象アプリは 401 を返すので、無防備にはならない)。
+
+## 3. core
+
+### 3.1 組込み
+
+- Spring Boot の自動構成で部品を登録する。Web と AspectJ は必須の依存にしない(ないクラスパスでも起動できる)。
+- HTTP API は、Servlet の Web アプリで `sidedoor.api.enabled` が未設定か `true` のときだけ登録する(それ以外の値は無効とみなす)。専用のサーブレットを `/sidedoor/*` に登録するため、Spring MVC がなくても使える。
+- 共有キーの検証は `/sidedoor/*` に限定した Servlet フィルタで行う。UTF-8 のバイト列を定数時間で比較する。不一致は 401 `UNAUTHORIZED`。
+- 共有キーが空文字・空白のみなら起動に失敗させる。未設定なら、保護されていないことを起動時に WARN で出す。
+- ブラウザが別オリジンのページから送った要求(`Sec-Fetch-Site` が `same-origin`・`none` 以外、または `Sec-Fetch-Site` がなく `Origin` が要求先と異なるもの)は、対象アプリの CORS 設定にかかわらず 403 `CROSS_ORIGIN` で拒否する。
+- 対象アプリの Spring MVC の設定(パスの接頭辞、CORS、API バージョニング、`@ModelAttribute` など)の影響を受けない。その代わり、`spring.jpa.open-in-view` のような `DispatcherServlet` に依存する機能も効かない。遅延読込みの関連を持つエンティティを返すと `serializationError` になりうる。
+- 対象アプリ内の転送(forward)ではフィルタを通らないため、API の中でも共有キーを検証する。
+- API の処理で起きた例外は API の中で処理し、対象アプリの例外処理(`@ControllerAdvice` など)に渡さない。
+- 呼出し・スタブの登録・解除を、ロガー `cherry.sidedoor.audit` に INFO で記録する(操作、クラス、メソッド、結果、接続元アドレス。スクリプトの本文は DEBUG)。
+
+### 3.2 スクリプト
+
+- GraalVM JavaScript を Polyglot API で評価する。評価ごとに新しいコンテキストを使い、状態を持ち越さない。`Engine` は共有する。
+- すべてのアクセスを許可し、`Java.type(...)` は対象アプリのクラスローダーで解決する。
+- 変数: `appctx`(`ApplicationContext`)、`args`(引数の配列。呼出しでは空)、`arg0`、`arg1`、…。
+- スクリプトの最後の式の値が結果になる。評価結果は次の規則で Java の値にする(入れ子にも適用する)。
+
+| JavaScript の値 | Java の値 |
+| :--- | :--- |
+| Java のオブジェクト | そのまま |
+| `null`、`undefined` | null(最上位の `undefined` は「値なし」として区別する) |
+| 真偽値、文字列 | `Boolean`、`String` |
+| 数値、BigInt | 収まる順に `Integer`、`Long`、`BigInteger`、`Double` |
+| `Date` | `Instant` |
+| 配列、`Set` | `List` |
+| `Map`、その他のオブジェクト | `Map`(キーの順を保つ) |
+
+循環参照のある値、関数、`Error`、`Promise`、イテレータ、不正な `Date` など、対応する Java の値がないものはスクリプトエラーとする。Java のコレクションに入れた JavaScript の値は変換しない(JavaScript の配列・オブジェクトを使うか、Java の値を入れること)。Java の型のメンバーは、public なクラスのものだけを使える(GraalVM の制約)。
+
+### 3.3 型の変換
+
+引数とスタブの戻り値に共通の規則。変換先は総称型を含む宣言の型とし、型変数は Bean の実際のクラスで解決する。
+
+1. null は、変換先がプリミティブ型ならエラー、それ以外は null。
+2. 配列・コレクション・マップ以外で、変換先の型のインスタンスならそのまま渡す。
+3. Spring の `ApplicationConversionService` で変換する。対象アプリが登録した変換は使わない。
+4. 3 ができなければ、Jackson で変換する(`{val1: 1, val2: 2}` から record や POJO を作れる)。
+5. どちらもできなければエラー。
+
+書き間違いに気付けるよう、値が黙って変わる変換はエラーにする。小数部のある数値や `NaN` から整数、範囲を超える数値、数値から真偽値、空文字から文字列以外、配列・コレクションから単独の値や文字列、時差や時刻を捨てることになる日時の文字列、オブジェクトの未知の項目が当たる。
+
+JavaScript の `Date` から `LocalDate`・`LocalTime`・`LocalDateTime` へは、対象アプリの既定のタイムゾーンで変換する(`new Date(2026, 0, 2)` は 2026-01-02 になる)。コレクションの要素やオブジェクトの項目でも同じとする。
+
+### 3.4 呼出し
+
+- スクリプトの値から引数の並びを作る。「値なし」は引数0個、配列・`List` は各要素、それ以外(null を含む)は1個とする。個数がメソッドの引数の数と違えば `ARGUMENT_MISMATCH`。
+- Bean は DI コンテナから取得したもの(プロキシ)に対して呼ぶため、スタブやトランザクションなどのアスペクトも効く。プロキシで横取りできないメソッド(private、final)は、プロキシの内側の実体に対して呼ぶ。
+- 可視性は問わない。静的メソッドも呼べる(その場合 Bean は要らない)。
+
+### 3.5 スタブ
+
+- キーは「登録時に指定したクラス + 正規の表記のメソッド」。スレッドセーフに保持し、再起動で消える。
+- 横取り点では、呼出しの対象のクラスから、スーパークラス、インタフェース(プロキシが実装するものを含む)の順にたどり、最初に見つかった登録を使う。登録がなければ元の処理を行う。
+- スクリプトの値を戻り値型へ変換して返す。`void` のメソッドでは値を捨てる。変換できなければ実行時例外にする。
+- スクリプトが Java の例外を投げたら、その例外をそのまま呼出し元へ投げる。JavaScript のエラーは実行時例外にする。
+- メソッドの宣言にないチェック例外を投げると、Spring のプロキシが `UndeclaredThrowableException` に包む。
+- 実行内容を TRACE でログに出す。
+
+対象アプリは、次の形のアスペクトを1つ用意する。
+
+```java
+@Aspect
+@Component
+public class StubAspect {
+
+    private final StubInterception stubs;
+
+    public StubAspect(StubInterception stubs) {
+        this.stubs = stubs;
+    }
+
+    @Around("execution(* com.example.service..*(..))")
+    public Object around(ProceedingJoinPoint pjp) throws Throwable {
+        return stubs.around(pjp);
+    }
+}
+```
+
+### 3.6 スクリプトファイル
+
+```text
+stub-samples/
+└── cherry.sidedoor.demo.SampleService/
+    ├── toBeStubbed1(Integer,Integer).js
+    └── toBeStubbed2.js
+```
+
+- ルートのディレクトリを再帰的に走査し、名前が `.js` で終わる通常ファイルを、パスの辞書順に処理する(UTF-8)。それ以外のファイルは無視する。シンボリックリンクはたどる。
+- 直接の親ディレクトリ名がクラス名、`.js` を除いたファイル名が[メソッドの指定](api.md#メソッドの指定)になる。
+- 先頭から続くコメント行(`//`)と空行の中に `// @bean: 名前` があれば、呼出しの Bean 名とする(スタブでは無視する)。
+- 対象のメソッドが決まらない、構文エラーがあるなどのファイルは、失敗として報告し、残りを続ける。
+
+対象アプリの中からは `StubFileLoader#load(Path)` で一括登録する。失敗したファイルは WARN で出し、結果(ファイルごとの成否)を返す。ディレクトリがないなど走査自体ができないときは `IOException` を投げる。
+
+## 4. cli
+
+```text
+java -jar java-sidedoor-cli.jar [共通オプション] <コマンド>
+
+invoke DIR...            ファイルごとにメソッドを呼び出す
+stub put DIR...          ファイルごとにスタブを登録する
+stub remove DIR...       ファイルに対応するスタブを解除する
+stub show DIR...         ファイルに対応するスタブの登録内容を表示する
+stub list [--class NAME]   登録済みのスタブを一覧する
+stub clear [--class NAME]  登録済みのスタブを一括解除する
+```
+
+| 共通オプション | 内容 |
+| :--- | :--- |
+| `--url URL` | 接続先。既定は `SIDEDOOR_URL`、なければ `http://localhost:8080` |
+| `--basic-auth USER:PASS` | Basic 認証(Web コンソールやリバースプロキシを経由するとき) |
+| `--header "NAME: VALUE"` | 追加のヘッダ。複数指定できる。`:` がなければ引数エラー |
+| `--format text\|json` | 出力形式。既定は `text` |
+| `--help`、`--version` | |
+
+- 共通オプションはどの位置のコマンドの後ろにも書ける。`--header` を複数の位置に書いたときは、すべて送る。
+- 共有キーとヘッダの値は ASCII の印字可能文字だけを認め、それ以外は引数エラーにする(送信時に別の文字へ化けて、原因の分からない 401 になるため)。エラーの表示にヘッダの値を含めない。
+- 共有キーは、コマンドラインに残らないよう環境変数 `SIDEDOOR_API_KEY` だけで受け取る。空白のみは引数エラーとする。
+- すべての DIR が存在するか先に確認し、1つでも違えば API を呼ばずに引数エラーとする。
+- 1件の失敗で止めず、全件を処理する。HTTP のエラー、接続エラー、読込みエラー、`outcome` が `THREW` のものを失敗とする。解除は対象が未登録でも成功とする。
+
+| 終了コード | 状況 |
+| :---: | :--- |
+| 0 | すべて成功(0件を含む) |
+| 1 | 失敗が1件以上 |
+| 2 | 引数エラー(コマンド・DIR の未指定、存在しない DIR、不正なオプション) |
+
+テキスト出力は、1件ごとに `OK <パス>` または `NG <パス>` に続けて、字下げした対象と結果(`text`、スクリプト、またはエラーのコードとメッセージ、例外の連鎖)を出し、最後に `total=3 ok=2 ng=1` を出す。結果は標準出力、引数エラーは標準エラーに出す。
+
+JSON 出力は、次の1つの文書だけを標準出力に出す。
+
+```json
+{ "total": 1, "ok": 1, "ng": 0,
+  "results": [ { "file": "...", "className": "...", "method": "...", "ok": true, "response": {}, "error": "..." } ] }
+```
+
+`response` は API の応答本文(あれば)、`error` は応答が得られなかったとき、または応答の本文が空か JSON でないときの説明(HTTP ステータスを含む)。`stub list` と `stub clear` では、API の応答本文(エラーを含む)をそのまま出し、応答が得られなければ `{"error": "..."}` を出す。
+
+## 5. webconsole
+
+### 5.1 サーバ
+
+- `/` で画面を配信し、`/sidedoor/**` を対象アプリへ中継する。
+- 中継はメソッド、パス、クエリ、本文、`Content-Type`、`Accept` だけを渡す。`Authorization` や Cookie などは渡さない。応答はステータス、`Content-Type`、本文だけを返す。
+- 共有キーが設定されていれば中継時に付ける。ブラウザから届いた同名のヘッダは捨てる。
+- 共有キーは ASCII の印字可能文字だけを認め、それ以外は設定エラーにする。
+- 応答待ちの時間切れは、応答の本文を受け取り終えるまでの全体に適用する。
+- `index.html` は毎回サーバへ確認させ(`no-cache`)、名前に内容のハッシュを含む `/assets/**` は長期間キャッシュさせる。
+- 中継の失敗は [api.md](api.md) のエラーと同じ形で返す。
+
+| HTTP | `code` | 状況 |
+| :---: | :--- | :--- |
+| 502 | `BACKEND_UNAVAILABLE` | 対象アプリへ接続できない、応答の途中で切断された |
+| 502 | `BACKEND_UNAUTHORIZED` | 対象アプリが 401 を返した(Web コンソールの共有キーの設定誤り。利用者の認証失敗と区別する) |
+| 504 | `BACKEND_TIMEOUT` | 応答待ちの時間切れ |
+
+- `sidedoor.console.users` が1件以上あれば、全パスに Basic 認証をかける。パスワードは平文か、`{bcrypt}` などの接頭辞付きのハッシュで指定する。平文も定数時間で比較する。利用者名は大文字と小文字を区別する。
+- セッションを作らない。CORS は許可しない。
+- すべての応答に `X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Content-Security-Policy`(同一オリジンのみ)を付ける。
+
+### 5.2 画面
+
+1画面で、次の領域からなる。文言は日本語。
+
+| 領域 | 内容 |
+| :--- | :--- |
+| 対象 | クラス(Bean の一覧から補完できる入力欄。一覧にない名前も入力できる)、Bean(「自動」または候補)、メソッド(候補から選択) |
+| タブ「呼出し」 | 引数のスクリプト、「実行」、結果 |
+| タブ「スタブ」 | 戻り値のスクリプト、「登録」、「解除」 |
+| スタブ一覧 | 登録済みのスタブ。選ぶと対象とスクリプトに反映してスタブのタブを開く。1件ごとの解除、全解除(画面内で確認)、再読込み |
+| 履歴 | 最近の呼出し20件(ブラウザの `localStorage`)。選ぶと対象とスクリプトに反映する。消去できる |
+
+- 結果は、戻り値、例外(型・メッセージ・原因の連鎖・開閉できるスタックトレース)、エラー(コードとメッセージ)を区別して表示する。
+- スクリプトは `<shortMethod>.js` として保存(ダウンロード)できる。
+- 履歴には、成否によらず「実行」した時点で残す。直前と同じ内容は重複させない。
+- 「呼出し」では Ctrl(Cmd)+Enter でも実行できる。誤登録を避けるため「スタブ」には割り当てない。
+- 対象を選んだだけでは、スクリプトを書き換えない。登録内容は「エディタへ読み込む」か、スタブ一覧で選んだときに反映する。
+- 操作の結果と登録状況は、操作した対象についてだけ表示する。スタブ一覧の再読込みでは、選択中の対象の登録状況も更新する。
+- 候補の取得に失敗したときは、同じクラスのまま取り直せる。
+- 配色は OS の設定(ライト・ダーク)に従う。キーボードだけで操作できる。
+- 通信中は二重に送信できない。古い要求の応答で新しい入力を上書きしない。
+
+## 6. demo
+
+- `SampleService`(Bean 名 `sampleService`)、それを公開する `SampleController`、`StubAspect`、起動時のスタブ一括登録からなる。
+
+| メソッド | 振る舞い |
+| :--- | :--- |
+| `void toBeInvoked0()` | 何もしない |
+| `long toBeInvoked1(long a, long b)` | `a + b` |
+| `Long toBeInvoked2(Long a, Long b)` | どちらかが null なら null、それ以外は `a + b` |
+| `LocalDateTime toBeInvoked3(LocalDate dt, LocalTime tm)` | 日付と時刻の結合 |
+| `Dto1 toBeInvoked4(Dto1 a, Dto1 b)` | 各項目を `toBeInvoked2` の規則で加算 |
+| `Dto2 toBeInvoked5(Dto2 a, Dto2 b)` | 各項目を `toBeInvoked4` の規則で加算 |
+| `long toBeInvoked6(long a, long b)` / `int toBeInvoked6(int a, int b)` | `a - b` / `b - a` |
+| `void toBeInvoked7(String message)` | `IllegalStateException(message)` を投げる(原因付き) |
+| `Integer toBeStubbed1(Integer p1, Integer p2)` / `BigDecimal toBeStubbed1(BigDecimal p1, BigDecimal p2)` | `p1 + p2` |
+| `LocalDateTime toBeStubbed2(LocalDate p1, LocalTime p2)` | 日付と時刻の結合 |
+
+`Dto1(Long val1, Long val2)`、`Dto2(Dto1 val1, Dto1 val2)` は `SampleService` にネストした record。
+
+| パス | 呼び出すメソッド |
+| :--- | :--- |
+| `GET /api/sample/stubbed1/int?p1=&p2=` | `toBeStubbed1(Integer,Integer)` |
+| `GET /api/sample/stubbed1/decimal?p1=&p2=` | `toBeStubbed1(BigDecimal,BigDecimal)` |
+| `GET /api/sample/stubbed2?p1=&p2=` | `toBeStubbed2(LocalDate,LocalTime)`(ISO 形式) |
+
+- `demo.stub-loader.enabled`(既定 `false`)が `true` なら、起動時に `demo.stub-loader.directory`(既定 `stub-samples`)から登録する。
+- サンプルは `demo/invoke-samples` と `demo/stub-samples` に置く。`invoke-samples` は全件が成功する内容とする。

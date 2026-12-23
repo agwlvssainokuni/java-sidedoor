@@ -1,0 +1,128 @@
+# java-sidedoor
+
+稼働中の Spring Boot アプリケーションの内部へ勝手口(side door)から入り、Bean のメソッドを直接呼んだり、メソッドの戻り値をスクリプトで差し替えたりする、開発・テスト支援ツールです。
+
+> **本番環境には組み込まないでください。** 接続できる人は、だれでも任意のメソッドとスクリプトを実行できます。
+
+| モジュール | 内容 |
+| :--- | :--- |
+| `core` | 対象アプリに組み込むライブラリ。HTTP API とスタブの部品を提供する |
+| `webconsole` | ブラウザから操作する Web コンソール |
+| `cli` | スクリプトファイルを一括で処理するコマンド。CI 向け |
+| `demo` | 組込みの参照実装 |
+| `e2e` | 結合テスト |
+
+開発の状況は [PLAN.md](PLAN.md) を参照してください。
+
+## 試す
+
+Java 25 と Node.js(npm)が必要です。
+
+```bash
+./gradlew build
+
+# 対象アプリの見本(8080)。別のターミナルで Web コンソール(9090)を起動する
+(cd demo && java -jar build/libs/java-sidedoor-demo.jar)
+java -jar webconsole/build/libs/java-sidedoor-webconsole.jar
+```
+
+ブラウザで <http://localhost:9090/> を開き、クラスに `cherry.sidedoor.demo.SampleService`、メソッドに `toBeInvoked1(long,long)` を選び、スクリプトに `[3, 4]` と書いて実行すると `7` が返ります。
+
+CLI でも同じことができます。
+
+```bash
+alias sidedoor='java -jar cli/build/libs/java-sidedoor-cli.jar'
+
+sidedoor invoke demo/invoke-samples          # メソッドを一括で呼び出す
+sidedoor stub put demo/stub-samples          # スタブを登録する
+curl 'http://localhost:8080/api/sample/stubbed1/int?p1=1030&p2=204'   # 1234 ではなく 9999
+sidedoor stub remove demo/stub-samples       # 解除する
+```
+
+## 自分のアプリに組み込む
+
+Spring Boot 4.1 系、Java 25 以上に対応します。公開リポジトリには置いていないので、手元の Maven リポジトリへ入れて使います。
+
+```bash
+./gradlew :core:publishToMavenLocal
+```
+
+```kotlin
+repositories {
+    mavenLocal()
+    mavenCentral()
+}
+dependencies {
+    implementation("cherry.sidedoor:java-sidedoor-core:0.1.0-SNAPSHOT")
+}
+```
+
+これだけでメソッドを呼び出せます。スタブを使うには `spring-boot-starter-aspectj` を加え、差し替えを許す範囲を示すアスペクトを1つ用意します。
+
+```java
+@Aspect
+@Component
+public class StubAspect {
+
+    private final StubInterception stubs;
+
+    public StubAspect(StubInterception stubs) {
+        this.stubs = stubs;
+    }
+
+    @Around("execution(* com.example.service..*(..))")
+    public Object around(ProceedingJoinPoint pjp) throws Throwable {
+        return stubs.around(pjp);
+    }
+}
+```
+
+- 対象アプリが Spring Security を使っている場合は、`/sidedoor/**` への要求を許可し、CSRF 保護の対象から外してください。保護は次の共有キーで行います。
+- リバースプロキシを経由するときは、`Host` ヘッダを書き換えないでください。別オリジンからの要求とみなされ、拒否されることがあります。
+- 遅延読込みの関連を持つ JPA のエンティティは、そのままでは結果に表示できないことがあります。
+- 起動時に GraalVM の警告が出ます。抑えるには `--enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow -Dpolyglot.engine.WarnInterpreterOnly=false` を付けて起動します。
+
+## スクリプト
+
+JavaScript で書き、最後の式の値が引数または戻り値になります。値は宣言の型へ変換されます。
+
+```javascript
+[3, 4]                                              // 引数2つ
+[{val1: 1, val2: 2}, "2026-01-02"]                  // record や日付へも変換される
+Java.type("java.time.LocalDate").now()              // Java の型を直接使う
+arg0 > 100 ? 9999 : arg0 + arg1                     // スタブ: 元の引数で分ける
+throw new (Java.type("java.lang.IllegalStateException"))("異常系")   // スタブ: 例外を起こす
+```
+
+ファイルにするときは `<クラス名>/<メソッド>.js` に置きます。オーバーロードは引数型で区別します。
+
+```text
+stub-samples/
+└── cherry.sidedoor.demo.SampleService/
+    ├── toBeStubbed1(Integer,Integer).js
+    └── toBeStubbed2.js
+```
+
+## アクセス制御
+
+秘密情報はコードに書かず、環境変数などで渡してください。
+
+| 設定 | 対象 | 内容 |
+| :--- | :--- | :--- |
+| `SIDEDOOR_API_KEY`(`sidedoor.api.key`) | 対象アプリ・webconsole・cli | 共有キー。3つに同じ値を設定する |
+| `SIDEDOOR_API_ENABLED=false`(`sidedoor.api.enabled`) | 対象アプリ | HTTP API を開かない |
+| `sidedoor.console.users[0].username` / `.password` | webconsole | Basic 認証の利用者。パスワードは `{bcrypt}` のハッシュでもよい |
+| `sidedoor.console.backend-url` | webconsole | 対象アプリの URL |
+
+共有キーを設定しない場合、対象アプリに接続できる人はだれでも操作できます。信頼できるネットワークだけで使ってください。
+
+## 文書
+
+- [要件](docs/requirements.md)
+- [設計上の決定](docs/decisions.md)
+- [構成と振る舞い](docs/architecture.md)(設定項目、CLI、Web コンソールの詳細)
+- [HTTP API](docs/api.md)
+
+## ライセンス
+
+[Apache License 2.0](LICENSE)
