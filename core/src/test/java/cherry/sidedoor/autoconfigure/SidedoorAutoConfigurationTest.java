@@ -70,6 +70,7 @@ class SidedoorAutoConfigurationTest {
         nonWeb.run(context -> assertThat(context).hasNotFailed()
                 .doesNotHaveBean(SidedoorController.class)
                 .doesNotHaveBean(FilterRegistrationBean.class)
+                .hasSingleBean(MethodInvoker.class)
                 .hasSingleBean(StubInterception.class)
                 .hasSingleBean(StubFileLoader.class));
         new ReactiveWebApplicationContextRunner().withConfiguration(SIDEDOOR)
@@ -102,7 +103,6 @@ class SidedoorAutoConfigurationTest {
         web.withPropertyValues("sidedoor.api.enabled=false")
                 .run(context -> assertThat(context).hasNotFailed()
                         .doesNotHaveBean(SidedoorController.class)
-                        .doesNotHaveBean(MethodInvoker.class)
                         .doesNotHaveBean(FilterRegistrationBean.class)
                         .hasSingleBean(StubInterception.class));
         assertThat(output).doesNotContain(UNPROTECTED);

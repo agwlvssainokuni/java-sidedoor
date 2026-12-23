@@ -58,6 +58,12 @@ public class SidedoorAutoConfiguration {
     }
 
     @Bean
+    MethodInvoker sidedoorMethodInvoker(ClassResolver classResolver, BeanResolver beanResolver,
+            ScriptEvaluator scriptEvaluator, ValueConverter valueConverter) {
+        return new MethodInvoker(classResolver, beanResolver, scriptEvaluator, valueConverter);
+    }
+
+    @Bean
     StubRegistry sidedoorStubRegistry(ClassResolver classResolver, ScriptEvaluator scriptEvaluator) {
         return new StubRegistry(classResolver, scriptEvaluator);
     }
@@ -94,12 +100,6 @@ public class SidedoorAutoConfiguration {
         ApiConfiguration(SidedoorApiProperties properties, ApplicationContext applicationContext) {
             this.apiKey = new ApiKey(properties.key(), properties.header());
             this.json = new ApiJson(applicationContext.getClassLoader());
-        }
-
-        @Bean
-        MethodInvoker sidedoorMethodInvoker(ClassResolver classResolver, BeanResolver beanResolver,
-                ScriptEvaluator scriptEvaluator, ValueConverter valueConverter) {
-            return new MethodInvoker(classResolver, beanResolver, scriptEvaluator, valueConverter);
         }
 
         @Bean
