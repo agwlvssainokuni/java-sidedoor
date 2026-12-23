@@ -76,7 +76,7 @@ export function ComparisonView({ comparison, onPrepare, onPrepareRollback }: Pro
             <DiffTitle diff={candidate} />
           </p>
           <DiffBody diff={candidate} onPrepare={onPrepare} />
-          <p className="hint">最初に結果が食い違った呼出しです。断定ではなく、見込みの高い順の目安です。</p>
+          <p className="hint">最も見込みのある違いです。原因と断定するものではありません。</p>
         </section>
       )}
 

@@ -302,6 +302,8 @@ export function App() {
     target.applyTarget({ className, method: m, beanName: '' })
     if (script !== undefined) replaceStub(script)
     setTab('stub')
+    // 押したボタンは隠れるので、キーボードの位置を見失わないようにする。
+    document.getElementById('op-tab-stub')?.focus()
   }
 
   function selectHistory(h: HistoryEntry) {

@@ -76,6 +76,12 @@ export function RecordCalls({
 }) {
   return (
     <>
+      {detail.exception && (
+        <p className="mono wrap exception-type">
+          {detail.exception.type}
+          {detail.exception.message ? <span className="exception-message">{`: ${detail.exception.message}`}</span> : null}
+        </p>
+      )}
       {detail.truncated && (
         <p className="notice warn">呼出しが多すぎたため、途中までです。後ろの呼出しは記録されていません。</p>
       )}

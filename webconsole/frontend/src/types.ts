@@ -112,6 +112,8 @@ export interface RecordCall {
 
 export interface RecordDetail extends RecordSummary {
   truncated?: boolean
+  /** コンテナまで届いた例外。 */
+  exception?: { type: string; message?: string }
   calls: RecordCall[]
 }
 

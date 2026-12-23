@@ -453,6 +453,15 @@ describe('記録のタブ: スタブへの橋渡し', () => {
     expect(count('PUT', '/stub')).toBe(0)
   })
 
+  it('「スタブを用意」の後は、スタブのタブにフォーカスを移す', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('tab', { name: '記録' }))
+    await user.click(await screen.findByRole('button', { name: /^内容: #13/ }))
+    await user.click((await screen.findAllByRole('button', { name: 'スタブを用意: CustomerRepository#findByName(String)' }))[0]!)
+    expect(screen.getByRole('tab', { name: 'スタブ' })).toHaveFocus()
+  })
+
   it('比較先と基準の両側があるときは比較先、比較先がなければ基準のメソッドを使う', async () => {
     comparison = () =>
       json(200, {
@@ -517,6 +526,15 @@ describe('記録のタブ: 1件の内容', () => {
     expect(rows[1]!.style.getPropertyValue('--depth')).toBe('1')
     await user.click(within(rows[1]!).getByRole('button', { name: /スタブを用意/ }))
     expect(screen.getByLabelText('クラス')).toHaveValue(REPO)
+  })
+
+  it('リクエスト全体が例外で終わっていれば、その例外を示す', async () => {
+    details[13] = { ...detail13, exception: { type: 'a.b.CommitException', message: 'dup key' }, calls: [detail12.calls[0]] }
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('tab', { name: '記録' }))
+    await user.click(await screen.findByRole('button', { name: /^内容: #13/ }))
+    expect(await screen.findByText(/a\.b\.CommitException/)).toHaveTextContent('a.b.CommitException: dup key')
   })
 
   it('途中までのとき(truncated)は、そのことを示す', async () => {
