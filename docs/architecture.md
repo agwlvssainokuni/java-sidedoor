@@ -78,14 +78,21 @@ cli は Spring を使わないため、環境変数だけを読む。cli では�
 引数とスタブの戻り値に共通の規則。変換先は総称型を含む宣言の型とし、型変数は Bean の実際のクラスで解決する。
 
 1. null は、変換先がプリミティブ型ならエラー、それ以外は null。
-2. 配列・コレクション・マップ以外で、変換先の型のインスタンスならそのまま渡す。コレクションの要素やオブジェクトの項目に入れたもの(`{customer: found, quantity: 1}` の `found` など)も同じ。
+2. 配列・コレクション・マップ以外で、変換先の型のインスタンスならそのまま渡す。
 3. Spring の `ApplicationConversionService` で変換する。対象アプリが登録した変換は使わない。
 4. 3 ができなければ、Jackson で変換する(`{val1: 1, val2: 2}` から record や POJO を作れる)。
 5. どちらもできなければエラー。
 
 書き間違いに気付けるよう、値が黙って変わる変換はエラーにする。小数部のある数値や `NaN` から整数、範囲を超える数値、数値から真偽値、空文字から文字列以外、配列・コレクションから単独の値や文字列、時差や時刻を捨てることになる日時の文字列、オブジェクトの未知の項目が当たる。
 
-JavaScript の `Date` から `LocalDate`・`LocalTime`・`LocalDateTime` へは、対象アプリの既定のタイムゾーンで変換する(`new Date(2026, 0, 2)` は 2026-01-02 になる)。コレクションの要素やオブジェクトの項目でも同じとする。
+コレクションの要素やオブジェクトの項目に入れた Java のオブジェクト(`{customer: found, quantity: 1}` の `found` など)にも、2 を当てはめる。日時や列挙型などの標準の型も、Jackson の注釈の付いた型も同じとする。変換先の型のインスタンスでなければ、JSON にして作り直す。ただし、次のものは扱いが異なる。
+
+- `Optional`・`AtomicReference`・`Map.Entry` は、中身を取り出して変換する(中身の型が合っているかを確かめられないため)。中身には 2 を当てはめる。
+- `JsonNode` と、独自の読み手(`@JsonDeserialize(using = …)`)で読む型には、内側の Java のオブジェクトもすべて JSON にして渡す。
+- 既存の値へ読み込む項目(`@JsonMerge`)と、static でない内部クラスの項目には、オブジェクトを差し替えず、項目の値を写す。
+- 番号で参照する型(`@JsonIdentityInfo`)では、そのまま渡したオブジェクトを、ほかの項目から番号で参照できない(エラーになる)。
+
+文字列から `OffsetDateTime`・`ZonedDateTime` へは、時差を保って変換する。JavaScript の `Date` から `LocalDate`・`LocalTime`・`LocalDateTime` へは、対象アプリの既定のタイムゾーンで変換する(`new Date(2026, 0, 2)` は 2026-01-02 になる)。コレクションの要素やオブジェクトの項目でも同じとする。
 
 ### 3.4 呼出し
 
@@ -144,6 +151,8 @@ stub-samples/
 
 #### Spring Security
 
+> **`/sidedoor/**` を許可する前に、必ず共有キー(`sidedoor.api.key`)を設定する。** 許可すると、API を守るのは共有キーだけになる。共有キーは自動では付かず、設定しなければ、接続できる人はだれでも任意のコードを実行できる(起動時に WARN を出すだけで、拒否はしない)。以下の設定例は、どれも共有キーがあることを前提とする。
+
 基本の設定は [README](../README.md#自分のアプリに組み込む) のとおり。許可だけして CSRF 保護の対象から外さないと、GET だけが通る。
 
 - Spring Security が拒否した要求は、構成により 401・403、またはログイン画面への 302 になる。API のエラーと違って本文に `code` がないので区別できる。cli は HTTP ステータスと本文を示し、webconsole は `BACKEND_UNAUTHORIZED` の説明を共有キーの誤りと分ける。
@@ -151,7 +160,7 @@ stub-samples/
 - 未定義のパスや許可しない HTTP メソッドは、エラー画面への転送も認可の対象になるため、404・405 ではなく 401 などになる。
 - 文字列で書いたパスを、Spring Boot は `spring.mvc.servlet.path` の下のものとして扱う。この設定を変えているアプリでは、文字列の代わりに `PathPatternRequestMatcher.withDefaults().matcher("/sidedoor/**")` を渡す。
 
-`SecurityFilterChain` が複数あるときは、専用のものを最優先に置く。
+`SecurityFilterChain` が複数あるときは、専用のものを最優先に置く(**共有キーを設定してから加える**)。
 
 ```java
 @Bean
@@ -188,6 +197,7 @@ Holder.setContext(context);
 - エンティティはオブジェクトリテラルから作れる。関連には、スクリプトで読み込んだエンティティをそのまま入れられる(例 `[{customer: appctx.getBean("customerRepository").findById(1).get(), quantity: 1}]`)。
 - API はトランザクションの外で結果を JSON にするので、読み込んでいない関連があると `serializationError` になる(原因は `LazyInitializationException`)。双方向の関連を読み込んであるときは、循環するため入れ子の深さの上限でエラーになる。
   - 依存に `tools.jackson.datatype:jackson-datatype-hibernate7`(版は Spring Boot が管理する)を加えると、読み込んでいない関連を null にする。Spring Boot は対象アプリ自身の JSON にもこれを使う。避けるには `spring.jackson.find-and-add-modules=false` とする(API には効いたまま)。
+  - このモジュールを加えると、JPA の `@Transient` の項目が JSON に出なくなる。引数とスタブの戻り値の変換ではこのモジュールを使わないので、リテラルに書いた `@Transient` の項目の値は渡る。
   - 循環は `@JsonIgnore` などで断つ。または、必要な項目だけを移した値を返すメソッドを呼ぶ。
 - リポジトリのスタブの横取り点は、`execution(* com.example.repository..*(..))` のようにインタフェースのパッケージで書ける。継承したメソッドにも当たる。`within` は実装のクラスで判定されるので当たらない。
 - リポジトリの `default` メソッドの中からの呼出しは、プロキシの内側で行われるので、スタブは効かない。
