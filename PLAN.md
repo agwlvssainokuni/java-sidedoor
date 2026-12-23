@@ -42,8 +42,26 @@
 
 ## 6. 結合と仕上げ
 
-- [ ] e2e テスト(共有キーなし・あり)
-- [ ] 全体のコードレビューと指摘の反映
-  - [ ] core・demo(レビュー済み、反映中)
-  - [ ] cli・webconsole
+- [x] e2e テスト(共有キーなし・あり)
+- [x] 全体のコードレビューと指摘の反映
+  - [x] core・demo
+  - [x] cli・webconsole
 - [x] README(導入・使い方・注意事項)
+
+## 検証の記録
+
+2026-12-23、新しく clone した状態から実行し、すべて成功した。
+
+| 対象 | 件数 |
+| :--- | ---: |
+| core(JUnit) | 369 |
+| demo(JUnit) | 28 |
+| cli(JUnit) | 39 |
+| webconsole サーバ(JUnit) | 37 |
+| webconsole 画面(Vitest) | 58 |
+| e2e(Playwright、共有キーなし・あり) | 53 |
+
+## 残っている課題
+
+- [ ] Spring Security、Spring Data、DevTools を使う実際の対象アプリへの組込みの確認
+- [ ] CI(ビルドと e2e の自動実行)の用意
