@@ -1,0 +1,255 @@
+package cherry.sidedoor.resolve;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+
+import java.lang.reflect.Method;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import cherry.sidedoor.ErrorCode;
+import cherry.sidedoor.SidedoorException;
+import cherry.sidedoor.resolve.sub.PublicChild;
+
+class MethodResolverTest {
+
+    @SuppressWarnings("unused")
+    static class Overloads {
+
+        static class Inner {
+        }
+
+        void single(Integer a) {
+        }
+
+        void overload() {
+        }
+
+        void overload(int a) {
+        }
+
+        void overload(Integer a) {
+        }
+
+        void overload(String... a) {
+        }
+
+        void overload(Map.Entry<String, String> a, Inner b) {
+        }
+
+        void date(java.util.Date a) {
+        }
+
+        void date(java.sql.Timestamp a) {
+        }
+
+        void date(java.security.Timestamp a) {
+        }
+
+        private void privateMethod() {
+        }
+
+        void packagePrivateMethod() {
+        }
+
+        static void staticMethod() {
+        }
+
+        Runnable lambda() {
+            return () -> {
+            };
+        }
+
+        @Override
+        public String toString() {
+            return "";
+        }
+    }
+
+    static class Child extends Overloads {
+
+        @Override
+        void single(Integer a) {
+        }
+
+        void own() {
+        }
+    }
+
+    interface Repository<T> {
+
+        T find(T key);
+
+        void save(T[] entities);
+
+        default void inherited() {
+        }
+
+        static void interfaceStatic() {
+        }
+    }
+
+    interface StringRepository extends Repository<String> {
+
+        @Override
+        String find(String key);
+    }
+
+    abstract static class AbstractStringRepository implements StringRepository {
+    }
+
+    static class StringRepositoryImpl implements Repository<String> {
+
+        @Override
+        public String find(String key) {
+            return key;
+        }
+
+        @Override
+        public void save(String[] entities) {
+        }
+    }
+
+    /** 総称型でない親のメソッドで、インタフェースのメソッドを実装する。 */
+    static class FindString {
+
+        public String find(String key) {
+            return key;
+        }
+    }
+
+    abstract static class InheritingImplementation extends FindString implements Repository<String> {
+    }
+
+    static class GenericBase<T> {
+
+        void accept(T value) {
+        }
+
+        void accept(Integer value) {
+        }
+    }
+
+    static class StringChild extends GenericBase<String> {
+    }
+
+    private static List<String> candidates(Class<?> type) {
+        return MethodResolver.candidates(type).stream().map(MethodNotation::canonical).toList();
+    }
+
+    @Test
+    void 候補はコンパイラが生成したものとObjectのメソッドを含まない() {
+        assertThat(candidates(Overloads.class)).containsExactly(
+                "date(java.security.Timestamp)",
+                "date(java.sql.Timestamp)",
+                "date(java.util.Date)",
+                "lambda()",
+                "overload()",
+                "overload(int)",
+                "overload(java.lang.Integer)",
+                "overload(java.lang.String[])",
+                "overload(java.util.Map$Entry,cherry.sidedoor.resolve.MethodResolverTest$Overloads$Inner)",
+                "packagePrivateMethod()",
+                "privateMethod()",
+                "single(java.lang.Integer)",
+                "staticMethod()",
+                "toString()");
+    }
+
+    @Test
+    void 継承したメソッドはprivateとオーバーライドされたものを除く() {
+        assertThat(candidates(Child.class)).contains("own()", "packagePrivateMethod()", "staticMethod()", "overload()")
+                .doesNotContain("privateMethod()").containsOnlyOnce("single(java.lang.Integer)");
+        assertThat(MethodResolver.resolve(Child.class, "single").getDeclaringClass()).isEqualTo(Child.class);
+        assertThat(MethodResolver.resolve(Child.class, "staticMethod").getDeclaringClass()).isEqualTo(Overloads.class);
+    }
+
+    @Test
+    void 総称型の親のメソッドは二重に挙がらない() {
+        assertThat(candidates(StringRepositoryImpl.class))
+                .containsExactly("find(java.lang.String)", "inherited()", "save(java.lang.String[])");
+        assertThat(candidates(StringRepository.class))
+                .containsExactly("find(java.lang.String)", "inherited()", "save(java.lang.Object[])");
+        assertThat(candidates(AbstractStringRepository.class))
+                .containsExactly("find(java.lang.String)", "inherited()", "save(java.lang.Object[])");
+        assertThat(candidates(InheritingImplementation.class))
+                .containsExactly("find(java.lang.String)", "inherited()", "save(java.lang.Object[])");
+        assertThat(candidates(StringChild.class))
+                .containsExactly("accept(java.lang.Integer)", "accept(java.lang.Object)");
+    }
+
+    @Test
+    void インタフェースの静的メソッドは宣言したインタフェースだけの候補になる() {
+        assertThat(candidates(Repository.class)).contains("interfaceStatic()");
+        assertThat(candidates(StringRepository.class)).doesNotContain("interfaceStatic()");
+    }
+
+    @Test
+    void publicでない親から継承したメソッドも候補になる() {
+        assertThat(candidates(PublicChild.class)).containsExactly("visible()");
+        assertThat(MethodResolver.resolve(PublicChild.class, "visible").isBridge()).isFalse();
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            single                                | single(java.lang.Integer)
+            single(Integer)                       | single(java.lang.Integer)
+            overload()                            | overload()
+            overload ( int )                      | overload(int)
+            overload(Integer)                     | overload(java.lang.Integer)
+            overload(java.lang.Integer)           | overload(java.lang.Integer)
+            overload(String[])                    | overload(java.lang.String[])
+            overload(java.lang.String[])          | overload(java.lang.String[])
+            overload(Entry, Inner)                | overload(java.util.Map$Entry,cherry.sidedoor.resolve.MethodResolverTest$Overloads$Inner)
+            overload(java.util.Map.Entry,Inner)   | overload(java.util.Map$Entry,cherry.sidedoor.resolve.MethodResolverTest$Overloads$Inner)
+            overload(java.util.Map$Entry,Inner)   | overload(java.util.Map$Entry,cherry.sidedoor.resolve.MethodResolverTest$Overloads$Inner)
+            date(Date)                            | date(java.util.Date)
+            date(java.sql.Timestamp)              | date(java.sql.Timestamp)
+            privateMethod                         | privateMethod()
+            """)
+    void 指定からメソッドを決める(String specification, String expected) {
+        Method method = MethodResolver.resolve(Overloads.class, specification);
+        assertThat(MethodNotation.canonical(method)).isEqualTo(expected);
+    }
+
+    @Test
+    void 複数該当すれば候補を付けて失敗する() {
+        assertThatExceptionOfType(SidedoorException.class)
+                .isThrownBy(() -> MethodResolver.resolve(Overloads.class, "date(Timestamp)"))
+                .satisfies(e -> assertThat(e.code()).isEqualTo(ErrorCode.METHOD_AMBIGUOUS))
+                .satisfies(e -> assertThat(e.candidates())
+                        .containsExactly("date(java.security.Timestamp)", "date(java.sql.Timestamp)"));
+        assertThatExceptionOfType(SidedoorException.class)
+                .isThrownBy(() -> MethodResolver.resolve(Overloads.class, "overload"))
+                .satisfies(e -> assertThat(e.candidates()).hasSize(5));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "none", "single()", "single(int)", "single(Integer,Integer)", "wait", "overload(Map$Entry,Inner)" })
+    void 該当しなければMETHOD_NOT_FOUNDになる(String specification) {
+        assertThatExceptionOfType(SidedoorException.class)
+                .isThrownBy(() -> MethodResolver.resolve(Overloads.class, specification))
+                .satisfies(e -> assertThat(e.code()).isEqualTo(ErrorCode.METHOD_NOT_FOUND));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "", "(", "a(", "a)", "a(int", "a(,)", "a(int,)", "a(List<String>)", "a(String...)", "1a", "a()b", "a.b" })
+    void 書式の誤りはINVALID_REQUESTになる(String specification) {
+        assertThatExceptionOfType(SidedoorException.class)
+                .isThrownBy(() -> MethodResolver.resolve(Overloads.class, specification))
+                .satisfies(e -> assertThat(e.code()).isEqualTo(ErrorCode.INVALID_REQUEST));
+    }
+
+    @Test
+    void 単純名による表記にする() {
+        assertThat(MethodNotation.shortened(MethodResolver.resolve(Overloads.class, "overload(String[])")))
+                .isEqualTo("overload(String[])");
+        assertThat(MethodNotation.shortened(MethodResolver.resolve(Overloads.class, "overload(Entry,Inner)")))
+                .isEqualTo("overload(Entry,Inner)");
+    }
+}
