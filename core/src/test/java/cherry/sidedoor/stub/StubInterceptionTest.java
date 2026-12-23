@@ -1,0 +1,334 @@
+package cherry.sidedoor.stub;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+
+import java.io.IOException;
+import java.lang.reflect.Proxy;
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+import org.aspectj.lang.ProceedingJoinPoint;
+import org.aspectj.lang.annotation.Around;
+import org.aspectj.lang.annotation.Aspect;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.aop.support.AopUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.EnableAspectJAutoProxy;
+
+import cherry.sidedoor.resolve.ClassResolver;
+import cherry.sidedoor.script.ScriptEvaluator;
+import cherry.sidedoor.script.ValueConversionException;
+import cherry.sidedoor.script.ValueConverter;
+import cherry.sidedoor.stub.StubInterceptionTest.CglibConfig;
+import cherry.sidedoor.stub.StubInterceptionTest.JdkConfig;
+
+/** CGLIB プロキシと JDK プロキシの両方で、同じ振る舞いを確かめる。 */
+@ParameterizedClass(name = "{0}")
+@ValueSource(classes = { CglibConfig.class, JdkConfig.class })
+public class StubInterceptionTest {
+
+    public record Dto(Long id) {
+    }
+
+    interface Finder<T> {
+
+        T find(T key);
+
+        List<T> findAll();
+    }
+
+    interface Calculator {
+
+        long add(long a, long b);
+
+        int primitive();
+
+        BigDecimal decimal(BigDecimal a);
+
+        void nothing();
+
+        void throwing() throws IOException;
+
+        List<Dto> dtos();
+
+        default String defaultMethod() {
+            return "original";
+        }
+    }
+
+    abstract static class Base<T> implements Finder<T> {
+
+        @Override
+        public List<T> findAll() {
+            return List.of();
+        }
+    }
+
+    static class Service extends Base<Dto> implements Calculator {
+
+        @Override
+        public Dto find(Dto key) {
+            return key;
+        }
+
+        @Override
+        public long add(long a, long b) {
+            return a + b;
+        }
+
+        @Override
+        public int primitive() {
+            return 1;
+        }
+
+        @Override
+        public BigDecimal decimal(BigDecimal a) {
+            return a;
+        }
+
+        @Override
+        public void nothing() {
+        }
+
+        @Override
+        public void throwing() {
+        }
+
+        @Override
+        public List<Dto> dtos() {
+            return List.of();
+        }
+    }
+
+    static class SubService extends Service {
+    }
+
+    @Aspect
+    static class StubAspect {
+
+        @Autowired
+        private StubInterception stubs;
+
+        @Around("execution(* cherry.sidedoor.stub.StubInterceptionTest.*.*(..))"
+                + " && !within(cherry.sidedoor.stub.StubInterceptionTest.*Config)")
+        Object around(ProceedingJoinPoint pjp) throws Throwable {
+            return stubs.around(pjp);
+        }
+    }
+
+    abstract static class BaseConfig {
+
+        @Bean
+        Service service() {
+            return new Service();
+        }
+
+        @Bean
+        SubService subService() {
+            return new SubService();
+        }
+
+        /** Spring Data のリポジトリのように、Bean 自体が JDK プロキシであるもの。 */
+        @Bean
+        DtoFinder dtoFinder() {
+            return (DtoFinder) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] { DtoFinder.class },
+                    (proxy, method, args) -> method.getName().equals("findAll") ? List.of() : null);
+        }
+
+        @Bean
+        StubAspect stubAspect() {
+            return new StubAspect();
+        }
+
+        @Bean
+        StubInterception stubInterception(AnnotationConfigApplicationContext context) {
+            ScriptEvaluator evaluator = new ScriptEvaluator(context);
+            return new StubInterception(registry(context), evaluator, new ValueConverter(context.getClassLoader()));
+        }
+
+        @Bean
+        StubRegistry registry(AnnotationConfigApplicationContext context) {
+            return new StubRegistry(new ClassResolver(context.getClassLoader()), new ScriptEvaluator(context));
+        }
+    }
+
+    interface DtoFinder extends Finder<Dto> {
+    }
+
+    @Configuration
+    @EnableAspectJAutoProxy(proxyTargetClass = true)
+    static class CglibConfig extends BaseConfig {
+    }
+
+    @Configuration
+    @EnableAspectJAutoProxy(proxyTargetClass = false)
+    static class JdkConfig extends BaseConfig {
+    }
+
+    private final Class<?> config;
+
+    private AnnotationConfigApplicationContext context;
+
+    private StubRegistry registry;
+
+    private Calculator calculator;
+
+    private Finder<Dto> finder;
+
+    public StubInterceptionTest(Class<?> config) {
+        this.config = config;
+    }
+
+    @BeforeEach
+    @SuppressWarnings("unchecked")
+    void setUp() {
+        context = new AnnotationConfigApplicationContext(config);
+        registry = context.getBean(StubRegistry.class);
+        calculator = (Calculator) context.getBean("service");
+        finder = (Finder<Dto>) context.getBean("service");
+        assertThat(AopUtils.isJdkDynamicProxy(calculator)).isEqualTo(config == JdkConfig.class);
+    }
+
+    @AfterEach
+    void tearDown() {
+        context.close();
+    }
+
+    private Stub register(Class<?> type, String method, String script) {
+        return registry.register(type.getName(), method, script);
+    }
+
+    @Test
+    void 登録の有無で戻り値が変わる() {
+        assertThat(calculator.add(1, 2)).isEqualTo(3);
+        register(Service.class, "add", "9999");
+        assertThat(calculator.add(1, 2)).isEqualTo(9999);
+        assertThat(calculator.primitive()).isEqualTo(1);
+        register(Service.class, "add(long,long)", "8888");
+        assertThat(calculator.add(1, 2)).isEqualTo(8888);
+        assertThat(registry.remove(Service.class.getName(), "add")).isTrue();
+        assertThat(calculator.add(1, 2)).isEqualTo(3);
+    }
+
+    @Test
+    void 元の引数を参照できる() {
+        register(Service.class, "add", "arg0 * arg1 * args.length");
+        assertThat(calculator.add(3, 4)).isEqualTo(24);
+        register(Service.class, "decimal", "arg0.negate()");
+        assertThat(calculator.decimal(new BigDecimal("1.10"))).isEqualTo(new BigDecimal("-1.10"));
+    }
+
+    @Test
+    void 戻り値を宣言の型へ変換する() {
+        register(Service.class, "dtos", "[{id: 1}]");
+        assertThat(calculator.dtos()).containsExactly(new Dto(1L));
+        register(Service.class, "decimal", "'1.10'");
+        assertThat(calculator.decimal(BigDecimal.ONE)).isEqualTo(new BigDecimal("1.10"));
+        register(Service.class, "decimal", "null");
+        assertThat(calculator.decimal(BigDecimal.ONE)).isNull();
+        register(Service.class, "nothing", "'捨てられる値'");
+        calculator.nothing();
+    }
+
+    @Test
+    void 変換できなければ実行時例外になる() {
+        register(Service.class, "primitive", "null");
+        assertThatExceptionOfType(StubExecutionException.class).isThrownBy(() -> calculator.primitive())
+                .withMessageContaining("Service#primitive()")
+                .withCauseInstanceOf(ValueConversionException.class);
+    }
+
+    @Test
+    void Javaの例外はそのまま投げる() {
+        register(Service.class, "throwing", "throw new (Java.type('java.io.IOException'))('checked')");
+        if (config == JdkConfig.class) {
+            assertThatExceptionOfType(IOException.class).isThrownBy(() -> calculator.throwing()).withMessage("checked");
+        }
+        register(Service.class, "add", "throw new (Java.type('java.lang.IllegalStateException'))('state')");
+        assertThatExceptionOfType(IllegalStateException.class).isThrownBy(() -> calculator.add(1, 2))
+                .withMessage("state").withNoCause();
+    }
+
+    @Test
+    void JavaScriptのエラーは実行時例外になる() {
+        register(Service.class, "nothing", "foo.bar");
+        assertThatExceptionOfType(StubExecutionException.class).isThrownBy(() -> calculator.nothing())
+                .withMessageContaining("Service#nothing()").withMessageContaining("foo is not defined");
+    }
+
+    @Test
+    void インタフェースやスーパークラスに登録したスタブが効く() {
+        register(Calculator.class, "add", "1");
+        assertThat(calculator.add(1, 2)).isEqualTo(1);
+        assertThat(((Calculator) context.getBean("subService")).add(1, 2)).isEqualTo(1);
+        register(Service.class, "add", "2");
+        assertThat(calculator.add(1, 2)).isEqualTo(2);
+        assertThat(((Calculator) context.getBean("subService")).add(1, 2)).isEqualTo(2);
+        register(SubService.class, "add", "3");
+        assertThat(calculator.add(1, 2)).isEqualTo(2);
+        assertThat(((Calculator) context.getBean("subService")).add(1, 2)).isEqualTo(3);
+    }
+
+    @Test
+    void 総称型のインタフェースのメソッドに効く() {
+        register(Service.class, "find(Dto)", "({id: 1})");
+        assertThat(finder.find(new Dto(0L))).isEqualTo(new Dto(1L));
+        registry.clear(null);
+        register(Finder.class, "find(Object)", "({id: 2})");
+        assertThat(finder.find(new Dto(0L))).isEqualTo(new Dto(2L));
+    }
+
+    @Test
+    void 継承したメソッドとデフォルトメソッドに効く() {
+        register(Service.class, "findAll", "[{id: 1}]");
+        assertThat(finder.findAll()).containsExactly(new Dto(1L));
+        registry.clear(null);
+        register(Finder.class, "findAll", "[{id: 2}]");
+        assertThat(finder.findAll()).containsExactly(new Dto(2L));
+        register(Service.class, "defaultMethod", "'stubbed'");
+        assertThat(calculator.defaultMethod()).isEqualTo("stubbed");
+    }
+
+    @Test
+    void Bean自体がJDKプロキシでも効く() {
+        DtoFinder dtoFinder = context.getBean(DtoFinder.class);
+        assertThat(dtoFinder.findAll()).isEmpty();
+        register(DtoFinder.class, "findAll", "[{id: 1}]");
+        assertThat(dtoFinder.findAll()).containsExactly(new Dto(1L));
+        register(DtoFinder.class, "find", "({id: arg0.id() + 1})");
+        assertThat(dtoFinder.find(new Dto(1L))).isEqualTo(new Dto(2L));
+    }
+
+    @Test
+    void 登録と解除をしながら複数のスレッドから呼び出せる() throws Exception {
+        try (ExecutorService executor = Executors.newFixedThreadPool(8)) {
+            List<Future<Long>> futures = new ArrayList<>();
+            for (int i = 0; i < 200; i++) {
+                int n = i;
+                futures.add(executor.submit(() -> {
+                    if (n % 2 == 0) {
+                        register(Service.class, "add", "9999");
+                    } else {
+                        registry.remove(Service.class.getName(), "add");
+                    }
+                    return calculator.add(1, 2);
+                }));
+            }
+            for (Future<Long> future : futures) {
+                assertThat(future.get()).isIn(3L, 9999L);
+            }
+        }
+    }
+}
