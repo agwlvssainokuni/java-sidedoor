@@ -141,6 +141,9 @@ subprojects {
         useJUnitPlatform()
         // GraalVM のインタプリタ実行の警告を抑止する。
         systemProperty("polyglot.engine.WarnInterpreterOnly", "false")
+        // テストのアプリを 127.0.0.1 だけで待ち受けさせる。macOS では、全アドレスで待ち受けると、別のプロセスが
+        // 127.0.0.1 で使っているポートを割り当てられることがあり、localhost への要求がそのプロセスに届いてしまう。
+        systemProperty("server.address", "127.0.0.1")
         jvmArgs("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow", "-XX:+EnableDynamicAgentLoading", "-Xshare:off")
     }
 }
