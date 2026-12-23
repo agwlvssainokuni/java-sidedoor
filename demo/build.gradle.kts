@@ -17,3 +17,21 @@ dependencies {
 tasks.jar {
     enabled = false
 }
+
+// GraalVM(Truffle)がネイティブアクセスと Unsafe を使うことの警告を抑止する。
+tasks.bootRun {
+    jvmArgs("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow")
+}
+
+// Unsafe の警告はマニフェストでは抑止できない。
+
+tasks.bootJar {
+    manifest {
+        attributes("Enable-Native-Access" to "ALL-UNNAMED")
+    }
+}
+
+tasks.test {
+    // Mockito のエージェントの読込みに伴う、クラスデータ共有の警告を抑止する。
+    jvmArgs("-Xshare:off")
+}

@@ -1,0 +1,55 @@
+package cherry.sidedoor.demo;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.web.client.RestClient;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = "demo.stub-loader.enabled=true")
+class StubLoaderTest {
+
+    @LocalServerPort
+    private int port;
+
+    private RestClient client;
+
+    @BeforeEach
+    void setUp() {
+        client = RestClient.create("http://localhost:" + port);
+    }
+
+    private String get(String path) {
+        return client.get().uri(path).retrieve().body(String.class);
+    }
+
+    @Test
+    void 起動時にサンプルのスタブが全件登録される() throws IOException {
+        JsonNode stubs = JsonMapper.builder().build().readTree(get("/sidedoor/v1/stubs")).get("stubs");
+        assertThat(stubs).extracting(stub -> stub.get("method").stringValue()).containsExactly(
+                "toBeStubbed1(java.lang.Integer,java.lang.Integer)",
+                "toBeStubbed1(java.math.BigDecimal,java.math.BigDecimal)",
+                "toBeStubbed2(java.time.LocalDate,java.time.LocalTime)");
+        try (Stream<Path> files = Files.walk(Path.of("stub-samples"))) {
+            assertThat(files.filter(Files::isRegularFile)).hasSize(stubs.size());
+        }
+    }
+
+    @Test
+    void 登録されたスタブが効く() {
+        assertThat(get("/api/sample/stubbed1/int?p1=1000&p2=234")).isEqualTo("9999");
+        assertThat(get("/api/sample/stubbed1/decimal?p1=1.5&p2=2")).isEqualTo("3.0");
+        assertThat(get("/api/sample/stubbed2?p1=2026-12-23&p2=12:34:56")).isEqualTo("\"2001-02-03T04:05:06\"");
+    }
+}

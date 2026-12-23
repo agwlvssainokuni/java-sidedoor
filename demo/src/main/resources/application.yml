@@ -1,0 +1,13 @@
+spring:
+  application:
+    name: java-sidedoor-demo
+
+server:
+  port: 8080
+
+# HTTP API を共有キーで保護するには、環境変数 SIDEDOOR_API_KEY を設定する。
+
+demo:
+  stub-loader:
+    enabled: false
+    directory: stub-samples
