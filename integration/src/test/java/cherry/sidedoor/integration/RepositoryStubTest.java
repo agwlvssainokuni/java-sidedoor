@@ -23,6 +23,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 
+import org.hibernate.Hibernate;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -30,7 +31,13 @@ import org.springframework.aop.aspectj.AspectJExpressionPointcut;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import cherry.sidedoor.integration.app.domain.Customer;
+import cherry.sidedoor.integration.app.domain.CustomerRepository;
 import cherry.sidedoor.integration.app.domain.Product;
 import cherry.sidedoor.integration.app.domain.ProductRepository;
 import cherry.sidedoor.integration.app.domain.PurchaseOrderRepository;
@@ -127,6 +134,24 @@ class RepositoryStubTest extends AppTest {
         String body = client.invoke(OrderService.class, "place", "['bob', [{productCode: 'A1', quantity: 1}]]").body();
         assertThat(body).contains("THREW", DataIntegrityViolationException.class.getName());
         assertThat(customers.findByName("bob")).isEmpty();
+    }
+
+    /** Page の件数なども失われず、エンティティの読み込んでいない関連も読み込まない。 */
+    @Test
+    void 元の処理の戻り値をそのまま返す(@Autowired TransactionTemplate transaction) {
+        stub(ProductRepository.class, "findAll(Pageable)", "const result = proceed(); result");
+        PageRequest request = PageRequest.of(1, 2, Sort.by("code"));
+        Page<Product> page = products.findAll(request);
+        assertThat(page.getContent()).extracting(Product::getCode).containsExactly("B1");
+        assertThat(page.getTotalElements()).isEqualTo(3);
+        assertThat(page.getPageable()).isEqualTo(request);
+
+        transaction.executeWithoutResult(status -> {
+            Customer alice = customers.findByName("alice").orElseThrow();
+            stub(CustomerRepository.class, "findByName", "const result = proceed(); result");
+            assertThat(customers.findByName("alice")).containsSame(alice);
+            assertThat(Hibernate.isInitialized(alice.getOrders())).isFalse();
+        });
     }
 
     /** default メソッドの本体は、スタブのアスペクトより内側のプロキシのメソッドを呼ぶ。 */
