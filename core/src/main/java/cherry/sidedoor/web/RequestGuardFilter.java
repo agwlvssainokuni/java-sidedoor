@@ -12,15 +12,15 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import cherry.sidedoor.SidedoorException;
 
-/** 共有キーが正しくない要求を、対象アプリの処理に入る前に拒否する。 */
-public class ApiKeyFilter implements Filter {
+/** 受け付けない要求を、対象アプリの処理(CORS のフィルタや認証など)に入る前に拒否する。 */
+public class RequestGuardFilter implements Filter {
 
-    private final ApiKey apiKey;
+    private final RequestGuard guard;
 
     private final ApiJson json;
 
-    public ApiKeyFilter(ApiKey apiKey, ApiJson json) {
-        this.apiKey = apiKey;
+    public RequestGuardFilter(RequestGuard guard, ApiJson json) {
+        this.guard = guard;
         this.json = json;
     }
 
@@ -28,7 +28,7 @@ public class ApiKeyFilter implements Filter {
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
             throws IOException, ServletException {
         try {
-            apiKey.verify((HttpServletRequest) request);
+            guard.verify((HttpServletRequest) request);
         } catch (SidedoorException e) {
             json.write((HttpServletResponse) response, e.code().status(), json.format(ErrorView.of(e)));
             return;

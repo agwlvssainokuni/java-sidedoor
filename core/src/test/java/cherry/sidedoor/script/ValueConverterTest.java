@@ -10,15 +10,19 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -27,6 +31,8 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.core.MethodParameter;
 import org.springframework.util.ReflectionUtils;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
+
 @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class ValueConverterTest {
 
@@ -34,6 +40,13 @@ class ValueConverterTest {
     }
 
     record Nested(Dto dto, List<Dto> list, LocalDate date, DayOfWeek day, BigDecimal amount) {
+    }
+
+    record Scalars(@Nullable Byte by, byte @Nullable [] bytes, @Nullable Float fl, double @Nullable [] doubles,
+            @Nullable Boolean flag, @Nullable Integer number, @Nullable Long millis, @Nullable LocalDate date,
+            @Nullable LocalDateTime dateTime, @Nullable LocalTime time, @Nullable OffsetDateTime offset,
+            @Nullable String string, @Nullable Object object, @Nullable Character character, @Nullable DayOfWeek day,
+            @Nullable List<LocalDate> dates, @JsonFormat(pattern = "yyyy/MM/dd") @Nullable LocalDate formatted) {
     }
 
     interface Repository<T> {
@@ -106,6 +119,42 @@ class ValueConverterTest {
         abstract <T extends Comparable<T>> List<T> comparableList();
 
         abstract CharSequence charSequence();
+
+        abstract byte primitiveByte();
+
+        abstract byte[] byteArray();
+
+        abstract boolean[] booleanArray();
+
+        abstract char character();
+
+        abstract char[] charArray();
+
+        abstract float primitiveFloat();
+
+        abstract Float wrappedFloat();
+
+        abstract double primitiveDouble();
+
+        abstract boolean primitiveBoolean();
+
+        abstract Boolean wrappedBoolean();
+
+        abstract OffsetDateTime offsetDateTime();
+
+        abstract java.util.Date utilDate();
+
+        abstract List<LocalDate> localDateList();
+
+        abstract Optional<String> optionalString();
+
+        abstract Optional<Integer> optionalInteger();
+
+        abstract List<String> stringList();
+
+        abstract List<Float> floatList();
+
+        abstract Scalars scalars();
     }
 
     private final ValueConverter converter = new ValueConverter(getClass().getClassLoader());
@@ -199,6 +248,142 @@ class ValueConverterTest {
     @MethodSource("failures")
     void 変換できなければエラーになる(@Nullable Object value, String target) {
         assertThatExceptionOfType(ValueConversionException.class).isThrownBy(() -> convert(value, target));
+    }
+
+    private static final Instant LOCAL_MIDNIGHT = Instant.parse("2026-01-01T15:00:00Z");
+
+    private static final LocalDate DATE = LocalDate.of(2026, 1, 2);
+
+    private TimeZone defaultTimeZone;
+
+    /** 日付がずれたときに気付けるよう、UTC でないタイムゾーンにする。 */
+    @BeforeEach
+    void setTimeZone() {
+        defaultTimeZone = TimeZone.getDefault();
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"));
+    }
+
+    @AfterEach
+    void restoreTimeZone() {
+        TimeZone.setDefault(defaultTimeZone);
+    }
+
+    static Stream<Arguments> dates() {
+        return Stream.of(
+                Arguments.of("localDate", DATE),
+                Arguments.of("localDateTime", DATE.atStartOfDay()),
+                Arguments.of("localTime", LocalTime.MIDNIGHT),
+                Arguments.of("instant", LOCAL_MIDNIGHT),
+                Arguments.of("utilDate", java.util.Date.from(LOCAL_MIDNIGHT)));
+    }
+
+    @ParameterizedTest
+    @MethodSource("dates")
+    void JavaScriptのDateは既定のタイムゾーンで変換する(String target, Object expected) {
+        assertThat(convert(LOCAL_MIDNIGHT, target)).isEqualTo(expected);
+    }
+
+    @Test
+    void コレクションや項目の中のDateも同じように変換する() {
+        assertThat(convert(List.of(LOCAL_MIDNIGHT), "localDateList")).isEqualTo(List.of(DATE));
+        assertThat(((OffsetDateTime) convert(LOCAL_MIDNIGHT, "offsetDateTime")).toInstant()).isEqualTo(LOCAL_MIDNIGHT);
+        Scalars scalars = scalars(Map.of("date", LOCAL_MIDNIGHT, "dateTime", LOCAL_MIDNIGHT, "time", LOCAL_MIDNIGHT,
+                "offset", LOCAL_MIDNIGHT, "millis", LOCAL_MIDNIGHT, "object", LOCAL_MIDNIGHT, "string", LOCAL_MIDNIGHT,
+                "dates", List.of(LOCAL_MIDNIGHT)));
+        assertThat(scalars.date()).isEqualTo(DATE);
+        assertThat(scalars.dateTime()).isEqualTo(DATE.atStartOfDay());
+        assertThat(scalars.time()).isEqualTo(LocalTime.MIDNIGHT);
+        assertThat(scalars.offset().toInstant()).isEqualTo(LOCAL_MIDNIGHT);
+        assertThat(scalars.millis()).isEqualTo(LOCAL_MIDNIGHT.toEpochMilli());
+        assertThat(scalars.object()).isEqualTo(LOCAL_MIDNIGHT);
+        assertThat(scalars.string()).isEqualTo("2026-01-01T15:00:00Z");
+        assertThat(scalars.dates()).containsExactly(DATE);
+    }
+
+    private Scalars scalars(Map<String, Object> value) {
+        return (Scalars) convert(value, "scalars");
+    }
+
+    @Test
+    void 項目も宣言の型へ変換する() {
+        Scalars scalars = scalars(Map.of("by", 127, "bytes", List.of(1, -128), "fl", 1.5, "doubles",
+                List.of(1, new BigDecimal("2.5")), "flag", "true", "number", "12", "formatted", "2026/01/02", "date",
+                "2026-01-02", "dateTime", "2026-01-02T03:04:05"));
+        assertThat(scalars.by()).isEqualTo((byte) 127);
+        assertThat(scalars.bytes()).containsExactly(1, -128);
+        assertThat(scalars.fl()).isEqualTo(1.5f);
+        assertThat(scalars.doubles()).containsExactly(1, 2.5);
+        assertThat(scalars.flag()).isTrue();
+        assertThat(scalars.number()).isEqualTo(12);
+        assertThat(scalars.formatted()).isEqualTo(DATE);
+        assertThat(scalars.date()).isEqualTo(DATE);
+        assertThat(scalars.dateTime()).isEqualTo(LocalDateTime.of(2026, 1, 2, 3, 4, 5));
+        assertThat(scalars(Map.of("string", "", "object", "")).string()).isEmpty();
+        assertThat(scalars(Map.of("string", "", "object", "")).object()).isEqualTo("");
+        assertThat(scalars(Map.of("bytes", "AQI=")).bytes()).containsExactly(1, 2);
+    }
+
+    static Stream<Arguments> lossyScalars() {
+        return Stream.of(
+                Arguments.of(200, "primitiveByte", "by"),
+                Arguments.of(-129, "primitiveByte", "by"),
+                Arguments.of(List.of(200), "byteArray", "bytes"),
+                Arguments.of(new BigDecimal("1e300").toBigInteger(), "primitiveFloat", "fl"),
+                Arguments.of(1e300, "wrappedFloat", "fl"),
+                Arguments.of("1e300", "wrappedFloat", "fl"),
+                Arguments.of(List.of(new BigDecimal("1e400")), "floatList", "doubles"),
+                Arguments.of(new BigDecimal("1e400"), "primitiveDouble", "doubles"),
+                Arguments.of(5, "primitiveBoolean", "flag"),
+                Arguments.of(1, "wrappedBoolean", "flag"),
+                Arguments.of(List.of(5, 0), "booleanArray", "flag"),
+                Arguments.of("", "integer", "number"),
+                Arguments.of(" ", "integer", "number"),
+                Arguments.of("1 2", "integer", "number"),
+                Arguments.of("", "wrappedBoolean", "flag"),
+                Arguments.of("", "localDate", "date"),
+                Arguments.of("", "offsetDateTime", "offset"),
+                Arguments.of("", "dayOfWeek", "day"),
+                Arguments.of("", "character", "character"),
+                Arguments.of("", "byteArray", "bytes"),
+                Arguments.of("", "stringList", "dates"),
+                Arguments.of(List.of(""), "longList", "dates"),
+                Arguments.of("", "dto", "offset"),
+                Arguments.of("", "optionalInteger", "number"),
+                Arguments.of("2026-01-01T15:00:00Z", "localDate", "date"),
+                Arguments.of("2026-01-02T03:04:05", "localDate", "date"),
+                Arguments.of("2026-01-02T00:00:00+09:00", "localDate", "date"),
+                Arguments.of("2026-01-01T15:00:00Z", "localDateTime", "dateTime"),
+                Arguments.of("2026-01-02T00:00:00+09:00", "localDateTime", "dateTime"),
+                Arguments.of("2026-01-02T03:04:05", "localTime", "time"),
+                Arguments.of("03:04:05Z", "localTime", "time"),
+                Arguments.of(java.util.Date.from(LOCAL_MIDNIGHT), "localDate", "date"),
+                Arguments.of(5, "localDate", "date"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("lossyScalars")
+    void 値が黙って変わる変換は入れ子でもエラーになる(Object value, String target, String component) {
+        assertThatExceptionOfType(ValueConversionException.class).as("最上位").isThrownBy(() -> convert(value, target));
+        assertThatExceptionOfType(ValueConversionException.class).as("項目")
+                .isThrownBy(() -> scalars(Map.of(component, value)));
+    }
+
+    @Test
+    void 空文字は文字列として受け取れる型へは変換できる() {
+        assertThat(convert("", "string")).isEqualTo("");
+        assertThat(convert("", "charSequence")).isEqualTo("");
+        assertThat(convert("", "object")).isEqualTo("");
+        assertThat(convert("", "optionalString")).isEqualTo(Optional.of(""));
+        assertThat(convert("", "charArray")).isEqualTo(new char[0]);
+        assertThat(convert("a, b", "charArray")).isEqualTo("a, b".toCharArray());
+        assertThat(convert(List.of(""), "stringList")).isEqualTo(List.of(""));
+        assertThat(convert(" ", "character")).isEqualTo(' ');
+    }
+
+    @Test
+    void 無限大は無限大のまま渡せる() {
+        assertThat(convert(Double.POSITIVE_INFINITY, "primitiveFloat")).isEqualTo(Float.POSITIVE_INFINITY);
+        assertThat(convert("-Infinity", "primitiveDouble")).isEqualTo(Double.NEGATIVE_INFINITY);
     }
 
     @Test

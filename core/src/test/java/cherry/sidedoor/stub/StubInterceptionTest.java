@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import java.io.IOException;
 import java.lang.reflect.Proxy;
+import java.lang.reflect.UndeclaredThrowableException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -60,6 +62,8 @@ public class StubInterceptionTest {
         void nothing();
 
         void throwing() throws IOException;
+
+        void undeclared();
 
         List<Dto> dtos();
 
@@ -103,7 +107,11 @@ public class StubInterceptionTest {
         }
 
         @Override
-        public void throwing() {
+        public void throwing() throws IOException {
+        }
+
+        @Override
+        public void undeclared() {
         }
 
         @Override
@@ -147,6 +155,14 @@ public class StubInterceptionTest {
                     (proxy, method, args) -> method.getName().equals("findAll") ? List.of() : null);
         }
 
+        /** Spring Data のリポジトリのように、型変数がプロキシのインタフェースでだけ決まるもの。 */
+        @Bean
+        Object repository() {
+            ProxyFactory factory = new ProxyFactory(new GenericFinder<Dto>());
+            factory.setInterfaces(DtoFinder.class);
+            return factory.getProxy();
+        }
+
         @Bean
         StubAspect stubAspect() {
             return new StubAspect();
@@ -154,17 +170,25 @@ public class StubInterceptionTest {
 
         @Bean
         StubInterception stubInterception(AnnotationConfigApplicationContext context) {
-            ScriptEvaluator evaluator = new ScriptEvaluator(context);
+            ScriptEvaluator evaluator = new ScriptEvaluator(context, getClass().getClassLoader());
             return new StubInterception(registry(context), evaluator, new ValueConverter(context.getClassLoader()));
         }
 
         @Bean
         StubRegistry registry(AnnotationConfigApplicationContext context) {
-            return new StubRegistry(new ClassResolver(context.getClassLoader()), new ScriptEvaluator(context));
+            return new StubRegistry(new ClassResolver(context.getClassLoader()), new ScriptEvaluator(context, getClass().getClassLoader()));
         }
     }
 
     interface DtoFinder extends Finder<Dto> {
+    }
+
+    static class GenericFinder<T> extends Base<T> {
+
+        @Override
+        public T find(T key) {
+            return key;
+        }
     }
 
     @Configuration
@@ -253,12 +277,35 @@ public class StubInterceptionTest {
     @Test
     void Javaの例外はそのまま投げる() {
         register(Service.class, "throwing", "throw new (Java.type('java.io.IOException'))('checked')");
-        if (config == JdkConfig.class) {
-            assertThatExceptionOfType(IOException.class).isThrownBy(() -> calculator.throwing()).withMessage("checked");
-        }
+        assertThatExceptionOfType(IOException.class).isThrownBy(() -> calculator.throwing()).withMessage("checked");
         register(Service.class, "add", "throw new (Java.type('java.lang.IllegalStateException'))('state')");
         assertThatExceptionOfType(IllegalStateException.class).isThrownBy(() -> calculator.add(1, 2))
                 .withMessage("state").withNoCause();
+    }
+
+    @Test
+    void 宣言にないチェック例外はSpringのプロキシが包む() {
+        register(Service.class, "undeclared", "throw new (Java.type('java.io.IOException'))('checked')");
+        assertThatExceptionOfType(UndeclaredThrowableException.class).isThrownBy(() -> calculator.undeclared())
+                .withCauseExactlyInstanceOf(IOException.class);
+    }
+
+    @Test
+    void voidのメソッドではJavaの値にできない値も捨てる() {
+        register(Service.class, "nothing", "() => 1");
+        calculator.nothing();
+    }
+
+    @Test
+    void 型変数をプロキシのインタフェースで解決する() {
+        DtoFinder repository = context.getBean("repository", DtoFinder.class);
+        register(DtoFinder.class, "findAll", "[{id: 1}]");
+        assertThat(repository.findAll()).containsExactly(new Dto(1L));
+        registry.clear(null);
+        register(Finder.class, "findAll", "[{id: 2}]");
+        assertThat(repository.findAll()).containsExactly(new Dto(2L));
+        register(Finder.class, "find", "({id: arg0.id() + 1})");
+        assertThat(repository.find(new Dto(1L))).isEqualTo(new Dto(2L));
     }
 
     @Test
@@ -303,7 +350,7 @@ public class StubInterceptionTest {
 
     @Test
     void Bean自体がJDKプロキシでも効く() {
-        DtoFinder dtoFinder = context.getBean(DtoFinder.class);
+        DtoFinder dtoFinder = context.getBean("dtoFinder", DtoFinder.class);
         assertThat(dtoFinder.findAll()).isEmpty();
         register(DtoFinder.class, "findAll", "[{id: 1}]");
         assertThat(dtoFinder.findAll()).containsExactly(new Dto(1L));

@@ -63,8 +63,13 @@ class SidedoorApiTest {
 
     @Test
     void 対象アプリの設定は対象アプリの応答には効いている() {
-        Response response = new ApiClient(port, "/ctx").get("/app");
-        assertThat(response.body()).isEqualTo("wrapped:app");
+        ApiClient app = new ApiClient(port, "/ctx");
+        assertThat(app.send("GET", "/app", null, null, "API-Version", "1", "X-User", "a").body())
+                .isEqualTo("wrapped:app");
+        // バージョンのヘッダがない要求は失敗する。
+        assertThat(app.send("GET", "/app", null, null, "X-User", "a").body()).isEqualTo("wrapped:handled by application");
+        assertThat(app.send("GET", "/app", null, null, "API-Version", "1", "X-User", "a", "Origin",
+                "http://evil.example").headers().firstValue("Access-Control-Allow-Origin")).contains("*");
     }
 
     @Test
@@ -110,6 +115,30 @@ class SidedoorApiTest {
         assertThat(response.text("/text")).startsWith(text);
         assertThat(response.text("/type")).isNotEmpty();
         assertThat(response.text("/serializationError/type")).isNotEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "{broken", "", "1 2", "[1" })
+    void 戻り値が不正なJSONを出力しても応答は正しいJSONになる(String raw) {
+        Response response = invoke("raw", "'" + raw + "'");
+        assertThat(response.status()).isEqualTo(200);
+        assertThat(response.json().get("value").isNull()).isTrue();
+        assertThat(response.text("/text")).startsWith("RawColumn[json=");
+        assertThat(response.text("/serializationError/type")).isNotEmpty();
+    }
+
+    @Test
+    void 正しいJSONと桁の多い数値はそのまま返す() {
+        assertThat(invoke("raw", "'{\"a\": [1.10]}'").text("/text")).contains("[1.10]");
+        assertThat(invoke("hugeNumber", null).body()).contains("\"value\":1" + "0".repeat(5000) + ",");
+    }
+
+    @Test
+    void メッセージを取得できない例外でも応答を返す() {
+        Response response = invoke("throwingBrokenMessage", null);
+        assertThat(response.status()).isEqualTo(200);
+        assertThat(response.text("/outcome")).isEqualTo("THREW");
+        assertThat(response.text("/exception/type")).isEqualTo(TargetService.BrokenMessageException.class.getName());
     }
 
     @Test
@@ -273,6 +302,13 @@ class SidedoorApiTest {
                 .get("methods");
         assertThat(methods).hasSize(2).allSatisfy(
                 method -> assertThat(method.get("shortMethod")).isEqualTo(method.get("method")));
+    }
+
+    @Test
+    void requestスコープのBeanを呼び出せる() {
+        Response response = client.post("/invocations",
+                ApiClient.json(Map.of("className", TargetService.PerRequest.class.getName(), "method", "path")));
+        assertThat(response.text("/value")).as(response.body()).isEqualTo("/ctx/sidedoor/v1/invocations");
     }
 
     @Test

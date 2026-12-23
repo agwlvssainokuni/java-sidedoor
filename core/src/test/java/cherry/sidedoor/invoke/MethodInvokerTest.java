@@ -15,6 +15,9 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.aop.framework.autoproxy.BeanNameAutoProxyCreator;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -113,6 +116,35 @@ class MethodInvokerTest {
         }
     }
 
+    interface Handler<T> {
+
+        String handle(T value);
+
+        default String handleAll(List<T> values) {
+            return "all:" + values.stream().map(this::handle).toList();
+        }
+    }
+
+    static class DtoHandler implements Handler<Dto> {
+
+        @Override
+        public String handle(Dto value) {
+            return "dto" + value.id();
+        }
+    }
+
+    interface DtoHandlerRepository extends Handler<Dto> {
+    }
+
+    /** Spring Data のリポジトリのように、型変数がプロキシのインタフェースでだけ決まるもの。 */
+    static class GenericHandler<T> implements Handler<T> {
+
+        @Override
+        public String handle(T value) {
+            return value.getClass().getSimpleName();
+        }
+    }
+
     @Configuration
     static class Config {
 
@@ -137,6 +169,28 @@ class MethodInvokerTest {
         }
 
         @Bean
+        DtoHandler plainHandler() {
+            return new DtoHandler();
+        }
+
+        @Bean
+        DtoHandler cglibHandler() {
+            return new DtoHandler();
+        }
+
+        @Bean
+        DtoHandler jdkHandler() {
+            return new DtoHandler();
+        }
+
+        @Bean
+        Object repositoryHandler() {
+            ProxyFactory factory = new ProxyFactory(new GenericHandler<Dto>());
+            factory.setInterfaces(DtoHandlerRepository.class);
+            return factory.getProxy();
+        }
+
+        @Bean
         static MethodInterceptor recorder() {
             return invocation -> {
                 INTERCEPTED.add(invocation.getMethod().getName());
@@ -146,12 +200,12 @@ class MethodInvokerTest {
 
         @Bean
         static BeanNameAutoProxyCreator jdkProxies() {
-            return proxies("jdk", false);
+            return proxies("jdk*", false);
         }
 
         @Bean
         static BeanNameAutoProxyCreator cglibProxies() {
-            return proxies("cglib", true);
+            return proxies("cglib*", true);
         }
 
         private static BeanNameAutoProxyCreator proxies(String name, boolean proxyTargetClass) {
@@ -172,7 +226,7 @@ class MethodInvokerTest {
         context = new AnnotationConfigApplicationContext(Config.class);
         ClassLoader classLoader = getClass().getClassLoader();
         invoker = new MethodInvoker(new ClassResolver(classLoader), new BeanResolver(context),
-                new ScriptEvaluator(context), new ValueConverter(classLoader));
+                new ScriptEvaluator(context, getClass().getClassLoader()), new ValueConverter(classLoader));
         INTERCEPTED.clear();
     }
 
@@ -255,8 +309,31 @@ class MethodInvokerTest {
                 .isExactlyInstanceOf(IOException.class).hasMessage("checked").hasRootCauseMessage("cause");
         assertThat(invoke(Service.class, "throwError", "plain", null).thrown())
                 .isExactlyInstanceOf(AssertionError.class);
+    }
+
+    @Test
+    void クラスの初期化の失敗も結果として返す() {
         assertThat(invoke(BrokenClass.class, "run", "", null).thrown())
                 .isExactlyInstanceOf(ExceptionInInitializerError.class);
+        // 2回目からは NoClassDefFoundError になる。
+        assertThat(invoke(BrokenClass.class, "run", "", null).thrown())
+                .isExactlyInstanceOf(NoClassDefFoundError.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "plainHandler", "cglibHandler", "jdkHandler" })
+    void 総称型の親を指定しても型変数をBeanのクラスで解決する(String beanName) {
+        assertThat(invoke(Handler.class, "handle", beanName, "({id: 1})").value()).isEqualTo("dto1");
+        assertThat(invoke(Handler.class, "handleAll", beanName, "[[{id: 1}]]").value()).isEqualTo("all:[dto1]");
+        assertThat(invoke(DtoHandler.class, "handleAll", beanName, "[[{id: 1}]]").value()).isEqualTo("all:[dto1]");
+    }
+
+    @Test
+    void 型変数をプロキシのインタフェースで解決する() {
+        for (Class<?> type : List.of(Handler.class, DtoHandlerRepository.class)) {
+            assertThat(invoke(type, "handle", "repositoryHandler", "({id: 1})").value()).isEqualTo("Dto");
+            assertThat(invoke(type, "handleAll", "repositoryHandler", "[[{id: 1}]]").value()).isEqualTo("all:[Dto]");
+        }
     }
 
     @Test

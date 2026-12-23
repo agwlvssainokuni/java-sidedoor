@@ -46,6 +46,9 @@ class BeanResolverTest {
     interface Printer {
     }
 
+    static class Scanner {
+    }
+
     static class LaserPrinter implements Printer {
     }
 
@@ -108,6 +111,18 @@ class BeanResolverTest {
         @Bean
         Printer subPrinter() {
             return new LaserPrinter();
+        }
+
+        @Bean
+        @Primary
+        Scanner scanner1() {
+            return new Scanner();
+        }
+
+        @Bean
+        @Primary
+        Scanner scanner2() {
+            return new Scanner();
         }
 
         @Bean
@@ -189,6 +204,7 @@ class BeanResolverTest {
     void 一つに決まらなければ候補を付けて失敗する() {
         assertFails(ErrorCode.BEAN_AMBIGUOUS, Service.class, null, "jdkA", "jdkB1", "jdkB2");
         assertFails(ErrorCode.BEAN_AMBIGUOUS, ServiceB.class, null, "jdkB1", "jdkB2");
+        assertFails(ErrorCode.BEAN_AMBIGUOUS, Scanner.class, null, "scanner1", "scanner2");
     }
 
     @Test

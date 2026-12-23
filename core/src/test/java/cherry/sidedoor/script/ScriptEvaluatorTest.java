@@ -19,6 +19,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
@@ -33,7 +34,7 @@ class ScriptEvaluatorTest {
 
     private final StaticApplicationContext applicationContext = new StaticApplicationContext();
 
-    private final ScriptEvaluator evaluator = new ScriptEvaluator(applicationContext);
+    private final ScriptEvaluator evaluator = new ScriptEvaluator(applicationContext, getClass().getClassLoader());
 
     private @Nullable Object eval(String script, @Nullable Object... args) {
         return evaluator.evaluate(script, args).value();
@@ -60,6 +61,8 @@ class ScriptEvaluatorTest {
                 Arguments.of("[1, 'a', null, undefined, [2.5]]", Arrays.asList(1, "a", null, null, List.of(2.5))),
                 Arguments.of("({a: {b: [1]}})", Map.of("a", Map.of("b", List.of(1)))),
                 Arguments.of("new Map([['a', 1], [2, new Date(0)]])", Map.of("a", 1, 2, Instant.EPOCH)),
+                Arguments.of("new Set([2, 'a', [1]])", List.of(2, "a", List.of(1))),
+                Arguments.of("({a: new Set()})", Map.of("a", List.of())),
                 Arguments.of("new (Java.type('java.math.BigDecimal'))('1.10')", new BigDecimal("1.10")),
                 Arguments.of("Java.type('java.math.BigInteger').ONE", BigInteger.ONE),
                 Arguments.of("Java.type('java.lang.Long').MAX_VALUE", Long.MAX_VALUE),
@@ -137,6 +140,23 @@ class ScriptEvaluatorTest {
         }
     }
 
+    /** 共通の {@code ForkJoinPool} などのスレッドでは、コンテキストクラスローダーから対象アプリのクラスが見えない。 */
+    @Test
+    void コンテキストクラスローダーが異なるスレッドでも対象アプリのクラスを使える() throws Exception {
+        AtomicReference<@Nullable Object> result = new AtomicReference<>();
+        Thread thread = Thread.ofPlatform().unstarted(() -> {
+            try {
+                result.set(eval("Java.type('" + ScriptEvaluator.class.getName() + "').class.getSimpleName()"));
+            } catch (ScriptException e) {
+                result.set(e);
+            }
+        });
+        thread.setContextClassLoader(ClassLoader.getPlatformClassLoader());
+        thread.start();
+        thread.join();
+        assertThat(result.get()).isEqualTo("ScriptEvaluator");
+    }
+
     @Test
     void 仮想スレッドで評価できる() throws Exception {
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -167,9 +187,22 @@ class ScriptEvaluatorTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = { "var o = {}; o.self = o; o", "var a = []; a.push([a]); a", "Symbol('x')" })
+    @ValueSource(strings = { "var o = {}; o.self = o; o", "var a = []; a.push([a]); a", "Symbol('x')", "(x) => x",
+            "[1].map", "class A {}; A", "new Error('x')", "Promise.resolve(1)", "(async () => 1)()", "[1].values()",
+            "(function* () { yield 1 })()", "new Date(NaN)", "/a/", "new ArrayBuffer(3)", "new WeakMap()", "Math" })
     void Javaの値にできない値はエラーになる(String script) {
         assertThatExceptionOfType(ScriptException.class).isThrownBy(() -> eval(script));
+        assertThatExceptionOfType(ScriptException.class).as("入れ子")
+                .isThrownBy(() -> eval(script.replaceFirst("(?s)([^;]*)$", " [{x: ($1)}]")));
+    }
+
+    @Test
+    void クラスのインスタンスやProxyは普通のオブジェクトとして扱う() {
+        assertThat(eval("class A { constructor() { this.x = 1 } }; new A()")).isEqualTo(Map.of("x", 1));
+        assertThat(eval("new Proxy({a: 1}, {})")).isEqualTo(Map.of("a", 1));
+        assertThat(eval("Object.create(null, {a: {value: 1, enumerable: true}})")).isEqualTo(Map.of("a", 1));
+        assertThat(eval("new Uint8Array([1, 2])")).isEqualTo(List.of(1, 2));
+        assertThat(eval("Object.prototype.toString = () => 'x'; [new Set([1])]")).isEqualTo(List.of(List.of(1)));
     }
 
     @Test

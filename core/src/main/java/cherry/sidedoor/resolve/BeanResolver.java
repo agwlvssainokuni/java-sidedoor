@@ -65,7 +65,9 @@ public class BeanResolver {
         try {
             return applicationContext.getBean(type);
         } catch (NoUniqueBeanDefinitionException e) {
-            throw ambiguous(type, Objects.requireNonNullElse(e.getBeanNamesFound(), List.of()));
+            // @Primary の Bean が複数あるときなど、例外が名前を持たないことがある。
+            Collection<String> names = e.getBeanNamesFound();
+            throw ambiguous(type, names != null ? names : candidateNames(type));
         } catch (NoSuchBeanDefinitionException | BeanNotOfRequiredTypeException e) {
             // JDK プロキシの Bean は実装クラスのインスタンスではないので、プロキシの内側のクラスで探し直す。
             return applicationContext.getBean(resolveNameByUserClass(type));
@@ -73,7 +75,7 @@ public class BeanResolver {
     }
 
     private String resolveNameByUserClass(Class<?> type) {
-        List<String> names = candidates(type).stream().map(BeanCandidate::beanName).toList();
+        List<String> names = candidateNames(type);
         if (names.isEmpty()) {
             throw new SidedoorException(ErrorCode.BEAN_NOT_FOUND, "型に合う Bean が見つかりません: " + type.getName());
         }
@@ -85,6 +87,10 @@ public class BeanResolver {
             throw ambiguous(type, names);
         }
         return primaries.getFirst();
+    }
+
+    private List<String> candidateNames(Class<?> type) {
+        return candidates(type).stream().map(BeanCandidate::beanName).toList();
     }
 
     private static SidedoorException ambiguous(Class<?> type, Collection<String> names) {

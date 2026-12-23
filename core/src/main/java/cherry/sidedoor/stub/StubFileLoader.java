@@ -2,6 +2,7 @@ package cherry.sidedoor.stub;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.FileVisitOption;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.NotDirectoryException;
@@ -30,10 +31,10 @@ public class StubFileLoader {
     }
 
     /**
-     * ディレクトリを再帰的に走査し、パスの辞書順に登録する。登録できないファイルがあっても、残りを続ける。
+     * ディレクトリを再帰的に走査し、パスの辞書順に登録する。シンボリックリンクはたどる。登録できないファイルがあっても、残りを続ける。
      *
      * @return ファイルごとの結果
-     * @throws IOException ディレクトリがないなど、走査できないとき
+     * @throws IOException ディレクトリがない、リンクが循環しているなど、走査できないとき
      */
     public List<StubFileResult> load(Path directory) throws IOException {
         List<StubFileResult> results = scan(directory).stream().map(this::register).toList();
@@ -47,7 +48,7 @@ public class StubFileLoader {
             throw Files.exists(directory) ? new NotDirectoryException(directory.toString())
                     : new NoSuchFileException(directory.toString());
         }
-        try (Stream<Path> files = Files.walk(directory)) {
+        try (Stream<Path> files = Files.walk(directory, FileVisitOption.FOLLOW_LINKS)) {
             return files.filter(file -> file.getFileName().toString().endsWith(SUFFIX) && Files.isRegularFile(file))
                     .sorted().toList();
         } catch (UncheckedIOException e) {

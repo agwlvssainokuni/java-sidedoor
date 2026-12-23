@@ -1,25 +1,20 @@
 package cherry.sidedoor.script;
 
-import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.util.Collection;
 import java.util.Map;
-import java.util.Set;
 import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
-import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.core.MethodParameter;
 import org.springframework.core.ResolvableType;
 import org.springframework.core.convert.ConversionService;
 import org.springframework.core.convert.TypeDescriptor;
-import org.springframework.core.convert.converter.Converter;
-import org.springframework.core.convert.converter.ConverterFactory;
 import org.springframework.util.ClassUtils;
-import org.springframework.util.NumberUtils;
 
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JavaType;
+import tools.jackson.databind.cfg.CoercionAction;
+import tools.jackson.databind.cfg.CoercionInputShape;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.type.TypeFactory;
 
@@ -29,15 +24,17 @@ public class ValueConverter {
     /** 型変数が自身を参照する({@code T extends Comparable<T>})ときに、型の展開を打ち切る深さ。 */
     private static final int MAX_TYPE_DEPTH = 10;
 
-    private final ConversionService conversionService = strictConversionService();
+    private final ConversionService conversionService = new StrictConversionService();
 
     private final JsonMapper jsonMapper;
 
     public ValueConverter(@Nullable ClassLoader classLoader) {
-        // 項目名の書き間違いに気付けるよう、未知の項目はエラーにする。
+        // 書き間違いに気付けるよう、未知の項目と空文字はエラーにする。
         this.jsonMapper = JsonMapper.builder()
                 .findAndAddModules(classLoader)
-                .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+                .addModule(new StrictScalarModule(conversionService))
+                .withCoercionConfigDefaults(
+                        config -> config.setCoercion(CoercionInputShape.EmptyString, CoercionAction.Fail))
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                 .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
                 .build();
@@ -80,35 +77,6 @@ public class ValueConverter {
             }
             throw new ValueConversionException(
                     "%s の値を %s に変換できません: %s".formatted(value.getClass().getTypeName(), type, e.getMessage()), e);
-        }
-    }
-
-    /** 値が黙って変わる変換(小数の切り捨て、並びの先頭だけを取り出すなど)を除いた変換サービスを作る。 */
-    private static ConversionService strictConversionService() {
-        ApplicationConversionService service = new ApplicationConversionService();
-        for (Class<?> source : new Class<?>[] {Collection.class, Object[].class}) {
-            service.removeConvertible(source, Object.class);
-            service.removeConvertible(source, String.class);
-        }
-        service.addConverterFactory(new ExactNumberConverterFactory());
-        return service;
-    }
-
-    /** 小数部のある数値や NaN を整数型へ変換するときはエラーにする。 */
-    private static final class ExactNumberConverterFactory implements ConverterFactory<Number, Number> {
-
-        private static final Set<Class<?>> INTEGRAL_TYPES =
-                Set.of(Byte.class, Short.class, Integer.class, Long.class, BigInteger.class);
-
-        @Override
-        public <T extends Number> Converter<Number, T> getConverter(Class<T> targetType) {
-            return source -> {
-                boolean fractional = source instanceof Double || source instanceof Float || source instanceof BigDecimal;
-                Number exact = fractional && INTEGRAL_TYPES.contains(targetType)
-                        ? new BigDecimal(source.toString()).toBigIntegerExact()
-                        : source;
-                return NumberUtils.convertNumberToTargetClass(exact, targetType);
-            };
         }
     }
 

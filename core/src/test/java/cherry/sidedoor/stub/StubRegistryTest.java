@@ -29,7 +29,7 @@ class StubRegistryTest {
     }
 
     private final StubRegistry registry = new StubRegistry(new ClassResolver(getClass().getClassLoader()),
-            new ScriptEvaluator(new StaticApplicationContext()));
+            new ScriptEvaluator(new StaticApplicationContext(), getClass().getClassLoader()));
 
     private static void assertFails(ErrorCode code, ThrowingCallable callable) {
         assertThatExceptionOfType(SidedoorException.class).isThrownBy(callable)

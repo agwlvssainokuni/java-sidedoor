@@ -8,25 +8,34 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.Source;
 import org.graalvm.polyglot.Value;
 import org.jspecify.annotations.Nullable;
 
 /** スクリプトの値を Java の値にする。 */
 final class ScriptValues {
 
-    private ScriptValues() {
+    private static final Source CLASSIFIER = Source.create("js",
+            "Function.prototype.call.bind(Object.prototype.toString)");
+
+    /** 値の種類を {@code [object Set]} のような文字列で返す関数。スクリプトに変更されないよう、評価の前に得る。 */
+    private final Value classifier;
+
+    ScriptValues(Context context) {
+        this.classifier = context.eval(CLASSIFIER);
     }
 
     static boolean isUndefined(Value value) {
         return value.isNull() && !value.isHostObject() && value.toString().equals("undefined");
     }
 
-    static @Nullable Object toJava(Value value) {
+    @Nullable Object toJava(Value value) {
         return toJava(value, new HashSet<>());
     }
 
     /** @param ancestors 変換中の配列・オブジェクト。循環参照を見つけるために使う */
-    private static @Nullable Object toJava(Value value, Set<Value> ancestors) {
+    private @Nullable Object toJava(Value value, Set<Value> ancestors) {
         if (value.isNull()) {
             return null;
         }
@@ -48,17 +57,20 @@ final class ScriptValues {
         if (value.isInstant()) {
             return value.asInstant();
         }
-        if (!value.hasMembers()) {
-            throw new ScriptException("Java の値にできません: " + value, null);
-        }
         if (!ancestors.add(value)) {
             throw new ScriptException("循環参照を含む値は Java の値にできません", null);
         }
         try {
             if (value.hasArrayElements()) {
-                return toList(value, ancestors);
+                return arrayToList(value, ancestors);
             }
-            return value.hasHashEntries() ? hashToMap(value, ancestors) : objectToMap(value, ancestors);
+            return switch (classifier.execute(value).asString()) {
+                case "[object Set]" -> setToList(value, ancestors);
+                case "[object Map]" -> mapToMap(value, ancestors);
+                case "[object Object]" -> objectToMap(value, ancestors);
+                // 関数、Error、Promise、不正な Date など。空の Map にすると、書き間違いに気付けない。
+                default -> throw new ScriptException("対応する Java の値がありません: " + value, null);
+            };
         } finally {
             ancestors.remove(value);
         }
@@ -78,7 +90,7 @@ final class ScriptValues {
         return value.asDouble();
     }
 
-    private static List<@Nullable Object> toList(Value value, Set<Value> ancestors) {
+    private List<@Nullable Object> arrayToList(Value value, Set<Value> ancestors) {
         List<@Nullable Object> list = new ArrayList<>();
         for (long i = 0; i < value.getArraySize(); i++) {
             list.add(toJava(value.getArrayElement(i), ancestors));
@@ -86,7 +98,16 @@ final class ScriptValues {
         return list;
     }
 
-    private static Map<@Nullable Object, @Nullable Object> hashToMap(Value value, Set<Value> ancestors) {
+    private List<@Nullable Object> setToList(Value value, Set<Value> ancestors) {
+        List<@Nullable Object> list = new ArrayList<>();
+        Value elements = value.getIterator();
+        while (elements.hasIteratorNextElement()) {
+            list.add(toJava(elements.getIteratorNextElement(), ancestors));
+        }
+        return list;
+    }
+
+    private Map<@Nullable Object, @Nullable Object> mapToMap(Value value, Set<Value> ancestors) {
         Map<@Nullable Object, @Nullable Object> map = new LinkedHashMap<>();
         Value entries = value.getHashEntriesIterator();
         while (entries.hasIteratorNextElement()) {
@@ -96,7 +117,7 @@ final class ScriptValues {
         return map;
     }
 
-    private static Map<String, @Nullable Object> objectToMap(Value value, Set<Value> ancestors) {
+    private Map<String, @Nullable Object> objectToMap(Value value, Set<Value> ancestors) {
         Map<String, @Nullable Object> map = new LinkedHashMap<>();
         for (String key : value.getMemberKeys()) {
             map.put(key, toJava(value.getMember(key), ancestors));

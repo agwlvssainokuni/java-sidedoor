@@ -6,9 +6,12 @@ import java.lang.reflect.Modifier;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
+import org.springframework.aop.framework.AopProxyUtils;
 import org.springframework.core.MethodParameter;
+import org.springframework.core.ResolvableType;
 import org.springframework.util.ObjectUtils;
 
 import cherry.sidedoor.ErrorCode;
@@ -55,7 +58,7 @@ public class MethodInvoker {
         Class<?> type = classResolver.resolve(className);
         Method resolved = MethodResolver.resolve(type, method);
         Object bean = Modifier.isStatic(resolved.getModifiers()) ? null : beanResolver.resolve(type, beanName);
-        @Nullable Object[] args = convert(evaluate(script), resolved, type);
+        @Nullable Object[] args = convert(evaluate(script), resolved, containingClass(resolved, type, bean));
 
         String notation = MethodNotation.canonical(resolved);
         InvocationTarget target = InvocationTarget.select(resolved, bean);
@@ -64,8 +67,9 @@ public class MethodInvoker {
             return new InvocationResult(type.getName(), notation, target.method().invoke(target.object(), args), null);
         } catch (InvocationTargetException e) {
             return new InvocationResult(type.getName(), notation, null, e.getTargetException());
-        } catch (ExceptionInInitializerError e) {
-            // 静的メソッドの呼出しでクラスの初期化に失敗したとき。InvocationTargetException には包まれない。
+        } catch (LinkageError e) {
+            // 静的メソッドの呼出しでクラスの初期化に失敗したとき。InvocationTargetException には包まれず、2回目からは
+            // NoClassDefFoundError になる。
             return new InvocationResult(type.getName(), notation, null, e);
         } catch (IllegalAccessException e) {
             throw new IllegalStateException("メソッドにアクセスできません: %s#%s".formatted(type.getName(), notation), e);
@@ -98,7 +102,21 @@ public class MethodInvoker {
         return Collections.singletonList(value);
     }
 
-    private @Nullable Object[] convert(List<@Nullable Object> values, Method method, Class<?> type) {
+    /**
+     * メソッドを宣言した型の型変数を解決できるクラス。Bean の実際のクラスを使うが、Spring Data のリポジトリのように、
+     * プロキシのインタフェースでだけ決まることもある。
+     */
+    private static Class<?> containingClass(Method method, Class<?> type, @Nullable Object bean) {
+        if (bean == null) {
+            return type;
+        }
+        return Stream.of(AopProxyUtils.ultimateTargetClass(bean), bean.getClass()).filter(each -> {
+            ResolvableType declaring = ResolvableType.forClass(each).as(method.getDeclaringClass());
+            return declaring != ResolvableType.NONE && !declaring.hasUnresolvableGenerics();
+        }).findFirst().orElse(type);
+    }
+
+    private @Nullable Object[] convert(List<@Nullable Object> values, Method method, Class<?> containingClass) {
         int count = method.getParameterCount();
         if (values.size() != count) {
             throw new SidedoorException(ErrorCode.ARGUMENT_MISMATCH, "引数の数が違います: %s の引数は %d 個ですが、スクリプトの値は %d 個です"
@@ -107,7 +125,8 @@ public class MethodInvoker {
         @Nullable Object[] args = new Object[count];
         for (int i = 0; i < count; i++) {
             try {
-                args[i] = valueConverter.convert(values.get(i), new MethodParameter(method, i).withContainingClass(type));
+                args[i] = valueConverter.convert(values.get(i),
+                        new MethodParameter(method, i).withContainingClass(containingClass));
             } catch (ValueConversionException e) {
                 throw new SidedoorException(ErrorCode.ARGUMENT_MISMATCH, "%d 番目の引数: %s".formatted(i + 1, e.getMessage()),
                         e.getCause());

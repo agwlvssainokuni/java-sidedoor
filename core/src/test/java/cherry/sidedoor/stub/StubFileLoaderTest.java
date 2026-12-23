@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import java.io.IOException;
 import java.nio.charset.CharacterCodingException;
+import java.nio.file.FileSystemLoopException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.NotDirectoryException;
@@ -43,7 +44,7 @@ class StubFileLoaderTest {
     private Path root;
 
     private final StubRegistry registry = new StubRegistry(new ClassResolver(getClass().getClassLoader()),
-            new ScriptEvaluator(new StaticApplicationContext()));
+            new ScriptEvaluator(new StaticApplicationContext(), getClass().getClassLoader()));
 
     private final StubFileLoader loader = new StubFileLoader(registry);
 
@@ -99,6 +100,31 @@ class StubFileLoaderTest {
         assertThat(loader.load(root.resolve(NAME).resolve("."))).singleElement()
                 .satisfies(result -> assertThat(result.className()).isEqualTo(NAME))
                 .satisfies(result -> assertThat(result.succeeded()).isTrue());
+    }
+
+    @Test
+    void シンボリックリンクをたどる() throws IOException {
+        Path script = write("real/" + NAME + "/text.js", "'ok'");
+        Path directoryLink = Files.createSymbolicLink(root.resolve("link"), root.resolve("real"));
+        assertThat(loader.load(directoryLink)).singleElement().matches(StubFileResult::succeeded);
+
+        Path classLink = root.resolve("a").resolve(NAME);
+        Files.createDirectories(classLink.getParent());
+        Files.createSymbolicLink(classLink, script.getParent());
+        assertThat(loader.load(root.resolve("a"))).singleElement().matches(StubFileResult::succeeded);
+
+        Path fileLink = root.resolve("b").resolve(NAME).resolve("number(int).js");
+        Files.createDirectories(fileLink.getParent());
+        Files.createSymbolicLink(fileLink, script);
+        Files.createSymbolicLink(fileLink.resolveSibling("broken.js"), root.resolve("none"));
+        assertThat(loader.load(root.resolve("b"))).singleElement()
+                .isEqualTo(new StubFileResult(fileLink, NAME, "number(int)", null));
+    }
+
+    @Test
+    void シンボリックリンクが循環していれば例外になる() throws IOException {
+        Files.createSymbolicLink(root.resolve("loop"), root);
+        assertThatExceptionOfType(FileSystemLoopException.class).isThrownBy(() -> loader.load(root));
     }
 
     @Test

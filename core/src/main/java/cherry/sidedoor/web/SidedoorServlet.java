@@ -1,0 +1,236 @@
+package cherry.sidedoor.web;
+
+import java.io.IOException;
+import java.lang.reflect.Method;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import cherry.sidedoor.AuditLog;
+import cherry.sidedoor.ErrorCode;
+import cherry.sidedoor.SidedoorException;
+import cherry.sidedoor.invoke.MethodInvoker;
+import cherry.sidedoor.resolve.BeanCandidate;
+import cherry.sidedoor.resolve.BeanResolver;
+import cherry.sidedoor.resolve.ClassResolver;
+import cherry.sidedoor.resolve.MethodNotation;
+import cherry.sidedoor.resolve.MethodResolver;
+import cherry.sidedoor.stub.Stub;
+import cherry.sidedoor.stub.StubRegistry;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * HTTP API。{@code /sidedoor/*} に登録する。
+ *
+ * <p>対象アプリの Spring MVC の設定(型変換、例外処理、CORS、API バージョニング、インタセプタなど)に左右されないよう、
+ * {@code DispatcherServlet} を通さない独立したサーブレットとする。
+ */
+public class SidedoorServlet extends HttpServlet {
+
+    private static final long serialVersionUID = 1L;
+
+    private static final Logger LOG = LoggerFactory.getLogger(SidedoorServlet.class);
+
+    /** 応答の本文にする値を返す。 */
+    private interface Operation {
+
+        Object execute(HttpServletRequest request) throws Exception;
+    }
+
+    private final transient ClassResolver classResolver;
+
+    private final transient BeanResolver beanResolver;
+
+    private final transient MethodInvoker methodInvoker;
+
+    private final transient StubRegistry stubRegistry;
+
+    private final transient RequestGuard guard;
+
+    private final transient ApiJson json;
+
+    /** パス、HTTP メソッドごとの処理。 */
+    private final transient Map<String, Map<String, Operation>> operations = Map.of(
+            "/v1/invocations", Map.of("POST", this::invoke),
+            "/v1/stubs", Map.of("GET", this::listStubs, "DELETE", this::clearStubs),
+            "/v1/stub", Map.of("GET", this::getStub, "PUT", this::putStub, "DELETE", this::removeStub),
+            "/v1/beans", Map.of("GET", this::listBeans),
+            "/v1/methods", Map.of("GET", this::listMethods));
+
+    record StubView(String className, String method, String script) {
+
+        static StubView of(Stub stub) {
+            return new StubView(stub.className(), stub.notation(), stub.script());
+        }
+    }
+
+    record StubsView(List<StubView> stubs) {
+    }
+
+    record RemovedView(int removed) {
+    }
+
+    record BeansView(List<BeanCandidate> beans) {
+    }
+
+    record MethodView(String method, String shortMethod, String returnType, String declaringClass) {
+    }
+
+    record MethodsView(List<MethodView> methods) {
+    }
+
+    public SidedoorServlet(ClassResolver classResolver, BeanResolver beanResolver, MethodInvoker methodInvoker,
+            StubRegistry stubRegistry, RequestGuard guard, ApiJson json) {
+        this.classResolver = classResolver;
+        this.beanResolver = beanResolver;
+        this.methodInvoker = methodInvoker;
+        this.stubRegistry = stubRegistry;
+        this.guard = guard;
+        this.json = json;
+    }
+
+    @Override
+    protected void service(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        Map<String, Operation> resource = operations.get(String.valueOf(request.getPathInfo()));
+        if (resource == null) {
+            response.sendError(HttpServletResponse.SC_NOT_FOUND);
+            return;
+        }
+        Operation operation = resource.get(request.getMethod());
+        if (operation == null) {
+            response.setHeader("Allow", String.join(", ", resource.keySet().stream().sorted().toList()));
+            response.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
+            return;
+        }
+        int status;
+        String body;
+        try {
+            // フィルタは、対象アプリの中で転送(forward)された要求には動かないため、ここでも確かめる。
+            guard.verify(request);
+            body = json.format(operation.execute(request));
+            status = HttpServletResponse.SC_OK;
+        } catch (SidedoorException e) {
+            body = json.format(ErrorView.of(e));
+            status = e.code().status();
+        } catch (Throwable e) {
+            LOG.warn("想定外の例外が発生しました", e);
+            body = json.format(ErrorView.ofUnexpected(e));
+            status = ErrorCode.INTERNAL_ERROR.status();
+        }
+        json.write(response, status, body);
+    }
+
+    private Object invoke(HttpServletRequest request) throws Exception {
+        JsonNode body = json.read(request);
+        String className = required("className", text(body, "className"));
+        String method = required("method", text(body, "method"));
+        String script = text(body, "script");
+        String beanName = text(body, "beanName");
+        return audited(request, "INVOKE", className, method, script,
+                () -> InvocationView.of(methodInvoker.invoke(className, method, beanName, script), json),
+                view -> view.outcome().name());
+    }
+
+    private Object listStubs(HttpServletRequest request) {
+        return new StubsView(stubRegistry.list(request.getParameter("className")).stream().map(StubView::of).toList());
+    }
+
+    private Object clearStubs(HttpServletRequest request) throws Exception {
+        String className = request.getParameter("className");
+        return audited(request, "STUB_CLEAR", className, null, null,
+                () -> new RemovedView(stubRegistry.clear(className)), view -> "removed:" + view.removed());
+    }
+
+    private Object getStub(HttpServletRequest request) {
+        return StubView.of(
+                stubRegistry.get(requiredParameter(request, "className"), requiredParameter(request, "method")));
+    }
+
+    private Object putStub(HttpServletRequest request) throws Exception {
+        JsonNode body = json.read(request);
+        String className = requiredParameter(request, "className");
+        String method = requiredParameter(request, "method");
+        String script = required("script", text(body, "script"));
+        return audited(request, "STUB_PUT", className, method, script,
+                () -> StubView.of(stubRegistry.register(className, method, script)), view -> "OK");
+    }
+
+    private Object removeStub(HttpServletRequest request) throws Exception {
+        String className = requiredParameter(request, "className");
+        String method = requiredParameter(request, "method");
+        return audited(request, "STUB_REMOVE", className, method, null,
+                () -> new RemovedView(stubRegistry.remove(className, method) ? 1 : 0),
+                view -> "removed:" + view.removed());
+    }
+
+    private Object listBeans(HttpServletRequest request) {
+        String className = request.getParameter("className");
+        return new BeansView(beanResolver.candidates(
+                className == null || className.isBlank() ? null : classResolver.resolve(className)));
+    }
+
+    private Object listMethods(HttpServletRequest request) {
+        String methodName = request.getParameter("methodName");
+        List<Method> candidates = MethodResolver
+                .candidates(classResolver.resolve(requiredParameter(request, "className")));
+        Map<String, Long> counts = candidates.stream()
+                .collect(Collectors.groupingBy(MethodNotation::shortened, Collectors.counting()));
+        return new MethodsView(candidates.stream()
+                .filter(method -> methodName == null || methodName.isBlank()
+                        || method.getName().equals(methodName.strip()))
+                .map(method -> new MethodView(MethodNotation.canonical(method),
+                        counts.get(MethodNotation.shortened(method)) == 1 ? MethodNotation.shortened(method)
+                                : MethodNotation.canonical(method),
+                        method.getReturnType().getTypeName(), method.getDeclaringClass().getName()))
+                .toList());
+    }
+
+    private static @Nullable String text(JsonNode body, String name) {
+        JsonNode node = body.get(name);
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (!node.isString()) {
+            throw new SidedoorException(ErrorCode.INVALID_REQUEST, name + " は文字列としてください");
+        }
+        return node.stringValue();
+    }
+
+    private static String requiredParameter(HttpServletRequest request, String name) {
+        return required(name, request.getParameter(name));
+    }
+
+    private static String required(String name, @Nullable String value) {
+        if (value == null || value.isBlank()) {
+            throw new SidedoorException(ErrorCode.INVALID_REQUEST, name + " は必須です");
+        }
+        return value;
+    }
+
+    /** 操作を行い、成否によらず監査ログに記録する。 */
+    private static <T> T audited(HttpServletRequest request, String operation, @Nullable String className,
+            @Nullable String method, @Nullable String script, Callable<T> action, Function<T, String> describe)
+            throws Exception {
+        String result = ErrorCode.INTERNAL_ERROR.name();
+        try {
+            T value = action.call();
+            result = describe.apply(value);
+            return value;
+        } catch (SidedoorException e) {
+            result = e.code().name();
+            throw e;
+        } finally {
+            AuditLog.record(operation, className, method, result, request.getRemoteAddr(), script);
+        }
+    }
+}

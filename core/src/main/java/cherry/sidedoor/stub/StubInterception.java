@@ -60,9 +60,13 @@ public class StubInterception {
         String name = stub.className() + "#" + stub.notation();
         LOG.trace("スタブを実行します: {} args={}", name, args);
         try {
-            @Nullable Object value = scriptEvaluator.evaluate(stub.script(), args).value();
             MethodParameter returnType = invocation.returnType(stub);
-            Object result = isVoid(returnType) ? null : valueConverter.convert(value, returnType);
+            Object result = null;
+            if (isVoid(returnType)) {
+                scriptEvaluator.execute(stub.script(), args);
+            } else {
+                result = valueConverter.convert(scriptEvaluator.evaluate(stub.script(), args).value(), returnType);
+            }
             LOG.trace("スタブの値を返します: {} result={}", name, result);
             return result;
         } catch (ScriptException e) {

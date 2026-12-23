@@ -26,10 +26,14 @@ public class ScriptEvaluator {
 
     private final ApplicationContext applicationContext;
 
+    private final @Nullable ClassLoader classLoader;
+
     private @Nullable Engine engine;
 
-    public ScriptEvaluator(ApplicationContext applicationContext) {
+    /** @param classLoader スクリプトから使うクラスを探すクラスローダー */
+    public ScriptEvaluator(ApplicationContext applicationContext, @Nullable ClassLoader classLoader) {
         this.applicationContext = applicationContext;
+        this.classLoader = classLoader;
     }
 
     /**
@@ -40,17 +44,31 @@ public class ScriptEvaluator {
     public ScriptResult evaluate(String script, @Nullable Object... args) {
         try {
             Context context = newContext();
-            Value bindings = context.getBindings(LANGUAGE);
-            bindings.putMember("appctx", applicationContext);
-            bindings.putMember("args", args);
-            for (int i = 0; i < args.length; i++) {
-                bindings.putMember("arg" + i, args[i]);
-            }
-            Value value = context.eval(source(script));
-            return new ScriptResult(ScriptValues.toJava(value), ScriptValues.isUndefined(value));
+            ScriptValues values = new ScriptValues(context);
+            Value value = evaluate(context, script, args);
+            return new ScriptResult(values.toJava(value), ScriptValues.isUndefined(value));
         } catch (PolyglotException e) {
             throw translate(e);
         }
+    }
+
+    /** スクリプトを評価し、値を捨てる。値が Java の値にできないものでもよい。 */
+    public void execute(String script, @Nullable Object... args) {
+        try {
+            evaluate(newContext(), script, args);
+        } catch (PolyglotException e) {
+            throw translate(e);
+        }
+    }
+
+    private Value evaluate(Context context, String script, @Nullable Object[] args) {
+        Value bindings = context.getBindings(LANGUAGE);
+        bindings.putMember("appctx", applicationContext);
+        bindings.putMember("args", args);
+        for (int i = 0; i < args.length; i++) {
+            bindings.putMember("arg" + i, args[i]);
+        }
+        return context.eval(source(script));
     }
 
     /** 評価せずに、構文だけを検査する。 */
@@ -64,7 +82,6 @@ public class ScriptEvaluator {
 
     private Context newContext() {
         Context.Builder builder = Context.newBuilder(LANGUAGE).engine(engine()).allowAllAccess(true);
-        ClassLoader classLoader = applicationContext.getClassLoader();
         if (classLoader != null) {
             builder.hostClassLoader(classLoader);
         }

@@ -52,8 +52,15 @@ class ApiKeyTest {
         }
 
         @Test
+        void 対象アプリの中で転送された要求でもキーを検証する() {
+            assertUnauthorized(new ApiClient(port, "").send("GET", "/forward", null, null, "API-Version", "1",
+                    "X-User", "a"));
+        }
+
+        @Test
         void 対象アプリのパスには影響しない() {
-            assertThat(get(port, "/app", "X-Sidedoor-Api-Key", null).status()).isEqualTo(200);
+            assertThat(new ApiClient(port, "").send("GET", "/app", null, null, "API-Version", "1", "X-User", "a")
+                    .status()).isEqualTo(200);
         }
     }
 
@@ -73,8 +80,10 @@ class ApiKeyTest {
         }
     }
 
+    /** 対象アプリがパスに接頭辞を付けても、API のパスは変わらず、別のパスから入ることもできない。 */
     @Nested
-    @SpringBootTest(classes = TargetApplication.class, webEnvironment = WebEnvironment.RANDOM_PORT, properties = "sidedoor.api.key=secret")
+    @SpringBootTest(classes = TargetApplication.class, webEnvironment = WebEnvironment.RANDOM_PORT, properties = {
+            "sidedoor.api.key=secret", "spring.mvc.servlet.path=/mvc" })
     @Import(PathPrefix.class)
     class パスに接頭辞を付ける対象アプリ {
 
@@ -82,9 +91,13 @@ class ApiKeyTest {
         private int port;
 
         @Test
-        void フィルタの範囲の外で公開されても保護される() {
-            assertThat(get(port, "/api/sidedoor/v1/stubs", "X-Sidedoor-Api-Key", "secret").status()).isEqualTo(200);
-            assertUnauthorized(get(port, "/api/sidedoor/v1/stubs", "X-Sidedoor-Api-Key", null));
+        void APIのパスは変わらない() {
+            assertThat(get(port, "/sidedoor/v1/stubs", "X-Sidedoor-Api-Key", "secret").status()).isEqualTo(200);
+            assertUnauthorized(get(port, "/sidedoor/v1/stubs", "X-Sidedoor-Api-Key", null));
+            for (String prefix : new String[] { "/api", "/mvc", "/mvc/api" }) {
+                assertThat(new ApiClient(port, prefix).send("GET", "/sidedoor/v1/stubs", null, null, "API-Version",
+                        "1", "X-User", "a").body()).doesNotContain("stubs\"");
+            }
         }
     }
 

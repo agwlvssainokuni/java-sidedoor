@@ -32,17 +32,19 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.servlet.DispatcherServlet;
+import org.springframework.web.servlet.HandlerMapping;
 
 import cherry.sidedoor.invoke.MethodInvoker;
 import cherry.sidedoor.stub.StubFileLoader;
 import cherry.sidedoor.stub.StubInterception;
-import cherry.sidedoor.web.SidedoorController;
 import tools.jackson.databind.ObjectMapper;
 
 @ExtendWith(OutputCaptureExtension.class)
 class SidedoorAutoConfigurationTest {
 
     private static final AutoConfigurations SIDEDOOR = AutoConfigurations.of(SidedoorAutoConfiguration.class);
+
+    private static final String API = "sidedoorServlet";
 
     private static final String UNPROTECTED = "sidedoor の HTTP API は保護されていません";
 
@@ -60,7 +62,7 @@ class SidedoorAutoConfigurationTest {
     @Test
     void ServletのWebアプリではすべての部品を登録する() {
         web.run(context -> assertThat(context).hasNotFailed()
-                .hasSingleBean(SidedoorController.class)
+                .hasBean(API)
                 .hasSingleBean(StubInterception.class)
                 .hasSingleBean(StubFileLoader.class));
     }
@@ -68,13 +70,13 @@ class SidedoorAutoConfigurationTest {
     @Test
     void Webアプリでなければ部品だけを登録する(CapturedOutput output) {
         nonWeb.run(context -> assertThat(context).hasNotFailed()
-                .doesNotHaveBean(SidedoorController.class)
+                .doesNotHaveBean(API)
                 .doesNotHaveBean(FilterRegistrationBean.class)
                 .hasSingleBean(MethodInvoker.class)
                 .hasSingleBean(StubInterception.class)
                 .hasSingleBean(StubFileLoader.class));
         new ReactiveWebApplicationContextRunner().withConfiguration(SIDEDOOR)
-                .run(context -> assertThat(context).hasNotFailed().doesNotHaveBean(SidedoorController.class));
+                .run(context -> assertThat(context).hasNotFailed().doesNotHaveBean(API));
         assertThat(output).doesNotContain(UNPROTECTED);
     }
 
@@ -84,50 +86,66 @@ class SidedoorAutoConfigurationTest {
                 WebApplicationContext.class))
                 .run(context -> assertThat(context).hasNotFailed()
                         .hasSingleBean(StubInterception.class)
-                        .doesNotHaveBean(SidedoorController.class));
+                        .doesNotHaveBean(API));
+    }
+
+    @Test
+    void SpringMVCがなくてもAPIを使える() {
         web.withClassLoader(new FilteredClassLoader(DispatcherServlet.class))
-                .run(context -> assertThat(context).hasNotFailed().doesNotHaveBean(SidedoorController.class));
+                .run(context -> assertThat(context).hasNotFailed().hasBean(API));
     }
 
     @Test
     void AspectJがなくても起動できる() {
         web.withClassLoader(new FilteredClassLoader(ProceedingJoinPoint.class))
                 .run(context -> assertThat(context).hasNotFailed()
-                        .hasSingleBean(SidedoorController.class)
+                        .hasBean(API)
                         .hasSingleBean(StubFileLoader.class)
                         .doesNotHaveBean(StubInterception.class));
     }
 
-    @Test
-    void enabledがfalseならAPIを登録しない(CapturedOutput output) {
-        web.withPropertyValues("sidedoor.api.enabled=false")
+    @ParameterizedTest
+    @ValueSource(strings = { "false", "FALSE", "off", "no", "0" })
+    void enabledが偽ならAPIを登録しない(String enabled, CapturedOutput output) {
+        web.withPropertyValues("sidedoor.api.enabled=" + enabled)
                 .run(context -> assertThat(context).hasNotFailed()
-                        .doesNotHaveBean(SidedoorController.class)
+                        .doesNotHaveBean(API)
                         .doesNotHaveBean(FilterRegistrationBean.class)
                         .hasSingleBean(StubInterception.class));
         assertThat(output).doesNotContain(UNPROTECTED);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = { "true", "TRUE" })
+    void enabledが真ならAPIを登録する(String enabled) {
+        web.withPropertyValues("sidedoor.api.enabled=" + enabled)
+                .run(context -> assertThat(context).hasBean(API));
+    }
+
     @Test
-    void 共有キーがなければ警告してフィルタを登録しない(CapturedOutput output) {
-        web.run(context -> assertThat(context.getBean(FilterRegistrationBean.class).isEnabled()).isFalse());
+    void 共有キーがなければ警告する(CapturedOutput output) {
+        web.run(context -> assertThat(context).hasNotFailed());
         assertThat(output).contains(UNPROTECTED);
     }
 
     @ParameterizedTest
     // "false" は、条件付きの構成では項目がないものとして扱われやすい値。
     @ValueSource(strings = { "secret", "false" })
-    void 共有キーがあればAPIのパスだけにフィルタを登録する(String key, CapturedOutput output) {
-        web.withPropertyValues("sidedoor.api.key=" + key).run(context -> {
+    void 共有キーがあれば警告しない(String key, CapturedOutput output) {
+        web.withPropertyValues("sidedoor.api.key=" + key).run(context -> assertThat(context).hasNotFailed());
+        assertThat(output).doesNotContain(UNPROTECTED);
+    }
+
+    @Test
+    void APIのパスだけにフィルタを登録する() {
+        web.run(context -> {
             FilterRegistrationBean<?> registration = context.getBean(FilterRegistrationBean.class);
-            assertThat(registration.isEnabled()).isTrue();
             assertThat(registration.getUrlPatterns()).containsExactly("/sidedoor/*");
             // Spring Security のフィルタ(既定の順序は -100)より前に動かす。
             assertThat(registration.getOrder()).isLessThan(-100);
             // Filter 型の Bean にすると、すべてのパスに登録されてしまう。
             assertThat(context).doesNotHaveBean(Filter.class);
         });
-        assertThat(output).doesNotContain(UNPROTECTED);
     }
 
     @ParameterizedTest
@@ -165,7 +183,8 @@ class SidedoorAutoConfigurationTest {
                 .withConfiguration(AutoConfigurations.of(JacksonAutoConfiguration.class, WebMvcAutoConfiguration.class,
                         DispatcherServletAutoConfiguration.class));
         base.run(before -> base.withConfiguration(SIDEDOOR).run(after -> {
-            for (Class<?> type : new Class<?>[] { ObjectMapper.class, ConversionService.class, Filter.class }) {
+            for (Class<?> type : new Class<?>[] { ObjectMapper.class, ConversionService.class, Filter.class,
+                    Servlet.class, HandlerMapping.class }) {
                 assertThat(names(after, type)).isEqualTo(names(before, type));
             }
             assertThat(Stream.of(after.getBeanDefinitionNames())

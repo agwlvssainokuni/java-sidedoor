@@ -13,6 +13,8 @@ import org.springframework.http.MediaType;
 import cherry.sidedoor.ErrorCode;
 import cherry.sidedoor.SidedoorException;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.StreamReadConstraints;
+import tools.jackson.core.json.JsonFactory;
 import tools.jackson.core.util.DefaultIndenter;
 import tools.jackson.core.util.DefaultPrettyPrinter;
 import tools.jackson.databind.JsonNode;
@@ -29,7 +31,11 @@ public class ApiJson {
     private final ObjectWriter prettyWriter;
 
     public ApiJson(@Nullable ClassLoader classLoader) {
-        mapper = JsonMapper.builder()
+        // 桁の多い数値も、値を変えずに扱う。
+        JsonFactory factory = JsonFactory.builder()
+                .streamReadConstraints(StreamReadConstraints.builder().maxNumberLength(Integer.MAX_VALUE).build())
+                .build();
+        mapper = JsonMapper.builder(factory)
                 .findAndAddModules(classLoader)
                 .disable(SerializationFeature.FAIL_ON_EMPTY_BEANS)
                 .disable(DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS, DateTimeFeature.WRITE_DURATIONS_AS_TIMESTAMPS)
@@ -42,8 +48,13 @@ public class ApiJson {
         return mapper.writeValueAsString(value);
     }
 
+    /** 整形した JSON にする。{@code @JsonRawValue} などで正しくない JSON が出力されたときは、例外にする。 */
     String formatPretty(@Nullable Object value) {
-        return prettyWriter.writeValueAsString(value);
+        String text = prettyWriter.writeValueAsString(value);
+        if (mapper.readTree(text).isMissingNode()) {
+            throw new IllegalStateException("JSON が出力されませんでした");
+        }
+        return text;
     }
 
     /** 要求の本文を読む。 */

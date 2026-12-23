@@ -24,8 +24,17 @@ record ExceptionView(String type, @Nullable String message, List<String> stackTr
     private static ExceptionView of(Throwable e, Set<Throwable> visited) {
         visited.add(e);
         Throwable cause = e.getCause();
-        return new ExceptionView(e.getClass().getName(), e.getMessage(),
+        return new ExceptionView(e.getClass().getName(), messageOf(e),
                 Stream.of(e.getStackTrace()).map(StackTraceElement::toString).toList(),
                 cause == null || visited.contains(cause) || visited.size() >= MAX_DEPTH ? null : of(cause, visited));
+    }
+
+    /** 例外のメッセージ。取得に失敗する例外があっても、応答を返せるようにする。 */
+    static @Nullable String messageOf(Throwable e) {
+        try {
+            return e.getMessage();
+        } catch (RuntimeException failure) {
+            return "(メッセージを取得できません: " + failure.getClass().getName() + ")";
+        }
     }
 }
