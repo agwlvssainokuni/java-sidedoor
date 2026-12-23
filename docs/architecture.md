@@ -20,6 +20,7 @@ flowchart LR
 | `demo` | `cherry.sidedoor.demo` | `java-sidedoor-demo.jar`(参照実装) | 8080 |
 | `cli` | `cherry.sidedoor.cli` | `java-sidedoor-cli.jar` | — |
 | `webconsole` | `cherry.sidedoor.console` | `java-sidedoor-webconsole.jar`(画面は `webconsole/frontend`) | 9090 |
+| `integration` | `cherry.sidedoor.integration` | なし(Spring Security・Spring Data JPA・DevTools を使うアプリへの組込みを確かめるテスト) | — |
 | `e2e` | — | Playwright による結合テスト | — |
 
 `cli` と `webconsole` は `core` に依存せず、[HTTP API](api.md) だけで結合する。
@@ -48,7 +49,7 @@ cli は Spring を使わないため、環境変数だけを読む。cli では�
 - 共有キーの検証は `/sidedoor/*` に限定した Servlet フィルタで行う。UTF-8 のバイト列を定数時間で比較する。不一致は 401 `UNAUTHORIZED`。
 - 共有キーが空文字・空白のみなら起動に失敗させる。未設定なら、保護されていないことを起動時に WARN で出す。
 - ブラウザが別オリジンのページから送った要求(`Sec-Fetch-Site` が `same-origin`・`none` 以外、または `Sec-Fetch-Site` がなく `Origin` が要求先と異なるもの)は、対象アプリの CORS 設定にかかわらず 403 `CROSS_ORIGIN` で拒否する。
-- 対象アプリの Spring MVC の設定(パスの接頭辞、CORS、API バージョニング、`@ModelAttribute` など)の影響を受けない。その代わり、`spring.jpa.open-in-view` のような `DispatcherServlet` に依存する機能も効かない。遅延読込みの関連を持つエンティティを返すと `serializationError` になりうる。
+- 対象アプリの Spring MVC の設定(パスの接頭辞、CORS、API バージョニング、`@ModelAttribute` など)の影響を受けない。その代わり、`spring.jpa.open-in-view` のような `DispatcherServlet` に依存する機能も効かない。遅延読込みの関連を持つエンティティを返すと `serializationError` になる(§3.7)。
 - 対象アプリ内の転送(forward)ではフィルタを通らないため、API の中でも共有キーを検証する。
 - API の処理で起きた例外は API の中で処理し、対象アプリの例外処理(`@ControllerAdvice` など)に渡さない。
 - 呼出し・スタブの登録・解除を、ロガー `cherry.sidedoor.audit` に INFO で記録する(操作、クラス、メソッド、結果、接続元アドレス。スクリプトの本文は DEBUG)。
@@ -84,7 +85,14 @@ cli は Spring を使わないため、環境変数だけを読む。cli では�
 
 書き間違いに気付けるよう、値が黙って変わる変換はエラーにする。小数部のある数値や `NaN` から整数、範囲を超える数値、数値から真偽値、空文字から文字列以外、配列・コレクションから単独の値や文字列、時差や時刻を捨てることになる日時の文字列、オブジェクトの未知の項目が当たる。
 
-JavaScript の `Date` から `LocalDate`・`LocalTime`・`LocalDateTime` へは、対象アプリの既定のタイムゾーンで変換する(`new Date(2026, 0, 2)` は 2026-01-02 になる)。コレクションの要素やオブジェクトの項目でも同じとする。
+コレクションの要素やオブジェクトの項目に入れた Java のオブジェクト(`{customer: found, quantity: 1}` の `found` など)にも、2 を当てはめる。日時や列挙型などの標準の型も、Jackson の注釈の付いた型も同じとする。変換先の型のインスタンスでなければ、JSON にして作り直す。ただし、次のものは扱いが異なる。
+
+- `Optional`・`AtomicReference`・`Map.Entry` は、中身を取り出して変換する(中身の型が合っているかを確かめられないため)。中身には 2 を当てはめる。
+- `JsonNode` と、独自の読み手(`@JsonDeserialize(using = …)`)で読む型には、内側の Java のオブジェクトもすべて JSON にして渡す。
+- 既存の値へ読み込む項目(`@JsonMerge`)と、static でない内部クラスの項目には、オブジェクトを差し替えず、項目の値を写す。
+- 番号で参照する型(`@JsonIdentityInfo`)では、そのまま渡したオブジェクトを、ほかの項目から番号で参照できない(エラーになる)。
+
+文字列から `OffsetDateTime`・`ZonedDateTime` へは、時差を保って変換する。JavaScript の `Date` から `LocalDate`・`LocalTime`・`LocalDateTime` へは、対象アプリの既定のタイムゾーンで変換する(`new Date(2026, 0, 2)` は 2026-01-02 になる)。コレクションの要素やオブジェクトの項目でも同じとする。
 
 ### 3.4 呼出し
 
@@ -96,7 +104,7 @@ JavaScript の `Date` から `LocalDate`・`LocalTime`・`LocalDateTime` へは�
 
 - キーは「登録時に指定したクラス + 正規の表記のメソッド」。スレッドセーフに保持し、再起動で消える。
 - 横取り点では、呼出しの対象のクラスから、スーパークラス、インタフェース(プロキシが実装するものを含む)の順にたどり、最初に見つかった登録を使う。登録がなければ元の処理を行う。
-- スクリプトの値を戻り値型へ変換して返す。`void` のメソッドでは値を捨てる。変換できなければ実行時例外にする。
+- スクリプトの値を戻り値型へ変換して返す。`void` のメソッドでは値を捨てる。変換できなければ実行時例外にする。null はそのまま返すので、`Optional` を返すメソッドで「該当なし」とするには `Java.type("java.util.Optional").empty()` と書く。
 - スクリプトが Java の例外を投げたら、その例外をそのまま呼出し元へ投げる。JavaScript のエラーは実行時例外にする。
 - メソッドの宣言にないチェック例外を投げると、Spring のプロキシが `UndeclaredThrowableException` に包む。
 - 実行内容を TRACE でログに出す。
@@ -136,6 +144,78 @@ stub-samples/
 - 対象のメソッドが決まらない、構文エラーがあるなどのファイルは、失敗として報告し、残りを続ける。
 
 対象アプリの中からは `StubFileLoader#load(Path)` で一括登録する。失敗したファイルは WARN で出し、結果(ファイルごとの成否)を返す。ディレクトリがないなど走査自体ができないときは `IOException` を投げる。
+
+### 3.7 Spring Security・Spring Data JPA・DevTools との組合せ
+
+主な点は `integration` のテストで確かめている。
+
+#### Spring Security
+
+> **`/sidedoor/**` を許可する前に、必ず共有キー(`sidedoor.api.key`)を設定する。** 許可すると、API を守るのは共有キーだけになる。共有キーは自動では付かず、設定しなければ、接続できる人はだれでも任意のコードを実行できる(起動時に WARN を出すだけで、拒否はしない)。以下の設定例は、どれも共有キーがあることを前提とする。
+
+基本の設定は [README](../README.md#自分のアプリに組み込む) のとおり。許可だけして CSRF 保護の対象から外さないと、GET だけが通る。
+
+- Spring Security が拒否した要求は、構成により 401・403、またはログイン画面への 302 になる。API のエラーと違って本文に `code` がないので区別できる。cli は HTTP ステータスと本文を示し、webconsole は `BACKEND_UNAUTHORIZED` の説明を共有キーの誤りと分ける。
+- 共有キーの検証は Spring Security より前に行う。キーが違えば、許可の設定によらず API の 401 `UNAUTHORIZED` になる。
+- 未定義のパスや許可しない HTTP メソッドは、エラー画面への転送も認可の対象になるため、404・405 ではなく 401 などになる。
+- 文字列で書いたパスを、Spring Boot は `spring.mvc.servlet.path` の下のものとして扱う。この設定を変えているアプリでは、文字列の代わりに `PathPatternRequestMatcher.withDefaults().matcher("/sidedoor/**")` を渡す。
+
+`SecurityFilterChain` が複数あるときは、専用のものを最優先に置く(**共有キーを設定してから加える**)。
+
+```java
+@Bean
+@Order(1)
+SecurityFilterChain sidedoorSecurityFilterChain(HttpSecurity http) {
+    return http
+            .securityMatcher("/sidedoor/**")
+            .authorizeHttpRequests(authorize -> authorize.anyRequest().permitAll())
+            .csrf(csrf -> csrf.disable())
+            .build();
+}
+```
+
+**自分で `SecurityFilterChain` を定義していないアプリに、これだけを加えてはならない。** Spring Boot の既定の構成が働かなくなり、ほかのすべてのパスの保護がなくなる。ほかのパスを保護する `SecurityFilterChain` も併せて定義する。
+
+`WebSecurityCustomizer` の `ignoring()` で外してもよいが、匿名の認証も設定されず、認可の付いたメソッドの例外が `AuthenticationCredentialsNotFoundException` に変わる。
+
+`@PreAuthorize` などの認可が付いたメソッドは、認証なしでは `THREW` になる。引数のスクリプトで認証を設定すれば呼び出せる。設定した認証は、要求の終わりに Spring Security が消すので、次の要求には残らない(`ignoring()` で外したときも同じ)。
+
+```javascript
+const Holder = Java.type("org.springframework.security.core.context.SecurityContextHolder");
+const Token = Java.type("org.springframework.security.authentication.UsernamePasswordAuthenticationToken");
+const Authorities = Java.type("org.springframework.security.core.authority.AuthorityUtils");
+const context = Holder.createEmptyContext();
+context.setAuthentication(Token.authenticated("admin", null, Authorities.createAuthorityList("ROLE_ADMIN")));
+Holder.setContext(context);
+[]   // ここに引数を書く
+```
+
+#### Spring Data JPA
+
+- `className` にはリポジトリのインタフェースを指定する。継承したメソッドの、エンティティや主キーの引数は `Object` と表記する(`save(Object)`、`findById(Object)`)。値は、実際のエンティティや主キーの型へ変換する。
+- `Sort` と `Pageable` の引数は Java の型で作る(例 `Java.type("org.springframework.data.domain.PageRequest").of(0, 20)`)。
+- エンティティはオブジェクトリテラルから作れる。関連には、スクリプトで読み込んだエンティティをそのまま入れられる(例 `[{customer: appctx.getBean("customerRepository").findById(1).get(), quantity: 1}]`)。
+- API はトランザクションの外で結果を JSON にするので、読み込んでいない関連があると `serializationError` になる(原因は `LazyInitializationException`)。双方向の関連を読み込んであるときは、循環するため入れ子の深さの上限でエラーになる。
+  - 依存に `tools.jackson.datatype:jackson-datatype-hibernate7`(版は Spring Boot が管理する)を加えると、読み込んでいない関連を null にする。Spring Boot は対象アプリ自身の JSON にもこれを使う。避けるには `spring.jackson.find-and-add-modules=false` とする(API には効いたまま)。
+  - このモジュールを加えると、JPA の `@Transient` の項目が JSON に出なくなる。引数とスタブの戻り値の変換ではこのモジュールを使わないので、リテラルに書いた `@Transient` の項目の値は渡る。
+  - 循環は `@JsonIgnore` などで断つ。または、必要な項目だけを移した値を返すメソッドを呼ぶ。
+- リポジトリのスタブの横取り点は、`execution(* com.example.repository..*(..))` のようにインタフェースのパッケージで書ける。継承したメソッドにも当たる。`within` は実装のクラスで判定されるので当たらない。
+- リポジトリの `default` メソッドの中からの呼出しは、プロキシの内側で行われるので、スタブは効かない。
+
+スタブと、認可(`@PreAuthorize`)・トランザクション(`@Transactional`)の順は、アスペクトの `@Order` で決まる。
+
+| `StubAspect` | サービスのスタブ | リポジトリのスタブ |
+| :--- | :--- | :--- |
+| `@Order` なし(README の形) | 認可とトランザクションの開始の後に動く。認可されなければスタブに届かない | 対象のリポジトリ自身のトランザクションより前に動く。呼出し元のトランザクションの中では動く |
+| `@Order(Ordered.HIGHEST_PRECEDENCE)` | どちらも動かさずに値を返す | 同上 |
+
+スタブが投げた例外は、元のメソッドが投げた例外と同じに扱われる。実行時例外なら、呼出し元のトランザクションが取り消される。
+
+#### DevTools
+
+- 設定は要らない。core が jar のとき(再起動用のクラスローダーの親に載る)も、クラスのディレクトリのとき(再起動用のクラスローダーに載る)も、対象アプリのクラスを再起動用のクラスローダーで解決する。
+- 再起動すると、API で登録したスタブは消える。残したいものはファイルに置き、起動時に一括登録する(§3.6)。
+- 再起動の後に残る GraalVM の `Engine` は直前の1世代だけで、積み重ならない。
 
 ## 4. cli
 
@@ -196,7 +276,7 @@ JSON 出力は、次の1つの文書だけを標準出力に出す。
 | HTTP | `code` | 状況 |
 | :---: | :--- | :--- |
 | 502 | `BACKEND_UNAVAILABLE` | 対象アプリへ接続できない、応答の途中で切断された |
-| 502 | `BACKEND_UNAUTHORIZED` | 対象アプリが 401 を返した(Web コンソールの共有キーの設定誤り。利用者の認証失敗と区別する) |
+| 502 | `BACKEND_UNAUTHORIZED` | 対象アプリが 401 を返した。利用者の認証失敗と区別する。共有キーの誤りか、対象アプリの認証(Spring Security など)による拒否かは `message` で分かる |
 | 504 | `BACKEND_TIMEOUT` | 応答待ちの時間切れ |
 
 - `sidedoor.console.users` が1件以上あれば、全パスに Basic 認証をかける。パスワードは平文か、`{bcrypt}` などの接頭辞付きのハッシュで指定する。平文も定数時間で比較する。利用者名は大文字と小文字を区別する。

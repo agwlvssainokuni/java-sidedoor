@@ -54,20 +54,22 @@
 - [x] JSpecify の `@NullMarked` を全モジュールへ広げ、NullAway で検査する
 - [x] ライセンスヘッダを Spotless で検査する(ビルドファイルにもヘッダを付ける)
 - [x] CI(GitHub Actions)で、3つの OS でのビルドと e2e を自動で実行する
+- [x] 実際の構成のアプリへの組込みを、テスト専用のモジュール `integration` で確かめる
+  - [x] Spring Security(既定の保護、CSRF、メソッドの認可)
+  - [x] Spring Data JPA(リポジトリの呼出しとスタブ、エンティティ、トランザクション)
+  - [x] DevTools(再起動用のクラスローダー、再起動の前後)
+  - [x] オブジェクトの項目に入れた Java のオブジェクトを、JSON を経由せずに渡す(確認で見つかった不具合)
 
 ## 検証の記録
 
-2026-12-23、新しく clone した状態から実行し、すべて成功した。
+2026-12-24、`./gradlew clean build` と e2e を実行し、すべて成功した。
 
 | 対象 | 件数 |
 | :--- | ---: |
-| core(JUnit) | 369 |
+| core(JUnit) | 425 |
 | demo(JUnit) | 28 |
 | cli(JUnit) | 39 |
-| webconsole サーバ(JUnit) | 37 |
+| webconsole サーバ(JUnit) | 38 |
 | webconsole 画面(Vitest) | 58 |
+| integration(JUnit) | 60 |
 | e2e(Playwright、共有キーなし・あり) | 53 |
-
-## 残っている課題
-
-- [ ] Spring Security、Spring Data、DevTools を使う実際の対象アプリへの組込みの確認

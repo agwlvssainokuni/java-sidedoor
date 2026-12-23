@@ -39,6 +39,7 @@ import org.springframework.http.InvalidMediaTypeException;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 /** {@code /sidedoor/**} を対象アプリへそのまま中継する。 */
@@ -108,8 +109,10 @@ class RelayController {
         }
 
         if (backend.statusCode() == 401) {
-            // 利用者の認証失敗ではなく、Web コンソール側の共有キーの設定誤り。
-            error(response, 502, "BACKEND_UNAUTHORIZED", "対象アプリが共有キーを受け付けませんでした。sidedoor.api.key を確認してください");
+            // 利用者の認証失敗と区別する。共有キーの誤りのほか、対象アプリの Spring Security などが拒否したときもある。
+            error(response, 502, "BACKEND_UNAUTHORIZED", isApiKeyError(backend.body())
+                    ? "対象アプリが共有キーを受け付けませんでした。sidedoor.api.key を確認してください"
+                    : "対象アプリの認証が要求を拒否しました。対象アプリのセキュリティの設定で /sidedoor/** を許可し、CSRF 保護の対象から外してください");
             return;
         }
         response.setStatus(backend.statusCode());
@@ -117,6 +120,15 @@ class RelayController {
         backend.headers().firstValue("Content-Type").ifPresent(v -> response.setHeader("Content-Type", v));
         if (backend.body().length > 0) {
             response.getOutputStream().write(backend.body());
+        }
+    }
+
+    /** 401 が、対象アプリに組み込まれた API の応答か。 */
+    private boolean isApiKeyError(byte[] body) {
+        try {
+            return "UNAUTHORIZED".equals(mapper.readTree(body).path("code").asString(""));
+        } catch (JacksonException e) {
+            return false;
         }
     }
 

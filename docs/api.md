@@ -22,6 +22,7 @@
 
 - 候補は、指定したクラスで宣言したメソッドと、継承した private 以外のメソッド(`Object` のものを除く)。オーバーライドされたもの、コンパイラが生成したもの(bridge、synthetic)は除く。
 - 該当なしは `METHOD_NOT_FOUND`、複数該当は `METHOD_AMBIGUOUS`(`candidates` に候補を返す)。
+- 総称型の引数は、消去した型で表す。例えば Spring Data のリポジトリの `findById(ID)` は `findById(java.lang.Object)` となる。
 - 応答の `method` は、引数型を `Class#getTypeName` で表した**正規の表記**(例 `toBeInvoked6(int,int)`、`find(java.lang.String[])`)とする。
 
 ### エラー
@@ -55,7 +56,7 @@
 | 422 | `ARGUMENT_MISMATCH` | 引数の過不足、引数型への変換の失敗 |
 | 500 | `INTERNAL_ERROR` | 想定外の例外(`exception` を必ず付ける) |
 
-未定義のパスと許可しない HTTP メソッドは、対象アプリの標準の応答(404・405)になり、`code` は付かない。
+未定義のパスと許可しない HTTP メソッドは、対象アプリの標準の応答(404・405。Spring Security を使うアプリでは 401 など)になり、`code` は付かない。
 
 ### 例外の表現
 

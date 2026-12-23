@@ -12,6 +12,7 @@
 | `webconsole` | ブラウザから操作する Web コンソール |
 | `cli` | スクリプトファイルを一括で処理するコマンド。CI 向け |
 | `demo` | 組込みの参照実装 |
+| `integration` | Spring Security・Spring Data JPA・DevTools を使うアプリへの組込みを確かめるテスト |
 | `e2e` | 結合テスト |
 
 開発の状況は [PLAN.md](PLAN.md) を参照してください。
@@ -84,10 +85,30 @@ public class StubAspect {
 }
 ```
 
-- 対象アプリが Spring Security を使っている場合は、`/sidedoor/**` への要求を許可し、CSRF 保護の対象から外してください。保護は次の共有キーで行います。
+対象アプリが Spring Security を使っている場合は、`/sidedoor/**` を許可し、CSRF 保護の対象から外します。
+
+> **必ず先に[共有キー](#アクセス制御)(`sidedoor.api.key`)を設定してください。** この設定を加えると、Spring Security は `/sidedoor/**` を保護しなくなります。共有キーは自動では付かず、設定しなければ、接続できる人はだれでも任意のコードを実行できます。
+
+```java
+@Bean
+SecurityFilterChain securityFilterChain(HttpSecurity http) {
+    return http
+            .authorizeHttpRequests(authorize -> authorize
+                    .requestMatchers("/sidedoor/**").permitAll()              // 加える
+                    .anyRequest().authenticated())
+            .csrf(csrf -> csrf.ignoringRequestMatchers("/sidedoor/**"))       // 加える
+            .httpBasic(withDefaults())
+            .build();
+}
+```
+
+- Spring Data のリポジトリは、インタフェースの名前を指定して呼び出せます。スタブの範囲には `execution(* com.example.repository..*(..))` のように加えます(`within` は当たりません)。
+- 遅延読込みの関連を持つ JPA のエンティティは、そのままでは結果に表示できません。依存に `tools.jackson.datatype:jackson-datatype-hibernate7` を加えると、読み込んでいない関連を null として表示します(代わりに、JPA の `@Transient` の項目は表示されなくなります)。
+- DevTools で再起動すると、登録したスタブは消えます。`StubFileLoader` で起動時に一括登録すれば、再起動のたびに登録されます。
 - リバースプロキシを経由するときは、`Host` ヘッダを書き換えないでください。別オリジンからの要求とみなされ、拒否されることがあります。
-- 遅延読込みの関連を持つ JPA のエンティティは、そのままでは結果に表示できないことがあります。
 - 起動時に GraalVM の警告が出ます。抑えるには `--enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow -Dpolyglot.engine.WarnInterpreterOnly=false` を付けて起動します。
+
+`SecurityFilterChain` が複数あるときの書き方、認可やトランザクションとスタブの順などの詳細は、[構成と振る舞い](docs/architecture.md#37-spring-securityspring-data-jpadevtools-との組合せ)にあります。
 
 ## スクリプト
 

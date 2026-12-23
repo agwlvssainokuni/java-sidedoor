@@ -1,0 +1,157 @@
+/*
+ * Copyright 2026 agwlvssainokuni
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package cherry.sidedoor.integration;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Optional;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.aop.aspectj.AspectJExpressionPointcut;
+import org.springframework.aop.support.AopUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
+
+import cherry.sidedoor.integration.app.domain.Product;
+import cherry.sidedoor.integration.app.domain.ProductRepository;
+import cherry.sidedoor.integration.app.domain.PurchaseOrderRepository;
+import cherry.sidedoor.integration.app.service.OrderService;
+import cherry.sidedoor.integration.app.service.OrderService.Line;
+
+/** Spring Data JPA のリポジトリのメソッドをスタブで差し替える。 */
+class RepositoryStubTest extends AppTest {
+
+    private static final String OPTIONAL = "Java.type('java.util.Optional')";
+
+    private void stub(Class<?> type, String method, String script) {
+        assertThat(client.putStub(type, method, script).status()).isEqualTo(200);
+    }
+
+    @Test
+    void Optionalのエンティティを返す() {
+        stub(ProductRepository.class, "findByCode", "({code: arg0, name: 'stub', price: '9.90'})");
+        Product product = products.findByCode("Z9").orElseThrow();
+        assertThat(product.getCode()).isEqualTo("Z9");
+        assertThat(product.getPrice()).isEqualByComparingTo("9.90");
+
+        // 継承した、総称型のメソッド。
+        stub(ProductRepository.class, "findById(Object)", "({id: arg0, name: 'stub'})");
+        assertThat(products.findById(5L)).get().extracting(Product::getId, Product::getName).containsExactly(5L, "stub");
+    }
+
+    /** null は変換しないので、Optional を返すメソッドの null は、空の Optional ではなく null になる。 */
+    @Test
+    void 該当なしは空のOptionalで表す() {
+        stub(ProductRepository.class, "findByCode", OPTIONAL + ".empty()");
+        assertThat(products.findByCode("A1")).isEmpty();
+        stub(ProductRepository.class, "findByCode", "null");
+        assertThat(products.findByCode("A1")).isNull();
+    }
+
+    @Test
+    void エンティティの一覧を返す() {
+        stub(ProductRepository.class, "findByNameContainingOrderByCode",
+                "[{code: arg0}, new (Java.type('" + Product.class.getName() + "'))('N', 'new', null)]");
+        assertThat(products.findByNameContainingOrderByCode("x")).hasOnlyElementsOfType(Product.class)
+                .extracting(Product::getCode).containsExactly("x", "N");
+        stub(ProductRepository.class, "findAll()", "[]");
+        assertThat(products.findAll()).isEmpty();
+    }
+
+    @Test
+    void エンティティを1件返す() {
+        stub(ProductRepository.class, "require", "({code: arg0})");
+        assertThat(products.require("Z9").getCode()).isEqualTo("Z9");
+        stub(ProductRepository.class, "save", "arg0");
+        Product unsaved = new Product("C1", "cherry", BigDecimal.ONE);
+        assertThat(products.save(unsaved)).isSameAs(unsaved);
+        assertThat(products.count()).isEqualTo(3);
+    }
+
+    @Test
+    void voidのメソッドを何もしないものに差し替える() {
+        stub(ProductRepository.class, "delete", "undefined");
+        products.delete(products.require("B1"));
+        assertThat(products.count()).isEqualTo(3);
+    }
+
+    @Test
+    void 例外を起こすと呼出し元のトランザクションが取り消される() {
+        stub(OrderService.class, "list", "[]");
+        stub(PurchaseOrderRepository.class, "save", """
+                throw new (Java.type('org.springframework.dao.DataIntegrityViolationException'))('stub')
+                """);
+        String body = client.invoke(OrderService.class, "place", "['bob', [{productCode: 'A1', quantity: 1}]]").body();
+        assertThat(body).contains("THREW", DataIntegrityViolationException.class.getName());
+        assertThat(customers.findByName("bob")).isEmpty();
+    }
+
+    /** default メソッドの本体は、スタブのアスペクトより内側のプロキシのメソッドを呼ぶ。 */
+    @Test
+    void リポジトリの中からの呼出しには効かない() {
+        stub(ProductRepository.class, "findByCode", OPTIONAL + ".empty()");
+        assertThat(products.require("A1").getName()).isEqualTo("apple");
+    }
+
+    @Test
+    void サービスからの呼出しに効く(@Autowired OrderService service) {
+        stub(ProductRepository.class, "require", "throw new (Java.type('java.lang.IllegalStateException'))('在庫なし')");
+        assertThatExceptionOfType(IllegalStateException.class)
+                .isThrownBy(() -> service.place("alice", List.of(new Line("A1", 1)))).withMessage("在庫なし");
+    }
+
+    /** 継承したメソッド、派生クエリ、default メソッドのすべてに当たること。 */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "execution(* cherry.sidedoor.integration.app.domain..*(..))",
+            "execution(* cherry.sidedoor.integration.app.domain.ProductRepository.*(..))",
+            "execution(* org.springframework.data.repository.Repository+.*(..))" })
+    void リポジトリに当たるポイントカット(String expression) throws NoSuchMethodException {
+        assertThat(matches(expression, "findById", Object.class)).isTrue();
+        assertThat(matches(expression, "findByCode", String.class)).isTrue();
+        assertThat(matches(expression, "require", String.class)).isTrue();
+    }
+
+    /** within は実装のクラス(Spring Data の SimpleJpaRepository やプロキシ)で判定される。 */
+    @Test
+    void withinはリポジトリに当たらない() throws NoSuchMethodException {
+        assertThat(matches("within(cherry.sidedoor.integration.app.domain..*)", "findByCode", String.class)).isFalse();
+    }
+
+    private boolean matches(String expression, String method, Class<?>... parameterTypes)
+            throws NoSuchMethodException {
+        AspectJExpressionPointcut pointcut = new AspectJExpressionPointcut();
+        pointcut.setExpression(expression);
+        Class<?> proxy = products.getClass();
+        return AopUtils.canApply(pointcut, proxy)
+                && pointcut.matches(ProductRepository.class.getMethod(method, parameterTypes), proxy);
+    }
+
+    @Test
+    void 登録を解除すると元に戻る() {
+        stub(ProductRepository.class, "count()", "99");
+        assertThat(products.count()).isEqualTo(99);
+        client.clearStubs();
+        assertThat(products.count()).isEqualTo(3);
+        assertThat(Optional.of(products.require("A1").getName())).contains("apple");
+    }
+}
