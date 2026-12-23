@@ -70,7 +70,8 @@ final class AppProcess implements AutoCloseable {
                 // 使われなくなったものがすぐ回収されるようにする(残っているものを数えるテストのため)。
                 "-XX:SoftRefLRUPolicyMSPerMB=0", "-D" + ProcessMain.MAIN_CLASS + "=" + mainClass, "-cp",
                 quote(classpath.stream().map(Path::toString).collect(Collectors.joining(File.pathSeparator))),
-                ProcessMain.class.getName(), "--server.port=0"));
+                // テストの JVM のシステムプロパティ(ルートの build.gradle.kts の server.address)は届かないので、ここで渡す。
+                ProcessMain.class.getName(), "--server.port=0", "--server.address=127.0.0.1"));
         for (String argument : arguments) {
             lines.add(quote(argument));
         }

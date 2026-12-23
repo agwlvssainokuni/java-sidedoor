@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -196,7 +197,8 @@ class CliTest {
             assertThat(s.requests).hasSize(1);
         }
         int port;
-        try (ServerSocket ss = new ServerSocket(0)) {
+        // 127.0.0.1 で空いているポートを得る(全アドレスで得ると、127.0.0.1 では別のプロセスが使っていることがある)。
+        try (ServerSocket ss = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
             port = ss.getLocalPort();
         }
         Run r = run("invoke", tmp.toString(), "--url", "http://127.0.0.1:" + port);
