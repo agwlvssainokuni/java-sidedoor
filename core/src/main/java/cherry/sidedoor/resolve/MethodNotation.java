@@ -42,7 +42,8 @@ public final class MethodNotation {
 
     /**
      * 指定されたクラスで型変数を解決した、単純名による表記。例 {@code findById(Long)}
-     * 解決した引数型が消去した型と違わないときは {@code null} を返す。
+     *
+     * @return 解決した引数型が、消去した型と同じなら null
      */
     public static @Nullable String actual(Method method, Class<?> type) {
         List<Class<?>> resolved = MethodResolver.resolvedParameterTypes(method, type);
