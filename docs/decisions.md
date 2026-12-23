@@ -77,6 +77,7 @@
 | T-TEC-5 | CLI | Picocli + JDK の `HttpClient` + Jackson。Spring は使わず、単独で動く jar として配布する | 起動が速い |
 | T-TEC-6 | 配布 | 公開リポジトリへは出さない。`core` は手元や社内の Maven リポジトリへ入れ、`cli` と `webconsole` はビルドした jar を使う | 本番へ混入する機会を減らす |
 | T-TEC-7 | null 安全性の検査 | 全モジュールの全パッケージに JSpecify の `@NullMarked` を付け、NullAway(Error Prone)で検査する。違反と警告はコンパイルエラーとする。テストは null の検査の対象外とする | 注釈と実装の食い違いをビルドで検出する。テストは異常系で意図して null を扱う |
+| T-TEC-8 | ライセンスヘッダの検査 | Spotless で、Java・`*.gradle.kts`・フロントエンドと e2e の TypeScript・CSS のヘッダだけを検査し、`check` に含める。コードの整形規則は入れない | ヘッダの付け忘れをビルドで検出する。整形は個人の好みに任せる |
 
 ## 8. 組込み
 

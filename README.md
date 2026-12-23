@@ -39,6 +39,11 @@ curl 'http://localhost:8080/api/sample/stubbed1/int?p1=1030&p2=204'   # 1234 で
 sidedoor stub remove demo/stub-samples       # 解除する
 ```
 
+## ライセンスヘッダ
+
+Java、`*.gradle.kts`、フロントエンドと e2e の TypeScript・CSS の先頭には Apache License 2.0 のヘッダが必要です。`./gradlew build` の `spotlessCheck` が検査します(コードの整形は検査しません)。
+ヘッダのないファイルは `./gradlew spotlessApply` で付けられます。ヘッダの文面はルートの `build.gradle.kts` に1か所だけあります。
+
 ## 自分のアプリに組み込む
 
 Spring Boot 4.1 系、Java 25 以上に対応します。公開リポジトリには置いていないので、手元の Maven リポジトリへ入れて使います。
