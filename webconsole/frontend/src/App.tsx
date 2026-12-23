@@ -21,6 +21,7 @@ import { Editor, EMPTY_DOC, replaced, typed } from './components/Editor'
 import { Button } from './components/Button'
 import { FailureView } from './components/FailureView'
 import { HistoryList } from './components/HistoryList'
+import { RecordingPanel } from './components/RecordingPanel'
 import { OpStatus } from './components/OpStatus'
 import type { OpMessage } from './components/OpStatus'
 import { ResultView } from './components/ResultView'
@@ -35,10 +36,11 @@ import { toShortMethod } from './targets'
 import type { Failure, StubInfo } from './types'
 import { useTarget } from './useTarget'
 
-type TabKey = 'invoke' | 'stub'
+type TabKey = 'invoke' | 'stub' | 'record'
 const TABS: { key: TabKey; label: string }[] = [
   { key: 'invoke', label: '呼出し' },
   { key: 'stub', label: 'スタブ' },
+  { key: 'record', label: '記録' },
 ]
 
 type Registered =
@@ -295,6 +297,13 @@ export function App() {
     setTab('stub')
   }
 
+  /** 記録のタブから、対象を選んでスタブのタブを開く。script があるときだけエディタを置き換える。 */
+  function prepareStub(className: string, m: string, script?: string) {
+    target.applyTarget({ className, method: m, beanName: '' })
+    if (script !== undefined) replaceStub(script)
+    setTab('stub')
+  }
+
   function selectHistory(h: HistoryEntry) {
     target.applyTarget({ className: h.className, method: h.method, beanName: h.beanName })
     replaceArg(h.script)
@@ -406,6 +415,10 @@ export function App() {
               </div>
               <OpStatus message={shownStubMsg} />
               {SavePane}
+            </div>
+
+            <div role="tabpanel" id="op-panel-record" aria-labelledby="op-tab-record" hidden={tab !== 'record'}>
+              <RecordingPanel active={tab === 'record'} onPrepareStub={prepareStub} />
             </div>
           </section>
         </main>

@@ -18,8 +18,11 @@ import type {
   ApiError,
   ApiResult,
   BeanInfo,
+  Comparison,
   InvokeResponse,
   MethodInfo,
+  RecordDetail,
+  RecordSummary,
   StubInfo,
 } from './types'
 
@@ -144,4 +147,31 @@ export function deleteStub(className: string, method: string, signal?: AbortSign
 
 export function deleteAllStubs(signal?: AbortSignal) {
   return request<{ removed: number }>('/stubs', { method: 'DELETE', signal })
+}
+
+// ---- 呼出しの記録 ----
+
+export function fetchRecording(signal?: AbortSignal) {
+  return request<{ enabled: boolean }>('/recording', { signal })
+}
+
+export function putRecording(enabled: boolean, signal?: AbortSignal) {
+  return request<{ enabled: boolean }>('/recording', { method: 'PUT', body: { enabled }, signal })
+}
+
+export async function fetchRecords(signal?: AbortSignal) {
+  const r = await request<{ records: RecordSummary[] }>('/records', { signal })
+  return r.ok ? { ok: true as const, data: r.data.records ?? [] } : r
+}
+
+export function deleteRecords(signal?: AbortSignal) {
+  return request<{ removed: number }>('/records', { method: 'DELETE', signal })
+}
+
+export function fetchRecord(id: number, signal?: AbortSignal) {
+  return request<RecordDetail>('/record' + query({ id: String(id) }), { signal })
+}
+
+export function fetchComparison(base: number, target: number, signal?: AbortSignal) {
+  return request<Comparison>('/comparison' + query({ base: String(base), target: String(target) }), { signal })
 }

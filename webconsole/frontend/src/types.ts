@@ -86,3 +86,56 @@ export interface Target {
   method: string
   beanName: string
 }
+
+// ---- 呼出しの記録(docs/api.md §6) ----
+
+export interface RecordSummary {
+  id: number
+  startedAt: string
+  request: string
+  status: number
+  callCount: number
+}
+
+export interface RecordCall {
+  index: number
+  depth: number
+  className: string
+  method: string
+  arguments?: string[]
+  outcome: 'RETURNED' | 'THREW'
+  result?: string
+  exception?: { type: string; message?: string }
+  transaction?: string
+  stubbed?: boolean
+}
+
+export interface RecordDetail extends RecordSummary {
+  truncated?: boolean
+  calls: RecordCall[]
+}
+
+/** 比較の結果の片側。calls の要素と同じ形だが、一部の項目は略されることがある。 */
+export type DifferenceSide = Partial<RecordCall> & { index: number; className: string }
+
+export type DifferenceKind = 'EXCEPTION' | 'PRESENCE' | 'VALUE' | 'CALL'
+
+export interface Difference {
+  kind: DifferenceKind | string
+  base?: DifferenceSide
+  target?: DifferenceSide
+}
+
+export interface RollbackPoint {
+  className: string
+  method: string
+}
+
+export interface Comparison {
+  base: number
+  target: number
+  differences: Difference[]
+  suggested?: number
+  outsideCalls?: boolean
+  rollbackPoints: RollbackPoint[]
+}
