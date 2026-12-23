@@ -122,6 +122,17 @@ class TargetApplication {
         void forward(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
             request.getRequestDispatcher("/sidedoor/v1/stubs").forward(request, response);
         }
+
+        @GetMapping("/forward-none")
+        void forwardNone(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+            request.getRequestDispatcher("/sidedoor/v1/none").forward(request, response);
+        }
+
+        @GetMapping("/forward-method")
+        void forwardMethod(HttpServletRequest request, HttpServletResponse response)
+                throws ServletException, IOException {
+            request.getRequestDispatcher("/sidedoor/v1/invocations").forward(request, response);
+        }
     }
 
     @RestControllerAdvice

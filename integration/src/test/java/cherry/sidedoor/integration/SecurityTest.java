@@ -114,13 +114,21 @@ class SecurityTest extends AppTest {
         assertThat(client.get(ORDERS).status()).isEqualTo(401);
     }
 
-    /** 標準のエラー画面への転送も認可の対象になるため、404 や 405 ではなく 401 になる。 */
+    /** エラー画面への転送を使わないので、認可で 401 に変わらず、API のエラーとして返る。 */
     @Test
-    void 未定義のパスは対象アプリの認証のエラーになる() {
-        for (String path : new String[] { "/sidedoor/v1/none", "/sidedoor/v1/invocations" }) {
+    void 未定義のパスと許可しないHTTPメソッドはAPIのエラーになる() {
+        for (String path : new String[] { "/sidedoor", "/sidedoor/v1/none", "/sidedoor/v1/stubs/" }) {
             Response response = client.get(path);
-            assertThat(response.status()).isEqualTo(401);
-            assertThat(response.body()).isEmpty();
+            assertThat(response.status()).as(path).isEqualTo(404);
+            assertThat(response.text("/code")).as(path).isEqualTo("PATH_NOT_FOUND");
         }
+        Response response = client.get("/sidedoor/v1/invocations");
+        assertThat(response.status()).isEqualTo(405);
+        assertThat(response.text("/code")).isEqualTo("HTTP_METHOD_NOT_ALLOWED");
+        assertThat(response.headers().get("Allow")).containsExactly("POST");
+        // 共有キーがなければ、どちらも 401 になる。
+        ApiClient withoutKey = new ApiClient(port);
+        assertThat(withoutKey.get("/sidedoor/v1/none").text("/code")).isEqualTo("UNAUTHORIZED");
+        assertThat(withoutKey.get("/sidedoor/v1/invocations").text("/code")).isEqualTo("UNAUTHORIZED");
     }
 }

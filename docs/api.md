@@ -52,6 +52,8 @@
 | 404 | `BEAN_NOT_FOUND` | 条件に合う Bean がない |
 | 404 | `METHOD_NOT_FOUND` | 該当するメソッドがない |
 | 404 | `STUB_NOT_FOUND` | スタブが登録されていない |
+| 404 | `PATH_NOT_FOUND` | 定義されていないパス |
+| 405 | `HTTP_METHOD_NOT_ALLOWED` | パスに許可しない HTTP メソッド。許可するものを `Allow` ヘッダに示す |
 | 409 | `BEAN_AMBIGUOUS` | 型に合う Bean が複数あり、`@Primary` などでも1つに決まらない |
 | 409 | `METHOD_AMBIGUOUS` | 該当するメソッドが複数ある |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | `Content-Type` が `application/json` でない |
@@ -59,7 +61,7 @@
 | 422 | `ARGUMENT_MISMATCH` | 引数の過不足、引数型への変換の失敗 |
 | 500 | `INTERNAL_ERROR` | 想定外の例外(`exception` を必ず付ける) |
 
-未定義のパスと許可しない HTTP メソッドは、対象アプリの標準の応答(404・405。Spring Security を使うアプリでは 401 など)になり、`code` は付かない。
+共有キーと別オリジンの検証は、パスと HTTP メソッドの判定より先に行う。`code` のない 404 が返るのは、API が組み込まれていないか無効になっているとき、またはベースパスが違うときである。
 
 ### 例外の表現
 

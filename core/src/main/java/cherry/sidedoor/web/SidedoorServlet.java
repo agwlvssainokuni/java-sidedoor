@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -122,23 +123,12 @@ public class SidedoorServlet extends HttpServlet {
 
     @Override
     protected void service(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        Map<String, Operation> resource = operations.get(String.valueOf(request.getPathInfo()));
-        if (resource == null) {
-            response.sendError(HttpServletResponse.SC_NOT_FOUND);
-            return;
-        }
-        Operation operation = resource.get(request.getMethod());
-        if (operation == null) {
-            response.setHeader("Allow", String.join(", ", resource.keySet().stream().sorted().toList()));
-            response.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
-            return;
-        }
         int status;
         String body;
         try {
             // フィルタは、対象アプリの中で転送(forward)された要求には動かないため、ここでも確かめる。
             guard.verify(request);
-            body = json.format(operation.execute(request));
+            body = json.format(find(request, response).execute(request));
             status = HttpServletResponse.SC_OK;
         } catch (SidedoorException e) {
             body = json.format(ErrorView.of(e));
@@ -149,6 +139,23 @@ public class SidedoorServlet extends HttpServlet {
             status = ErrorCode.INTERNAL_ERROR.status();
         }
         json.write(response, status, body);
+    }
+
+    /** パスと HTTP メソッドに対応する処理を探す。パスだけが合うときは、{@code Allow} ヘッダも付ける。 */
+    private Operation find(HttpServletRequest request, HttpServletResponse response) {
+        Map<String, Operation> resource = operations.get(String.valueOf(request.getPathInfo()));
+        if (resource == null) {
+            throw new SidedoorException(ErrorCode.PATH_NOT_FOUND, "パスが定義されていません: "
+                    + request.getServletPath() + Objects.requireNonNullElse(request.getPathInfo(), ""));
+        }
+        Operation operation = resource.get(request.getMethod());
+        if (operation == null) {
+            String allow = String.join(", ", resource.keySet().stream().sorted().toList());
+            response.setHeader("Allow", allow);
+            throw new SidedoorException(ErrorCode.HTTP_METHOD_NOT_ALLOWED,
+                    "HTTP メソッド %s は許可されていません。許可するのは %s です".formatted(request.getMethod(), allow));
+        }
+        return operation;
     }
 
     private Object invoke(HttpServletRequest request) throws Exception {

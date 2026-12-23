@@ -145,15 +145,20 @@ class DemoApplicationTest {
     }
 
     @Test
-    void 未定義のパスと許可しないメソッドは標準の応答になる() {
+    void 未定義のパスと許可しないメソッドはAPIのエラーになる() {
         for (String path : List.of("/sidedoor", "/sidedoor/v1", "/sidedoor/v1/none", "/sidedoor/v1/stubs/")) {
             assertThatExceptionOfType(HttpClientErrorException.NotFound.class).as(path).isThrownBy(() -> get(path))
-                    .satisfies(e -> assertThat(mapper.readTree(e.getResponseBodyAsString()).has("code")).isFalse());
+                    .satisfies(e -> assertThat(mapper.readTree(e.getResponseBodyAsString()).get("code").asString())
+                            .isEqualTo("PATH_NOT_FOUND"));
         }
         assertThatExceptionOfType(HttpClientErrorException.MethodNotAllowed.class)
                 .isThrownBy(() -> client.post().uri("/sidedoor/v1/stubs").retrieve().toBodilessEntity())
-                .satisfies(e -> assertThat(e.getResponseHeaders().getAllow())
-                        .containsExactlyInAnyOrder(HttpMethod.GET, HttpMethod.DELETE));
+                .satisfies(e -> {
+                    assertThat(e.getResponseHeaders().getAllow())
+                            .containsExactlyInAnyOrder(HttpMethod.GET, HttpMethod.DELETE);
+                    assertThat(mapper.readTree(e.getResponseBodyAsString()).get("code").asString())
+                            .isEqualTo("HTTP_METHOD_NOT_ALLOWED");
+                });
     }
 
     @Test
