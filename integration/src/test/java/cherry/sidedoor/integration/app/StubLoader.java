@@ -36,9 +36,9 @@ public class StubLoader implements SmartInitializingSingleton {
 
     private final Path directory;
 
-    public StubLoader(StubFileLoader stubFileLoader, @Value("${app.stub-directory}") Path directory) {
+    public StubLoader(StubFileLoader stubFileLoader, @Value("${app.stub-directory}") String directory) {
         this.stubFileLoader = stubFileLoader;
-        this.directory = directory;
+        this.directory = Path.of(directory);
     }
 
     @Override
