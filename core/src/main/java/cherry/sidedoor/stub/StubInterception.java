@@ -31,8 +31,10 @@ import org.springframework.aop.support.AopUtils;
 import org.springframework.core.MethodParameter;
 
 import cherry.sidedoor.resolve.TypeHierarchy;
+import cherry.sidedoor.script.OriginalCall;
 import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ScriptException;
+import cherry.sidedoor.script.ScriptResult;
 import cherry.sidedoor.script.ValueConversionException;
 import cherry.sidedoor.script.ValueConverter;
 
@@ -69,19 +71,26 @@ public class StubInterception {
         }
         Invocation invocation = Invocation.of(signature.getMethod(), pjp.getTarget(), pjp.getThis());
         Stub stub = invocation.nearest(stubs);
-        return stub == null ? pjp.proceed() : execute(stub, invocation, pjp.getArgs());
+        return stub == null ? pjp.proceed() : execute(stub, invocation, pjp::proceed, pjp.getArgs());
     }
 
-    private @Nullable Object execute(Stub stub, Invocation invocation, @Nullable Object[] args) throws Throwable {
+    private @Nullable Object execute(Stub stub, Invocation invocation, OriginalCall original,
+            @Nullable Object[] args) throws Throwable {
         String name = stub.className() + "#" + stub.notation();
         LOG.trace("スタブを実行します: {} args={}", name, args);
         try {
             MethodParameter returnType = invocation.returnType(stub);
             Object result = null;
             if (isVoid(returnType)) {
-                scriptEvaluator.execute(stub.script(), args);
+                scriptEvaluator.execute(stub.script(), original, args);
             } else {
-                result = valueConverter.convert(scriptEvaluator.evaluate(stub.script(), args).value(), returnType);
+                ScriptResult scripted = scriptEvaluator.evaluate(stub.script(), original, args);
+                if (scripted.original()) {
+                    // 遅延読込みを起こさないよう、変換せず、ログにも値を出さない。
+                    LOG.trace("元の処理の値をそのまま返します: {}", name);
+                    return scripted.value();
+                }
+                result = valueConverter.convert(scripted.value(), returnType);
             }
             LOG.trace("スタブの値を返します: {} result={}", name, result);
             return result;

@@ -68,13 +68,44 @@ public class ScriptEvaluator {
         }
     }
 
-    /** スクリプトを評価し、値を捨てる。値が Java の値にできないものでもよい。 */
-    public void execute(String script, @Nullable Object... args) {
+    /**
+     * スタブのスクリプトを評価する。
+     *
+     * @param original スクリプトから {@code proceed()} で呼べる元の処理。その戻り値がスクリプトの値なら、同じオブジェクトを返す
+     * @param args {@link #evaluate(String, Object...)} と同じ
+     */
+    public ScriptResult evaluate(String script, OriginalCall original, @Nullable Object[] args) {
         try {
-            evaluate(newContext(), script, args);
+            Context context = newContext();
+            ScriptValues values = new ScriptValues(context);
+            ProceedFunction proceed = bindProceed(context, original);
+            Value value = evaluate(context, script, args);
+            for (Object result : proceed.results()) {
+                if (values.isSame(value, context.asValue(result))) {
+                    return new ScriptResult(result, false, true);
+                }
+            }
+            return new ScriptResult(values.toJava(value), ScriptValues.isUndefined(value));
         } catch (PolyglotException e) {
             throw translate(e);
         }
+    }
+
+    /** スタブのスクリプトを評価し、値を捨てる。値が Java の値にできないものでもよい。 */
+    public void execute(String script, OriginalCall original, @Nullable Object[] args) {
+        try {
+            Context context = newContext();
+            bindProceed(context, original);
+            evaluate(context, script, args);
+        } catch (PolyglotException e) {
+            throw translate(e);
+        }
+    }
+
+    private static ProceedFunction bindProceed(Context context, OriginalCall original) {
+        ProceedFunction proceed = new ProceedFunction(original);
+        context.getBindings(LANGUAGE).putMember("proceed", proceed);
+        return proceed;
     }
 
     private Value evaluate(Context context, String script, @Nullable Object[] args) {
@@ -117,7 +148,7 @@ public class ScriptEvaluator {
     }
 
     private static ScriptException translate(PolyglotException e) {
-        if (e.isHostException()) {
+        if (e.isHostException() && !(e.asHostException() instanceof ProceedFunction.MisuseException)) {
             Throwable hostException = e.asHostException();
             return ScriptException.ofHostException(hostException + location(e), hostException);
         }
