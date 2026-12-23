@@ -20,6 +20,7 @@ import { App } from './App'
 
 const SS = 'cherry.sidedoor.demo.SampleService'
 const M2 = 'toBeInvoked2(java.lang.Long,java.lang.Long)'
+const FIND = 'findById(java.lang.Object)'
 
 interface Call { method: string; path: string; params: URLSearchParams; body?: any }
 let calls: Call[]
@@ -51,6 +52,7 @@ function installFetch() {
           ? json(200, { methods: [
               { method: 'toBeInvoked0()', shortMethod: 'toBeInvoked0()', returnType: 'void', declaringClass: SS },
               { method: M2, shortMethod: 'toBeInvoked2(Long,Long)', returnType: 'java.lang.Long', declaringClass: SS },
+              { method: FIND, shortMethod: 'findById(Object)', returnType: 'java.util.Optional', declaringClass: SS, actualMethod: 'findById(Long)' },
             ] })
           : json(404, { code: 'CLASS_NOT_FOUND', message: `not found: ${cn}` })
       case 'GET /stubs':
@@ -112,6 +114,27 @@ describe('App', () => {
     await within(region).findByText('7')
     const body = calls.find((c) => c.path === '/invocations')!.body
     expect(body).toEqual({ className: SS, method: M2 })
+  })
+
+  it('実際の型がある候補はそれを添えて表示し、ない候補は今までどおりに表示する', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await selectTarget(user)
+    const withActual = screen.getByRole('option', { name: 'findById(Object) → Optional [実際の型: findById(Long)]' })
+    expect(withActual).toHaveValue(FIND)
+    const without = screen.getByRole('option', { name: 'toBeInvoked2(Long,Long) → Long' })
+    expect(without).toHaveValue(M2)
+    expect(without.textContent).not.toContain('実際の型')
+  })
+
+  it('実際の型がある候補を選んでも、正規の method を送る', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await selectTarget(user)
+    await user.selectOptions(screen.getByLabelText('メソッド'), FIND)
+    await user.click(screen.getByRole('button', { name: '実行' }))
+    await within(screen.getByRole('region', { name: '結果' })).findByText('7')
+    expect(calls.find((c) => c.path === '/invocations')!.body).toEqual({ className: SS, method: FIND })
   })
 
   it('Bean を選ぶと beanName を送り、結果は text を表示する', async () => {
@@ -290,6 +313,17 @@ describe('App', () => {
       expect(await saved!.text).toBe('// @bean: sampleService\n[1, 2]')
       // クラス名(置き場所のディレクトリ名)を案内している
       expect(within(screen.getByRole('tabpanel')).getByText(SS, { selector: '.save-row .mono' })).toBeInTheDocument()
+    })
+
+    it('実際の型がある候補でも、ファイル名は shortMethod にする', async () => {
+      const user = userEvent.setup()
+      render(<App />)
+      await selectTarget(user)
+      await user.selectOptions(screen.getByLabelText('メソッド'), FIND)
+      await user.click(screen.getByRole('textbox', { name: '引数のスクリプト' }))
+      await user.keyboard('[[1]')
+      await user.click(screen.getByRole('button', { name: '保存' }))
+      expect(saved?.name).toBe('findById(Object).js')
     })
 
     it('スタブ: Bean の指定は付けず、戻り値のスクリプトをそのまま保存する', async () => {

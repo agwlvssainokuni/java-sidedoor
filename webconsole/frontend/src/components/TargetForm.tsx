@@ -111,6 +111,7 @@ export function TargetForm({ target }: { target: TargetState }) {
           {methods.map((m) => (
             <option key={m.method} value={m.method}>
               {m.shortMethod} → {simpleClassName(m.returnType)}
+              {m.actualMethod ? ` [実際の型: ${m.actualMethod}]` : ''}
             </option>
           ))}
         </select>
