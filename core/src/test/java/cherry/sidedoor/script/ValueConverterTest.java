@@ -32,6 +32,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.stream.Stream;
@@ -67,6 +70,9 @@ class ValueConverterTest {
             @Nullable LocalDateTime dateTime, @Nullable LocalTime time, @Nullable OffsetDateTime offset,
             @Nullable String string, @Nullable Object object, @Nullable Character character, @Nullable DayOfWeek day,
             @Nullable List<LocalDate> dates, @JsonFormat(pattern = "yyyy/MM/dd") @Nullable LocalDate formatted) {
+    }
+
+    record OptionalHolder(Optional<String> text, OptionalInt number) {
     }
 
     record Properties(Map<String, Object> properties) {
@@ -180,6 +186,18 @@ class ValueConverterTest {
         abstract Optional<String> optionalString();
 
         abstract Optional<Integer> optionalInteger();
+
+        abstract OptionalInt optionalInt();
+
+        abstract OptionalLong optionalLong();
+
+        abstract OptionalDouble optionalDouble();
+
+        abstract List<Optional<String>> optionalStringList();
+
+        abstract Map<String, Optional<String>> optionalStringMap();
+
+        abstract OptionalHolder optionalHolder();
 
         abstract List<String> stringList();
 
@@ -420,7 +438,36 @@ class ValueConverterTest {
     @Test
     void nullはプリミティブ型以外ならnullになる() {
         assertThat(convert(null, "integer")).isNull();
-        assertThat(convert(null, "optionalDto")).isNull();
+        assertThat(convert(null, "object")).isNull();
+        assertThat(convert(null, "dtoList")).isNull();
+        assertThatExceptionOfType(ValueConversionException.class).isThrownBy(() -> convert(null, "primitiveBoolean"));
+    }
+
+    @Test
+    void nullはOptional系の型なら空の値になる() {
+        assertThat(convert(null, "optionalDto")).isEqualTo(Optional.empty());
+        assertThat(convert(null, "optionalString")).isEqualTo(Optional.empty());
+        assertThat(convert(null, "optionalInt")).isEqualTo(OptionalInt.empty());
+        assertThat(convert(null, "optionalLong")).isEqualTo(OptionalLong.empty());
+        assertThat(convert(null, "optionalDouble")).isEqualTo(OptionalDouble.empty());
+    }
+
+    @Test
+    void 要素や項目に入れたnullもOptionalなら空になる() {
+        List<@Nullable String> elements = new ArrayList<>();
+        elements.add("a");
+        elements.add(null);
+        assertThat(convert(elements, "optionalStringList")).isEqualTo(List.of(Optional.of("a"), Optional.empty()));
+        Map<String, @Nullable Object> values = new HashMap<>();
+        values.put("text", null);
+        values.put("number", null);
+        assertThat(convert(values, "optionalHolder"))
+                .isEqualTo(new OptionalHolder(Optional.empty(), OptionalInt.empty()));
+        assertThat(convert(Map.of("text", "a", "number", 1), "optionalHolder"))
+                .isEqualTo(new OptionalHolder(Optional.of("a"), OptionalInt.of(1)));
+        Map<String, @Nullable Object> map = new HashMap<>();
+        map.put("k", null);
+        assertThat(convert(map, "optionalStringMap")).isEqualTo(Map.of("k", Optional.empty()));
     }
 
     @Test
