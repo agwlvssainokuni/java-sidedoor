@@ -103,15 +103,13 @@ public final class MethodResolver {
                 : matcher.group("types") == null ? List.of() : List.of(matcher.group("types").split(","));
 
         List<Method> candidates = candidates(type).stream().filter(method -> method.getName().equals(name)).toList();
-        List<Method> matched = candidates.stream()
+        List<Method> erased = candidates.stream()
                 .filter(method -> parameterTypes == null || matches(List.of(method.getParameterTypes()), parameterTypes))
                 .toList();
-        if (matched.isEmpty() && parameterTypes != null) {
-            // 消去した型で1つも一致しないときだけ、指定されたクラスで解決した実際の型で照合する。
-            matched = candidates.stream()
-                    .filter(method -> matches(resolvedSignature(method, type).parameterTypes(), parameterTypes))
-                    .toList();
-        }
+        // 消去した型で1つも一致しないときだけ、指定されたクラスで解決した実際の型で照合する。
+        List<Method> matched = parameterTypes == null || !erased.isEmpty() ? erased : candidates.stream()
+                .filter(method -> matches(resolvedSignature(method, type).parameterTypes(), parameterTypes))
+                .toList();
         if (matched.size() == 1) {
             return matched.getFirst();
         }
@@ -120,12 +118,10 @@ public final class MethodResolver {
                     "メソッドが見つかりません: %s#%s".formatted(type.getName(), normalized));
         }
         // 単純名としても一致するものがほかにあっても、正規の表記どおりのものを優先する。
-        // 実際の型で照合した場合は、消去した型で一致するものがないので、この優先は働かない。
-        List<Method> ambiguous = matched;
         return matched.stream().filter(method -> MethodNotation.canonical(method).equals(normalized)).findFirst()
                 .orElseThrow(() -> new SidedoorException(ErrorCode.METHOD_AMBIGUOUS,
                         "該当するメソッドが複数あります: %s#%s".formatted(type.getName(), normalized),
-                        ambiguous.stream().map(MethodNotation::canonical).toList()));
+                        matched.stream().map(MethodNotation::canonical).toList()));
     }
 
     private static boolean matches(List<Class<?>> types, List<String> names) {

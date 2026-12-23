@@ -388,7 +388,7 @@ class MethodResolverTest {
     }
 
     @Test
-    void 総称型の名前の書き方は実際の型でも同じに扱う() {
+    void 実際の型とも違う型の指定は見つからない() {
         assertThatExceptionOfType(SidedoorException.class)
                 .isThrownBy(() -> MethodResolver.resolve(LongRepository.class, "find(java.lang.String)"))
                 .satisfies(e -> assertThat(e.code()).isEqualTo(ErrorCode.METHOD_NOT_FOUND));

@@ -158,7 +158,7 @@ class RepositoryInvocationTest extends AppTest {
         assertThat(returned(ProductRepository.class, "save(" + Product.class.getName() + ")",
                 "[{code: 'C2', name: 'x'}]").get("code").stringValue()).isEqualTo("C2");
 
-        // 消去した型と実際の型を混ぜた指定や、リポジトリの型引数と違う型は見つからない。
+        // リポジトリの型引数と違う型では見つからない。
         assertThat(client.invoke(ProductRepository.class, "findById(String)", "[1]").text("/code"))
                 .isEqualTo("METHOD_NOT_FOUND");
         // 指定したクラスだけで型変数を解決する。
