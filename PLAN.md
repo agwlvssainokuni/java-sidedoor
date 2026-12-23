@@ -59,7 +59,7 @@
   - [x] Spring Data JPA(リポジトリの呼出しとスタブ、エンティティ、トランザクション)
   - [x] DevTools(再起動用のクラスローダー、再起動の前後)
   - [x] オブジェクトの項目に入れた Java のオブジェクトを、JSON を経由せずに渡す(確認で見つかった不具合)
-- [ ] 総称型の引数を持つメソッドを、実際の型でも指定できるようにする(`findById(Object)` を `findById(Long)` でも)
+- [x] 総称型の引数を持つメソッドを、実際の型でも指定できるようにする(`findById(Object)` を `findById(Long)` でも)
 
 ## 検証の記録
 
@@ -67,10 +67,10 @@
 
 | 対象 | 件数 |
 | :--- | ---: |
-| core(JUnit) | 425 |
+| core(JUnit) | 444 |
 | demo(JUnit) | 28 |
 | cli(JUnit) | 39 |
 | webconsole サーバ(JUnit) | 38 |
 | webconsole 画面(Vitest) | 58 |
-| integration(JUnit) | 60 |
+| integration(JUnit) | 62 |
 | e2e(Playwright、共有キーなし・あり) | 53 |
