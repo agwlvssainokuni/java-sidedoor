@@ -92,7 +92,7 @@ class SecurityVariantsTest {
 
     /** Spring Security の応答は、sidedoor のエラーコードを持たない。 */
     private static void assertRejectedByApplication(Response response) {
-        assertThat(response.status()).isEqualTo(401);
+        assertThat(response.status()).as(response.toString()).isEqualTo(401);
         assertThat(response.headers()).containsKey("WWW-Authenticate");
         assertThat(response.body()).isEmpty();
     }
