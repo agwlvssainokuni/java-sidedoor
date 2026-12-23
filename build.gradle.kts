@@ -45,9 +45,9 @@ val licenseHeader = listOf(
     "",
 ).joinToString("\n", postfix = "\n")
 
-// ヘッダの直後に来る最初の行。Java は package・import・Javadoc・注釈、それ以外はコメントの始まりでない最初の行。
-val javaHeaderDelimiter = """(package |import |/\*\*|@)"""
-val scriptHeaderDelimiter = """(?!/\*)\S"""
+// 本文の始まり。Spotless はこれより前をすべてヘッダとみなして置き換えるため、「ライセンスヘッダ以外の最初の行」とする。
+// package や import などを目印にすると、その前に書いた説明のコメントが spotlessApply で消えてしまう。
+val headerDelimiter = """(?!/\*\n \* Copyright )\S"""
 
 // ヘッダの付与(spotlessApply)と検査(spotlessCheck。check に含まれる)だけを行い、コードの整形はしない。
 // ルートでは、ルートの *.gradle.kts と、フロントエンド・e2e の TypeScript と CSS を扱う。
@@ -55,7 +55,7 @@ val scriptHeaderDelimiter = """(?!/\*)\S"""
 spotless {
     kotlinGradle {
         target("*.gradle.kts")
-        licenseHeader(licenseHeader, scriptHeaderDelimiter)
+        licenseHeader(licenseHeader, headerDelimiter)
     }
     format("typescript") {
         target(
@@ -68,7 +68,7 @@ spotless {
                 include("*.ts", "helpers/**/*.ts", "tests/**/*.ts")
             },
         )
-        licenseHeader(licenseHeader, scriptHeaderDelimiter)
+        licenseHeader(licenseHeader, headerDelimiter)
     }
 }
 
@@ -85,15 +85,15 @@ subprojects {
     // kotlinGradle の対象は各モジュール直下に限る(frontend の node_modules を走査しないため)。
     configure<SpotlessExtension> {
         java {
-            licenseHeader(licenseHeader, javaHeaderDelimiter)
+            licenseHeader(licenseHeader, headerDelimiter)
         }
         format("javaPackageInfo") {
             target(fileTree("src") { include("**/package-info.java") })
-            licenseHeader(licenseHeader, javaHeaderDelimiter)
+            licenseHeader(licenseHeader, headerDelimiter)
         }
         kotlinGradle {
             target("*.gradle.kts")
-            licenseHeader(licenseHeader, scriptHeaderDelimiter)
+            licenseHeader(licenseHeader, headerDelimiter)
         }
     }
 
