@@ -157,7 +157,6 @@ stub-samples/
 
 - Spring Security が拒否した要求は、構成により 401・403、またはログイン画面への 302 になる。API のエラーと違って本文に `code` がないので区別できる。cli は HTTP ステータスと本文を示し、webconsole は `BACKEND_UNAUTHORIZED` の説明を共有キーの誤りと分ける。
 - 共有キーの検証は Spring Security より前に行う。キーが違えば、許可の設定によらず API の 401 `UNAUTHORIZED` になる。
-- 未定義のパスや許可しない HTTP メソッドは、エラー画面への転送も認可の対象になるため、404・405 ではなく 401 などになる。
 - 文字列で書いたパスを、Spring Boot は `spring.mvc.servlet.path` の下のものとして扱う。この設定を変えているアプリでは、文字列の代わりに `PathPatternRequestMatcher.withDefaults().matcher("/sidedoor/**")` を渡す。
 
 `SecurityFilterChain` が複数あるときは、専用のものを最優先に置く(**共有キーを設定してから加える**)。
