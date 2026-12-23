@@ -47,6 +47,7 @@
   - [x] core・demo
   - [x] cli・webconsole
 - [x] README(導入・使い方・注意事項)
+- [x] ソースファイルのライセンスヘッダ(Java・TypeScript・CSS)
 
 ## 検証の記録
 
