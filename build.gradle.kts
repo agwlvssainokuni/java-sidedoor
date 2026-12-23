@@ -1,8 +1,75 @@
+/*
+ * Copyright 2026 agwlvssainokuni
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import com.diffplug.gradle.spotless.SpotlessExtension
 import net.ltgt.gradle.errorprone.errorprone
 
 plugins {
+    // base: ルートにも check を置き、spotlessCheck をビルドに含めるため。
+    base
     alias(libs.plugins.spring.boot) apply false
     alias(libs.plugins.errorprone) apply false
+    alias(libs.plugins.spotless)
+}
+
+// ライセンスヘッダ(LICENSE の付録の定型文)。全プロジェクトで共有する。
+val licenseHeader = listOf(
+    "/*",
+    " * Copyright \$YEAR agwlvssainokuni",
+    " *",
+    " * Licensed under the Apache License, Version 2.0 (the \"License\");",
+    " * you may not use this file except in compliance with the License.",
+    " * You may obtain a copy of the License at",
+    " *",
+    " *     http://www.apache.org/licenses/LICENSE-2.0",
+    " *",
+    " * Unless required by applicable law or agreed to in writing, software",
+    " * distributed under the License is distributed on an \"AS IS\" BASIS,",
+    " * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.",
+    " * See the License for the specific language governing permissions and",
+    " * limitations under the License.",
+    " */",
+    "",
+).joinToString("\n", postfix = "\n")
+
+// ヘッダの直後に来る最初の行。Java は package・import・Javadoc・注釈、それ以外はコメントの始まりでない最初の行。
+val javaHeaderDelimiter = """(package |import |/\*\*|@)"""
+val scriptHeaderDelimiter = """(?!/\*)\S"""
+
+// ヘッダの付与(spotlessApply)と検査(spotlessCheck。check に含まれる)だけを行い、コードの整形はしない。
+// ルートでは、ルートの *.gradle.kts と、フロントエンド・e2e の TypeScript と CSS を扱う。
+// 対象は具体的に書く(node_modules などを走査して遅くならないように)。
+spotless {
+    kotlinGradle {
+        target("*.gradle.kts")
+        licenseHeader(licenseHeader, scriptHeaderDelimiter)
+    }
+    format("typescript") {
+        target(
+            fileTree("webconsole/frontend/src") {
+                include("**/*.ts", "**/*.tsx", "**/*.css")
+                exclude("**/node_modules/**")
+            },
+            fileTree("webconsole/frontend") { include("*.ts") },
+            fileTree("e2e") {
+                include("*.ts", "helpers/**/*.ts", "tests/**/*.ts")
+            },
+        )
+        licenseHeader(licenseHeader, scriptHeaderDelimiter)
+    }
 }
 
 // subprojects の中では別のプロジェクトのカタログを指すため、ここで取り出しておく。
@@ -12,6 +79,23 @@ val nullaway = libs.nullaway
 subprojects {
     apply(plugin = "java")
     apply(plugin = "net.ltgt.errorprone")
+    apply(plugin = "com.diffplug.spotless")
+
+    // Spotless の java は package-info.java を対象から外すので、別の format で対象にする。
+    // kotlinGradle の対象は各モジュール直下に限る(frontend の node_modules を走査しないため)。
+    configure<SpotlessExtension> {
+        java {
+            licenseHeader(licenseHeader, javaHeaderDelimiter)
+        }
+        format("javaPackageInfo") {
+            target(fileTree("src") { include("**/package-info.java") })
+            licenseHeader(licenseHeader, javaHeaderDelimiter)
+        }
+        kotlinGradle {
+            target("*.gradle.kts")
+            licenseHeader(licenseHeader, scriptHeaderDelimiter)
+        }
+    }
 
     group = "cherry.sidedoor"
     version = "0.1.0-SNAPSHOT"
