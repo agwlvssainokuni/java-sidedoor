@@ -1,0 +1,209 @@
+import { mkdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import { expect, test } from '../helpers/fixtures'
+import { startStack, type Stack } from '../helpers/stack'
+import { EXPECTED_SECURITY_HEADERS, SAMPLE, securityHeaders, selectTarget, setScript } from '../helpers/ui'
+
+const INT_STUB = 'toBeStubbed1(java.lang.Integer,java.lang.Integer)'
+const STUBBED1_URL = '/api/sample/stubbed1/int?p1=1030&p2=204'
+
+// 主要なシナリオを、共有キーなし・全員同じ共有キーの両方で実行する。
+for (const keyed of [false, true]) {
+  test.describe(`主要シナリオ(共有キー${keyed ? 'あり' : 'なし'})`, () => {
+    let stack: Stack
+
+    test.beforeAll(async () => {
+      const key = keyed ? 'shared-secret' : undefined
+      stack = await startStack({ demoKey: key, consoleKey: key, cliKey: key })
+    })
+    test.afterAll(async () => {
+      await stack?.stop()
+    })
+    test.beforeEach(async () => {
+      await stack.clearStubs()
+    })
+
+    const viaConsole = (p: string, init: RequestInit = {}) => fetch(stack.consoleUrl + p, init)
+    const stubbed1 = async () => (await stack.demoFetch(STUBBED1_URL)).text()
+
+    test('console 経由と demo 直接で beans の結果が同じ', async () => {
+      const p = `/sidedoor/v1/beans?className=${SAMPLE}`
+      const direct = await stack.demoFetch(p)
+      const proxied = await viaConsole(p)
+      expect(direct.status).toBe(200)
+      expect(proxied.status).toBe(200)
+      const body = await direct.json()
+      expect(body.beans.length).toBeGreaterThan(0)
+      expect(await proxied.json()).toEqual(body)
+    })
+
+    test('静的・中継のいずれの応答にもセキュリティヘッダがある', async () => {
+      for (const p of ['/', `/sidedoor/v1/beans?className=${SAMPLE}`]) {
+        const r = await viaConsole(p)
+        expect(r.status).toBe(200)
+        expect(securityHeaders(r)).toEqual(EXPECTED_SECURITY_HEADERS)
+      }
+    })
+
+    test('console 経由で toBeInvoked1 を [3, 4] で呼ぶと 7', async () => {
+      const r = await viaConsole('/sidedoor/v1/invocations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ className: SAMPLE, method: 'toBeInvoked1', script: '[3, 4]' }),
+      })
+      expect(r.status).toBe(200)
+      const body = await r.json()
+      expect(body.outcome).toBe('RETURNED')
+      expect(body.value).toBe(7)
+    })
+
+    test('画面: 呼出しの結果が表示される', async ({ page }) => {
+      await page.goto(stack.consoleUrl)
+      await selectTarget(page, SAMPLE, 'toBeInvoked1(long,long)')
+      await setScript(page, '引数のスクリプト', '[3, 4]')
+      await page.getByRole('button', { name: '実行' }).click()
+      await expect(page.getByRole('region', { name: '結果' })).toContainText('7')
+      await expect(page.getByRole('region', { name: '結果' })).toContainText('戻り値')
+    })
+
+    test('画面: 例外は原因とともに表示される', async ({ page }) => {
+      await page.goto(stack.consoleUrl)
+      await selectTarget(page, SAMPLE, 'toBeInvoked7(java.lang.String)')
+      await setScript(page, '引数のスクリプト', "['boom-message']")
+      await page.getByRole('button', { name: '実行' }).click()
+      const result = page.getByRole('region', { name: '結果' })
+      await expect(result).toContainText('例外')
+      await expect(result).toContainText('java.lang.IllegalStateException')
+      await expect(result).toContainText('boom-message')
+      await expect(result).toContainText('原因')
+    })
+
+    test('画面: 大きな long が精度を落とさず表示される', async ({ page }) => {
+      await page.goto(stack.consoleUrl)
+      await selectTarget(page, SAMPLE, 'toBeInvoked1(long,long)')
+      await setScript(page, '引数のスクリプト', '[9007199254740992n, 1]')
+      await page.getByRole('button', { name: '実行' }).click()
+      await expect(page.getByRole('region', { name: '結果' })).toContainText('9007199254740993')
+    })
+
+    test('画面: オブジェクトリテラルで record の引数を渡せる', async ({ page }) => {
+      await page.goto(stack.consoleUrl)
+      await selectTarget(page, SAMPLE, 'toBeInvoked4(cherry.sidedoor.demo.SampleService$Dto1,cherry.sidedoor.demo.SampleService$Dto1)')
+      await setScript(page, '引数のスクリプト', '[{val1: 1, val2: 2}, {val1: 3, val2: 4}]')
+      await page.getByRole('button', { name: '実行' }).click()
+      const result = page.getByRole('region', { name: '結果' })
+      await expect(result).toContainText(/"val1"\s*:\s*4/)
+      await expect(result).toContainText(/"val2"\s*:\s*6/)
+    })
+
+    test('画面: スタブの登録と解除が対象アプリに反映される', async ({ page }) => {
+      expect(await stubbed1()).toBe('1234')
+      await page.goto(stack.consoleUrl)
+      await selectTarget(page, SAMPLE, INT_STUB)
+      await page.getByRole('tab', { name: 'スタブ' }).click()
+      await setScript(page, '戻り値のスクリプト', '9999')
+      await page.getByRole('button', { name: '登録' }).click()
+      await expect(page.getByText('登録しました。')).toBeVisible()
+      expect(await stubbed1()).toBe('9999')
+      await page.getByRole('button', { name: '解除', exact: true }).click()
+      await expect(page.getByText('解除しました。')).toBeVisible()
+      expect(await stubbed1()).toBe('1234')
+    })
+
+    test('画面: 一覧から選んで反映し、全解除できる', async ({ page }) => {
+      await stack.demoFetch(`/sidedoor/v1/stub?className=${SAMPLE}&method=${INT_STUB}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ script: '9999' }),
+      })
+      expect(await stubbed1()).toBe('9999')
+      await page.goto(stack.consoleUrl)
+      const list = page.getByRole('region', { name: 'スタブ一覧' })
+      await list.getByRole('button', { name: /toBeStubbed1\(Integer,Integer\)/ }).first().click()
+      await expect(page.getByRole('tab', { name: 'スタブ' })).toHaveAttribute('aria-selected', 'true')
+      await expect(page.getByRole('textbox', { name: '戻り値のスクリプト' })).toHaveText('9999')
+      await expect(page.getByLabel('メソッド')).toHaveValue(INT_STUB)
+      await expect(page.getByLabel('クラス')).toHaveValue(SAMPLE)
+
+      await list.getByRole('button', { name: '全解除' }).click()
+      await page.getByRole('button', { name: 'すべて解除する' }).click()
+      await expect(page.getByText('1 件のスタブを解除しました。')).toBeVisible()
+      expect(await stubbed1()).toBe('1234')
+      await expect(list.getByText('登録済みのスタブはありません。')).toBeVisible()
+    })
+
+    test('画面: 例外を投げるスタブを登録でき、呼び出すと例外が表示される', async ({ page }) => {
+      await page.goto(stack.consoleUrl)
+      await selectTarget(page, SAMPLE, INT_STUB)
+      await page.getByRole('tab', { name: 'スタブ' }).click()
+      await setScript(page, '戻り値のスクリプト', "throw new (Java.type('java.lang.IllegalArgumentException'))('stub-boom')")
+      await page.getByRole('button', { name: '登録' }).click()
+      await expect(page.getByText('登録しました。')).toBeVisible()
+
+      await page.getByRole('tab', { name: '呼出し' }).click()
+      await setScript(page, '引数のスクリプト', '[1, 2]')
+      await page.getByRole('button', { name: '実行' }).click()
+      const result = page.getByRole('region', { name: '結果' })
+      await expect(result).toContainText('例外')
+      await expect(result).toContainText('java.lang.IllegalArgumentException')
+      await expect(result).toContainText('stub-boom')
+    })
+
+    test('画面: 履歴が再読込み後も残り、選ぶと反映される', async ({ page }) => {
+      await page.goto(stack.consoleUrl)
+      await selectTarget(page, SAMPLE, 'toBeInvoked1(long,long)')
+      await setScript(page, '引数のスクリプト', '[5, 6]')
+      await page.getByRole('button', { name: '実行' }).click()
+      await expect(page.getByRole('region', { name: '結果' })).toContainText('11')
+
+      await page.reload()
+      const history = page.getByRole('region', { name: '履歴' })
+      await expect(history.getByRole('button', { name: /toBeInvoked1/ })).toHaveCount(1)
+      await history.getByRole('button', { name: /toBeInvoked1/ }).click()
+      await expect(page.getByLabel('クラス')).toHaveValue(SAMPLE)
+      await expect(page.getByLabel('メソッド')).toHaveValue('toBeInvoked1(long,long)')
+      await expect(page.getByRole('textbox', { name: '引数のスクリプト' })).toHaveText('[5, 6]')
+    })
+
+    test('画面: 保存したファイルが規約どおりで、CLI で実行できる', async ({ page }) => {
+      await page.goto(stack.consoleUrl)
+      await selectTarget(page, SAMPLE, 'toBeInvoked1(long,long)')
+      await page.getByLabel('Bean').selectOption('sampleService')
+      await setScript(page, '引数のスクリプト', '[3, 4]')
+      const [download] = await Promise.all([
+        page.waitForEvent('download'),
+        page.getByRole('button', { name: '保存' }).click(),
+      ])
+      // ファイル名は shortMethod + .js
+      expect(download.suggestedFilename()).toBe('toBeInvoked1(long,long).js')
+      const dir = test.info().outputPath('save')
+      const classDir = path.join(dir, SAMPLE)
+      mkdirSync(classDir, { recursive: true })
+      const file = path.join(classDir, download.suggestedFilename())
+      await download.saveAs(file)
+      expect(readFileSync(file, 'utf8')).toBe('// @bean: sampleService\n[3, 4]')
+
+      const r = await stack.runCli(['--format', 'json', 'invoke', dir])
+      expect(r.code).toBe(0)
+      const out = JSON.parse(r.stdout)
+      expect(out).toMatchObject({ total: 1, ok: 1, ng: 0 })
+      expect(out.results[0].response.value).toBe(7)
+    })
+
+    test('画面: スタブのスクリプトを保存できる', async ({ page }) => {
+      await page.goto(stack.consoleUrl)
+      await selectTarget(page, SAMPLE, INT_STUB)
+      await page.getByRole('tab', { name: 'スタブ' }).click()
+      await setScript(page, '戻り値のスクリプト', '9999')
+      const [download] = await Promise.all([
+        page.waitForEvent('download'),
+        page.getByRole('tabpanel', { name: 'スタブ' }).getByRole('button', { name: '保存' }).click(),
+      ])
+      expect(download.suggestedFilename()).toBe('toBeStubbed1(Integer,Integer).js')
+      mkdirSync(test.info().outputPath('save2'), { recursive: true })
+      const file = test.info().outputPath('save2', 'x.js')
+      await download.saveAs(file)
+      expect(readFileSync(file, 'utf8')).toBe('9999')
+    })
+  })
+}
