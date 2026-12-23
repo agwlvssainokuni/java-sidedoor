@@ -29,7 +29,7 @@ flowchart LR
 | 項目 | 環境変数 | 既定 | 読むモジュール | 内容 |
 | :--- | :--- | :--- | :--- | :--- |
 | `sidedoor.api.enabled` | `SIDEDOOR_API_ENABLED` | `true` | core | HTTP API の有効・無効 |
-| `sidedoor.api.key` | `SIDEDOOR_API_KEY` | (なし) | core・webconsole・cli | 共有キー。空白のみは設定エラー |
+| `sidedoor.api.key` | `SIDEDOOR_API_KEY` | (なし) | core・webconsole・cli | 共有キー。空文字・空白のみは設定エラー |
 | `sidedoor.api.header` | `SIDEDOOR_API_HEADER` | `X-Sidedoor-Api-Key` | core・webconsole・cli | 共有キーのヘッダ名 |
 | `sidedoor.console.backend-url` | `SIDEDOOR_CONSOLE_BACKENDURL` | `http://localhost:8080` | webconsole | 対象アプリの URL(コンテキストパスを含めてよい) |
 | `sidedoor.console.connect-timeout` | | `5s` | webconsole | 接続の時間切れ |
@@ -37,7 +37,7 @@ flowchart LR
 | `sidedoor.console.users[].username` / `.password` | | (なし) | webconsole | Basic 認証の利用者 |
 | — | `SIDEDOOR_URL` | `http://localhost:8080` | cli | 接続先(`--url` が優先) |
 
-cli は Spring を使わないため、環境変数だけを読む。
+cli は Spring を使わないため、環境変数だけを読む。cli では、共有キーの空文字は未設定として扱い、空白のみを引数エラーとする(CI で未定義の変数が空文字になるため。キーが必要な対象アプリは 401 を返すので、無防備にはならない)。
 
 ## 3. core
 
@@ -46,7 +46,7 @@ cli は Spring を使わないため、環境変数だけを読む。
 - Spring Boot の自動構成で部品を登録する。Web と AspectJ は必須の依存にしない(ないクラスパスでも起動できる)。
 - HTTP API は、Servlet の Web アプリで `sidedoor.api.enabled` が `false` でないときだけ登録する。
 - 共有キーの検証は `/sidedoor/*` に限定した Servlet フィルタで行う。UTF-8 のバイト列を定数時間で比較する。不一致は 401 `UNAUTHORIZED`。
-- 共有キーが空白のみなら起動に失敗させる。未設定なら、保護されていないことを起動時に WARN で出す。
+- 共有キーが空文字・空白のみなら起動に失敗させる。未設定なら、保護されていないことを起動時に WARN で出す。
 - API の処理で起きた例外は API の中で処理し、対象アプリの例外処理(`@ControllerAdvice` など)に渡さない。
 - 呼出し・スタブの登録・解除を、ロガー `cherry.sidedoor.audit` に INFO で記録する(操作、クラス、メソッド、結果、接続元アドレス。スクリプトの本文は DEBUG)。
 
@@ -168,7 +168,7 @@ JSON 出力は、次の1つの文書だけを標準出力に出す。
   "results": [ { "file": "...", "className": "...", "method": "...", "ok": true, "response": {}, "error": "..." } ] }
 ```
 
-`response` は API の応答本文(あれば)、`error` は応答が得られなかったときの説明。`stub list` と `stub clear` では、API の応答本文をそのまま出す。
+`response` は API の応答本文(あれば)、`error` は応答が得られなかったときの説明。`stub list` と `stub clear` では、API の応答本文(エラーを含む)をそのまま出し、応答が得られなければ `{"error": "..."}` を出す。
 
 ## 5. webconsole
 
