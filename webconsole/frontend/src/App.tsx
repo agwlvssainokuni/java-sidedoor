@@ -309,11 +309,13 @@ export function App() {
   }
 
   // ---- 保存 ----
+  // 同じ単純名の候補があるときは、サーバが shortMethod に正規の表記を入れる。案内と保存で同じ名前を使う。
+  const fileName = scriptFileName(methods.find((m) => m.method === method)?.shortMethod ?? toShortMethod(method))
+
   function save() {
     if (!ready) return
-    const short = methods.find((m) => m.method === method)?.shortMethod ?? toShortMethod(method)
     const body = tab === 'invoke' ? buildScriptFile(argText.current, beanName) : stubText.current
-    downloadText(scriptFileName(short), body)
+    downloadText(fileName, body)
   }
 
   const SavePane = (
@@ -324,7 +326,7 @@ export function App() {
       <span className="hint">
         {ready ? (
           <>
-            <span className="mono">{toShortMethod(method)}.js</span> として保存します。CLI で使うには、ディレクトリ名{' '}
+            <span className="mono">{fileName}</span> として保存します。CLI で使うには、ディレクトリ名{' '}
             <span className="mono">{committed}</span> の下に置いてください。
           </>
         ) : (

@@ -24,7 +24,11 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.Collection;
+import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
@@ -36,6 +40,11 @@ import org.springframework.util.NumberUtils;
 
 /** 書き間違いに気付けるよう、値が黙って変わる変換をエラーにする変換サービス。コレクションの要素にも同じ規則が効く。 */
 final class StrictConversionService extends ApplicationConversionService {
+
+    /** null の代わりにする空の値。標準の変換では、{@code Optional} だけが空になる。 */
+    private static final Map<Class<?>, Object> EMPTY_OPTIONALS = Map.of(Optional.class, Optional.empty(),
+            OptionalInt.class, OptionalInt.empty(), OptionalLong.class, OptionalLong.empty(), OptionalDouble.class,
+            OptionalDouble.empty());
 
     StrictConversionService() {
         // 並びの先頭だけを取り出す変換と、文字列へつなげる変換。
@@ -59,6 +68,9 @@ final class StrictConversionService extends ApplicationConversionService {
     @Override
     public @Nullable Object convert(@Nullable Object source, @Nullable TypeDescriptor sourceType,
             TypeDescriptor targetType) {
+        if (source == null) {
+            return EMPTY_OPTIONALS.getOrDefault(targetType.getType(), super.convert(null, sourceType, targetType));
+        }
         if (source instanceof String string) {
             rejectBlank(string, targetType.getObjectType());
         }

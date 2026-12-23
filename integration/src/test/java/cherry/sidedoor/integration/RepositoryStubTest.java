@@ -80,13 +80,15 @@ class RepositoryStubTest extends AppTest {
         assertThat(products.findById(apple)).get().extracting(Product::getName).isEqualTo("apple");
     }
 
-    /** null は変換しないので、Optional を返すメソッドの null は、空の Optional ではなく null になる。 */
+    /** Optional を返すメソッドでは、null や何も返さないスクリプト(undefined)も、空の Optional になる。 */
     @Test
     void 該当なしは空のOptionalで表す() {
         stub(ProductRepository.class, "findByCode", OPTIONAL + ".empty()");
         assertThat(products.findByCode("A1")).isEmpty();
         stub(ProductRepository.class, "findByCode", "null");
-        assertThat(products.findByCode("A1")).isNull();
+        assertThat(products.findByCode("A1")).isEmpty();
+        stub(ProductRepository.class, "findByCode", "undefined");
+        assertThat(products.findByCode("A1")).isEmpty();
     }
 
     @Test

@@ -63,6 +63,8 @@
 - [x] メソッドの候補に、総称型の引数の実際の型を添えて表示する(`/methods` の `actualMethod`、Web コンソールの選択肢)
 - [x] API の未定義のパスと許可しない HTTP メソッドに、エラーコードの付いた 404・405 を返す(Spring Security を使うアプリでも 401 に変わらないようにする)
 - [x] テストの要求が、同じポートを使う別のサーバに届いてまれに失敗する問題を直す(テストのアプリを `127.0.0.1` だけで待ち受けさせる)
+- [x] `Optional` の引数と戻り値で、`null` を空の `Optional` とみなす
+- [x] Web コンソールの保存の案内に、実際に保存するファイル名を示す
 
 ## 検証の記録
 
@@ -70,10 +72,10 @@
 
 | 対象 | 件数 |
 | :--- | ---: |
-| core(JUnit) | 463 |
+| core(JUnit) | 466 |
 | demo(JUnit) | 28 |
 | cli(JUnit) | 39 |
 | webconsole サーバ(JUnit) | 38 |
-| webconsole 画面(Vitest) | 62 |
+| webconsole 画面(Vitest) | 63 |
 | integration(JUnit) | 62 |
 | e2e(Playwright、共有キーなし・あり) | 53 |

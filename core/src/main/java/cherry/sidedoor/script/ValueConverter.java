@@ -87,7 +87,7 @@ public class ValueConverter {
             if (rawType.isPrimitive()) {
                 throw new ValueConversionException("null は %s に変換できません".formatted(rawType), null);
             }
-            return null;
+            return conversionService.convert(null, null, descriptor(type, target));
         }
         if (!isContainer(value) && ClassUtils.resolvePrimitiveIfNecessary(rawType).isInstance(value)) {
             return value;

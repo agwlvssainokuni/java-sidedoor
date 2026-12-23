@@ -25,6 +25,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.aopalliance.intercept.MethodInterceptor;
 import org.jspecify.annotations.Nullable;
@@ -79,6 +80,10 @@ class MethodInvokerTest {
 
         public @Nullable Object echo(@Nullable Object value) {
             return value;
+        }
+
+        public String describeOptional(Optional<String> value) {
+            return value.isPresent() ? "present" : "empty";
         }
 
         public Dto dto(Dto dto, List<Dto> list, Map<String, BigDecimal> map) {
@@ -289,6 +294,12 @@ class MethodInvokerTest {
         assertThat(call("find", "'x'")).isEqualTo("field:x");
         assertThat(call("echo", "null")).isNull();
         assertThat(call("echo", "({a: 1})")).isEqualTo(Map.of("a", 1));
+    }
+
+    @Test
+    void nullの引数はOptionalなら空になる() {
+        assertThat(call("describeOptional", "null")).isEqualTo("empty");
+        assertThat(call("describeOptional", "'x'")).isEqualTo("present");
     }
 
     @Test
