@@ -68,9 +68,31 @@ class ApiKeyTest {
         }
 
         @Test
+        void 許可しないHTTPメソッドでもキーを検証する() {
+            for (String method : new String[] { "POST", "PUT", "DELETE", "HEAD", "OPTIONS" }) {
+                Response response = new ApiClient(port, "").send(method, "/sidedoor/v1/invocations", null, null);
+                assertThat(response.status()).as(method).isEqualTo(401);
+                if (!method.equals("HEAD")) {
+                    assertThat(response.text("/code")).as(method).isEqualTo("UNAUTHORIZED");
+                }
+            }
+            for (String path : new String[] { "/sidedoor", "/sidedoor/v1", "/sidedoor/v1/stubs/" }) {
+                assertUnauthorized(get(port, path, "X-Sidedoor-Api-Key", "secret2"));
+            }
+        }
+
+        @Test
         void 対象アプリの中で転送された要求でもキーを検証する() {
             assertUnauthorized(new ApiClient(port, "").send("GET", "/forward", null, null, "API-Version", "1",
                     "X-User", "a"));
+        }
+
+        @Test
+        void 対象アプリの中で転送された未定義のパスと許可しないHTTPメソッドでもキーを検証する() {
+            for (String path : new String[] { "/forward-none", "/forward-method" }) {
+                assertUnauthorized(new ApiClient(port, "").send("GET", path, null, null, "API-Version", "1", "X-User",
+                        "a"));
+            }
         }
 
         @Test

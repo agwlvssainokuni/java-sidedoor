@@ -349,6 +349,43 @@ class SidedoorApiTest {
                 .allSatisfy(method -> assertThat(method.has("actualMethod")).isFalse());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = { "/sidedoor", "/sidedoor/", "/sidedoor/v1", "/sidedoor/v1/", "/sidedoor/v1/none",
+            "/sidedoor/v1/stubs/", "/sidedoor/v2/stubs" })
+    void 未定義のパスはPATH_NOT_FOUNDを返す(String path) {
+        for (String method : List.of("GET", "POST", "DELETE", "OPTIONS")) {
+            Response response = new ApiClient(port, "/ctx").send(method, path, null, null);
+            assertError(response, 404, "PATH_NOT_FOUND");
+            assertThat(response.text("/message")).as(method).contains(path);
+            assertThat(response.text("/message")).doesNotContain("/ctx");
+        }
+        Response head = new ApiClient(port, "/ctx").send("HEAD", path, null, null);
+        assertThat(head.status()).isEqualTo(404);
+        assertThat(head.body()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "/sidedoor/v1/invocations, 'GET, PUT, DELETE, OPTIONS', POST",
+            "/sidedoor/v1/stubs, 'POST, PUT, OPTIONS', 'DELETE, GET'",
+            "/sidedoor/v1/stub, 'POST, OPTIONS', 'DELETE, GET, PUT'",
+            "/sidedoor/v1/beans, 'POST, DELETE, OPTIONS', GET", "/sidedoor/v1/methods, 'PUT, DELETE, OPTIONS', GET" })
+    void 許可しないHTTPメソッドはHTTP_METHOD_NOT_ALLOWEDを返す(String path, String rejected, String allow) {
+        for (String method : rejected.split(", ", -1)) {
+            Response response = new ApiClient(port, "/ctx").send(method, path, null, null);
+            assertError(response, 405, "HTTP_METHOD_NOT_ALLOWED");
+            assertThat(response.headers().firstValue("Allow")).as(method).contains(allow);
+            assertThat(response.text("/message")).as(method).contains(allow);
+        }
+    }
+
+    @Test
+    void HEADは許可しないHTTPメソッドとして本文なしの405を返す() {
+        Response head = new ApiClient(port, "/ctx").send("HEAD", "/sidedoor/v1/beans", null, null);
+        assertThat(head.status()).isEqualTo(405);
+        assertThat(head.body()).isEmpty();
+        assertThat(head.headers().firstValue("Allow")).contains("GET");
+    }
+
     @Test
     void requestスコープのBeanを呼び出せる() {
         Response response = client.post("/invocations",
