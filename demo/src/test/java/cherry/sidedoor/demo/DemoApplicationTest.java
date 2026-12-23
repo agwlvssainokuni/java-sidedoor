@@ -20,6 +20,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
@@ -125,6 +126,18 @@ class DemoApplicationTest {
         assertThatExceptionOfType(HttpClientErrorException.Conflict.class)
                 .isThrownBy(() -> invoke("toBeInvoked6", "[1, 2]"))
                 .withMessageContaining("METHOD_AMBIGUOUS");
+    }
+
+    @Test
+    void 未定義のパスと許可しないメソッドは標準の応答になる() {
+        for (String path : List.of("/sidedoor", "/sidedoor/v1", "/sidedoor/v1/none", "/sidedoor/v1/stubs/")) {
+            assertThatExceptionOfType(HttpClientErrorException.NotFound.class).as(path).isThrownBy(() -> get(path))
+                    .satisfies(e -> assertThat(mapper.readTree(e.getResponseBodyAsString()).has("code")).isFalse());
+        }
+        assertThatExceptionOfType(HttpClientErrorException.MethodNotAllowed.class)
+                .isThrownBy(() -> client.post().uri("/sidedoor/v1/stubs").retrieve().toBodilessEntity())
+                .satisfies(e -> assertThat(e.getResponseHeaders().getAllow())
+                        .containsExactlyInAnyOrder(HttpMethod.GET, HttpMethod.DELETE));
     }
 
     @Test

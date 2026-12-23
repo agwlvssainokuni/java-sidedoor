@@ -1,20 +1,25 @@
 package cherry.sidedoor.demo;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 
-import org.springframework.boot.ApplicationArguments;
-import org.springframework.boot.ApplicationRunner;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 import cherry.sidedoor.stub.StubFileLoader;
 
-/** 起動時に、ファイルからスタブを一括登録する。 */
+/**
+ * 起動時に、ファイルからスタブを一括登録する。
+ *
+ * <p>起動直後の要求にもスタブが効くよう、Web サーバが受付を始める前、すべての Bean ができた時点で登録する
+ * ({@code ApplicationRunner} では受付の開始より後になる)。
+ */
 @Component
 @ConditionalOnBooleanProperty("demo.stub-loader.enabled")
 @EnableConfigurationProperties(StubLoaderProperties.class)
-public class StubLoader implements ApplicationRunner {
+public class StubLoader implements SmartInitializingSingleton {
 
     private final StubFileLoader stubFileLoader;
 
@@ -26,7 +31,11 @@ public class StubLoader implements ApplicationRunner {
     }
 
     @Override
-    public void run(ApplicationArguments args) throws IOException {
-        stubFileLoader.load(properties.directory());
+    public void afterSingletonsInstantiated() {
+        try {
+            stubFileLoader.load(properties.directory());
+        } catch (IOException e) {
+            throw new UncheckedIOException("スタブのディレクトリを読めません: " + properties.directory(), e);
+        }
     }
 }

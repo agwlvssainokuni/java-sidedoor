@@ -9,16 +9,45 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.boot.test.context.TestComponent;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.web.server.servlet.context.ServletWebServerInitializedEvent;
+import org.springframework.context.ApplicationListener;
+import org.springframework.context.annotation.Import;
 import org.springframework.web.client.RestClient;
 
+import cherry.sidedoor.stub.StubRegistry;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+/** 起動直後から効くよう、要求を受け付け始める前に登録する。 */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = "demo.stub-loader.enabled=true")
+@Import(StubLoaderTest.StartRecorder.class)
 class StubLoaderTest {
+
+    /** Web サーバが受付を始めた時点の、登録済みのスタブの件数を記録する。 */
+    @TestComponent
+    static class StartRecorder implements ApplicationListener<ServletWebServerInitializedEvent> {
+
+        private final StubRegistry stubRegistry;
+
+        private int stubsAtStart = -1;
+
+        StartRecorder(StubRegistry stubRegistry) {
+            this.stubRegistry = stubRegistry;
+        }
+
+        @Override
+        public void onApplicationEvent(ServletWebServerInitializedEvent event) {
+            stubsAtStart = stubRegistry.list(null).size();
+        }
+    }
+
+    @Autowired
+    private StartRecorder startRecorder;
 
     @LocalServerPort
     private int port;
@@ -44,6 +73,11 @@ class StubLoaderTest {
         try (Stream<Path> files = Files.walk(Path.of("stub-samples"))) {
             assertThat(files.filter(Files::isRegularFile)).hasSize(stubs.size());
         }
+    }
+
+    @Test
+    void Webサーバが受付を始めた時点で登録済みである() {
+        assertThat(startRecorder.stubsAtStart).isEqualTo(3);
     }
 
     @Test
