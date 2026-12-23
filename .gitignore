@@ -5,6 +5,8 @@ bin/
 *.log
 hs_err_pid*
 
+.idea/
+
 node_modules/
 dist/
 test-results/

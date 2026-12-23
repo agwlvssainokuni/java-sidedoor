@@ -5,6 +5,7 @@ picocli = "4.7.7"
 errorprone = "2.54.0"
 errorprone-plugin = "5.2.0"
 nullaway = "0.14.4"
+spotless = "8.12.0"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -17,3 +18,4 @@ nullaway = { module = "com.uber.nullaway:nullaway", version.ref = "nullaway" }
 [plugins]
 errorprone = { id = "net.ltgt.errorprone", version.ref = "errorprone-plugin" }
 spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }
+spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }
