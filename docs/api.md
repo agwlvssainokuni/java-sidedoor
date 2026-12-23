@@ -43,6 +43,7 @@
 | :---: | :--- | :--- |
 | 400 | `INVALID_REQUEST` | JSON の不正、必須項目の欠落・空白、メソッド指定の書式誤り |
 | 401 | `UNAUTHORIZED` | 共有キーの不一致・欠落 |
+| 403 | `CROSS_ORIGIN` | ブラウザが別オリジンのページから送った要求 |
 | 404 | `CLASS_NOT_FOUND` | クラスが見つからない |
 | 404 | `BEAN_NOT_FOUND` | 条件に合う Bean がない |
 | 404 | `METHOD_NOT_FOUND` | 該当するメソッドがない |
