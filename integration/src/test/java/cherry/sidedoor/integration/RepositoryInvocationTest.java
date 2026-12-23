@@ -142,6 +142,30 @@ class RepositoryInvocationTest extends AppTest {
                 .containsExactly("apple", "avocado");
     }
 
+    /** 総称型の引数は、リポジトリの宣言した実際の型(主キーは Long、エンティティは Product)でも指定できる。 */
+    @Test
+    void 総称型の引数は実際の型でも指定できる() {
+        String id = "[" + products.require("A1").getId() + "]";
+        JsonNode found = returned(ProductRepository.class, "findById(Long)", id);
+        assertThat(found.get("code").stringValue()).isEqualTo("A1");
+        assertThat(returned(ProductRepository.class, "findById(java.lang.Long)", id)).isEqualTo(found);
+        assertThat(returned(ProductRepository.class, "findById(Object)", id)).isEqualTo(found);
+
+        JsonNode saved = returned(ProductRepository.class, "save(Product)",
+                "[{code: 'C1', name: 'cherry', price: '3.10'}]");
+        assertThat(products.findById(saved.get("id").longValue())).get().extracting(Product::getCode)
+                .isEqualTo("C1");
+        assertThat(returned(ProductRepository.class, "save(" + Product.class.getName() + ")",
+                "[{code: 'C2', name: 'x'}]").get("code").stringValue()).isEqualTo("C2");
+
+        // 消去した型と実際の型を混ぜた指定や、リポジトリの型引数と違う型は見つからない。
+        assertThat(client.invoke(ProductRepository.class, "findById(String)", "[1]").text("/code"))
+                .isEqualTo("METHOD_NOT_FOUND");
+        // 指定したクラスだけで型変数を解決する。
+        assertThat(client.invoke(CrudRepository.class, "findById(Long)", "[1]").text("/code"))
+                .isEqualTo("METHOD_NOT_FOUND");
+    }
+
     @Test
     void Beanの候補はリポジトリのインタフェースの名前になる() {
         Response response = client
@@ -153,7 +177,7 @@ class RepositoryInvocationTest extends AppTest {
                 "productRepository", "purchaseOrderRepository");
     }
 
-    /** 総称型の引数は消去した型で表すので、主キーもエンティティも Object になる。 */
+    /** 一覧と正規の表記は消去した型のままなので、主キーもエンティティも Object になる。 */
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
             findById   | findById(Object)   | java.util.Optional
