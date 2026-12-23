@@ -52,6 +52,7 @@
 | 404 | `BEAN_NOT_FOUND` | 条件に合う Bean がない |
 | 404 | `METHOD_NOT_FOUND` | 該当するメソッドがない |
 | 404 | `STUB_NOT_FOUND` | スタブが登録されていない |
+| 404 | `RECORD_NOT_FOUND` | 記録がない(古くなって消えたものを含む) |
 | 404 | `PATH_NOT_FOUND` | 定義されていないパス |
 | 405 | `HTTP_METHOD_NOT_ALLOWED` | パスに許可しない HTTP メソッド。許可するものを `Allow` ヘッダに示す |
 | 409 | `BEAN_AMBIGUOUS` | 型に合う Bean が複数あり、`@Primary` などでも1つに決まらない |
@@ -84,6 +85,12 @@
 | `DELETE /stub` | スタブの解除 |
 | `GET /beans` | Bean の候補 |
 | `GET /methods` | メソッドの候補 |
+| `GET /recording` | 記録しているかどうか |
+| `PUT /recording` | 記録を始める・止める |
+| `GET /records` | 記録の一覧 |
+| `DELETE /records` | 記録をすべて消す |
+| `GET /record` | 記録の取得 |
+| `GET /comparison` | 2つの記録の比較 |
 
 ## 3. `POST /invocations`
 
@@ -155,3 +162,75 @@
 `shortMethod` は単純名による表記で、ファイル名と画面の表示に使う。同じクラスの候補の中で `shortMethod` が重複するときは、`shortMethod` に正規の表記を入れる。
 
 総称型の引数があり、指定したクラスでの実際の型が消去した型と違う候補には、実際の型を単純名で表した `actualMethod` が付く(例えばリポジトリの `findById(java.lang.Object)` に `"actualMethod": "findById(Long)"`)。`List<T>` のように消去した型が変わらないものや、型変数を解決できないものには付かない。画面の表示のためのもので、まれに別々のメソッドで同じ値になりうるので、メソッドの指定には `method` を使う。
+
+## 6. 呼出しの記録
+
+対象アプリへの HTTP リクエストごとに、横取り点(アスペクト)を通ったメソッドの呼出しを記録する。`/sidedoor` への要求は記録しない。既定では記録せず、`PUT /recording` に `{"enabled": true}`(`enabled` は必須の真偽値)を送ると始まる。止めても、残っている記録は消えない。
+
+`GET /recording`、`PUT /recording` の応答:
+
+```json
+{ "enabled": true }
+```
+
+`GET /records`: 終わったリクエストを、新しい順に返す。新しいものから100件だけを残す。記録した呼出しが1つもないリクエストは残さない。
+
+```json
+{ "records": [ { "id": 13, "startedAt": "2026-12-24T10:00:05.123+09:00",
+                 "request": "POST /api/customers/bob", "status": 500, "callCount": 2 } ] }
+```
+
+`DELETE /records`: `{"removed": <件数>}` を返す。
+
+`GET /record?id=`: 一覧の項目に、呼出しの一覧 `calls` を加えて返す。該当なしは `RECORD_NOT_FOUND`。
+
+```json
+{ "id": 13, "startedAt": "2026-12-24T10:00:05.123+09:00", "request": "POST /api/customers/bob",
+  "status": 500, "callCount": 2,
+  "calls": [
+    { "index": 0, "depth": 0, "className": "a.b.CustomerService", "method": "register(java.lang.String)",
+      "arguments": ["\"bob\""], "outcome": "THREW",
+      "exception": { "type": "a.b.DuplicateException", "message": "..." },
+      "transaction": "a.b.CustomerService.register" },
+    { "index": 1, "depth": 1, "className": "a.b.CustomerRepository", "method": "findByName(java.lang.String)",
+      "arguments": ["\"bob\""], "outcome": "RETURNED", "result": "Optional[Customer{id=1, name=\"bob\"}]",
+      "transaction": "a.b.CustomerService.register" } ] }
+```
+
+| 項目 | 内容 |
+| :--- | :--- |
+| `request` | HTTP メソッドと、クエリを含むパス |
+| `status` | 応答の HTTP ステータス。例外がコンテナまで届いたときは 500 とし、記録の `exception` に型とメッセージを入れる |
+| `truncated` | 呼出しが多すぎて途中から記録しなかったとき `true`(それ以外は省略)。1つのリクエストで1000件まで残す |
+| `calls` | 呼び出した順。`depth` は入れ子の深さ |
+| `className`、`method` | そのままスタブの対象に指定できるクラス名と、正規の表記 |
+| `arguments`、`result` | 値の要約。戻り値のない(`void`)メソッドと、例外を投げた呼出しでは、`result` を省略する |
+| `outcome`、`exception` | `RETURNED` または `THREW` と、投げた例外の型・メッセージ |
+| `transaction` | 呼出しの時点で動いていたトランザクションの名前。`@Transactional` なら、始めたメソッドの `<クラス名>.<メソッド名>`。なければ省略 |
+| `stubbed` | スタブが動いたとき `true`(それ以外は省略) |
+
+`GET /comparison?base=&target=`: 2つの記録(`id`)の呼出しを、終わった順に突き合わせる。`base` には成功した1回目、`target` には失敗した2回目を指定することを想定する。
+
+```json
+{ "base": 12, "target": 13,
+  "differences": [
+    { "kind": "PRESENCE",
+      "base":   { "index": 1, "className": "a.b.CustomerRepository", "result": "Optional.empty" },
+      "target": { "index": 1, "className": "a.b.CustomerRepository", "result": "Optional[Customer{id=1, name=\"bob\"}]" } } ],
+  "suggested": 0,
+  "rollbackPoints": [ { "className": "a.b.CustomerService", "method": "register(java.lang.String)" } ] }
+```
+
+| 項目 | 内容 |
+| :--- | :--- |
+| `differences` | 結果の違い。終わった順。`base`・`target` は `calls` の要素と同じ形(上の例では一部を略した) |
+| `suggested` | スタブの候補として最も見込みのある違いの、`differences` での位置。最初の `EXCEPTION` か `PRESENCE`、なければ最初の `VALUE`、それもなければ `CALL`。違いがなければ省略 |
+| `outsideCalls` | ステータスは違うのに、`EXCEPTION`・`PRESENCE`・`CALL` の違いがないとき `true`(それ以外は省略)。トランザクションの確定時など、記録した呼出しの外で失敗した可能性がある |
+| `rollbackPoints` | `base` の中で、トランザクションを始めたメソッド。更新を取り消すスタブを登録する場所になる。記録した呼出しの中になければ空 |
+
+| `kind` | 違い |
+| :--- | :--- |
+| `EXCEPTION` | 片方だけが例外を投げた、または例外の型が違う |
+| `PRESENCE` | 戻り値が null・空・0・false かどうかが違う |
+| `VALUE` | 戻り値の要約が違う(採番や時刻のように、原因ではない違いも含む) |
+| `CALL` | 呼び出したメソッドが違う。ここから後は比べない。片方の呼出しが先に終わっていれば、その側を省略する |
