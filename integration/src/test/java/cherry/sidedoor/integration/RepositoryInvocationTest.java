@@ -110,10 +110,10 @@ class RepositoryInvocationTest extends AppTest {
     @Test
     void 読み込んだエンティティを関連に入れて保存する() {
         String script = """
-                const customer = appctx.getBean('customerRepository').findByName('alice').get();
+                const customer = appctx.getBean('customerRepository').findById(%d).get();
                 const product = appctx.getBean('productRepository').getReferenceById(%d);
                 [{customer, product, quantity: 7}]
-                """.formatted(products.require("B1").getId());
+                """.formatted(customers.findByName("alice").orElseThrow().getId(), products.require("B1").getId());
         Response response = client.invoke(PurchaseOrderRepository.class, "save", script);
         assertThat(response.text("/outcome")).as(response.body()).isEqualTo("RETURNED");
         List<PurchaseOrder> saved = orders.findByCustomerNameOrderById("alice");

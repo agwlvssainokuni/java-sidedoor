@@ -105,6 +105,49 @@ class SecurityVariantsTest {
         });
     }
 
+    /** どの構成でも、API のエラーと違って本文に code がない。 */
+    @Test
+    void 拒否の応答は対象アプリの認証方式によって変わる() {
+        run(FormLogin.class, client -> {
+            Response response = client.get("/sidedoor/v1/beans");
+            assertThat(response.status()).isEqualTo(302);
+            assertThat(response.headers().get("Location")).singleElement().asString().endsWith("/login");
+        });
+        run(WithoutLogin.class, client -> {
+            Response response = client.get("/sidedoor/v1/beans");
+            assertThat(response.status()).isEqualTo(403);
+            assertThat(response.body()).isEmpty();
+        });
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class FormLogin {
+
+        @Bean
+        SecurityFilterChain securityFilterChain(HttpSecurity http) {
+            return http.authorizeHttpRequests(authorize -> authorize.anyRequest().authenticated())
+                    .formLogin(withDefaults()).build();
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class WithoutLogin {
+
+        @Bean
+        SecurityFilterChain securityFilterChain(HttpSecurity http) {
+            return http.authorizeHttpRequests(authorize -> authorize.anyRequest().authenticated()).build();
+        }
+    }
+
+    @Test
+    void 共有キーは許可の設定によらず先に検証される() {
+        run(SecuredApplication.class, client -> {
+            assertThat(hello(client).text("/code")).isEqualTo("UNAUTHORIZED");
+            assertRejectedByApplication(
+                    client.send("GET", "/sidedoor/v1/beans", null, "X-Sidedoor-Api-Key", "secret"));
+        }, "sidedoor.api.key=secret");
+    }
+
     @Test
     void 許可しただけではCSRF保護でGET以外が拒否される() {
         run(WithoutCsrfExemption.class, client -> {
