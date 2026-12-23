@@ -22,6 +22,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.jspecify.annotations.Nullable;
+
 import picocli.CommandLine.Parameters;
 import picocli.CommandLine.ParameterException;
 import tools.jackson.databind.JsonNode;
@@ -30,22 +32,21 @@ import tools.jackson.databind.node.ObjectNode;
 /** DIR 以下のファイルごとに API を1回呼ぶコマンド。1件の失敗で止めず、全件を処理する。 */
 abstract class FileCommand extends BaseCommand {
 
+    /** 1つ以上が必須なので、picocli が実行前に必ず入れる。 */
+    @SuppressWarnings("NullAway.Init")
     @Parameters(arity = "1..*", paramLabel = "DIR", description = "スクリプトファイルのルートのディレクトリ(複数指定可)")
     List<Path> dirs;
 
     /** 1件の結果。{@code response} は応答本文、{@code error} は応答が得られなかったときの説明。 */
-    record Result(ScriptFile file, boolean ok, JsonNode response, String error, List<String> details) {
+    record Result(ScriptFile file, boolean ok, @Nullable JsonNode response, @Nullable String error, List<String> details) {
     }
 
-    /** ファイルの中身を読むか(remove・show は読まない)。 */
-    abstract boolean readsContent();
-
-    /** Bean 名を送るか。 */
-    boolean sendsBean() {
-        return false;
-    }
-
-    abstract Api.Reply send(Api api, ScriptFile file, String content, String beanName);
+    /**
+     * 1件分の要求を送る。
+     *
+     * @throws IOException スクリプトファイルを読み込めないとき
+     */
+    abstract Api.Reply send(Api api, ScriptFile file) throws IOException;
 
     abstract boolean succeeded(Api.Reply reply);
 
@@ -82,22 +83,16 @@ abstract class FileCommand extends BaseCommand {
     }
 
     private Result process(Api api, ScriptFile f) {
-        String content = null;
-        String bean = null;
-        if (readsContent()) {
-            try {
-                content = ScriptFile.read(f.path());
-            } catch (IOException e) {
-                String msg = "読み込めません: " + e.getMessage();
-                return new Result(f, false, null, msg, List.of("error: " + msg));
-            }
-            if (sendsBean()) {
-                bean = ScriptFile.beanName(content);
-            }
+        Api.Reply reply;
+        try {
+            reply = send(api, f);
+        } catch (IOException e) {
+            String msg = "読み込めません: " + e.getMessage();
+            return new Result(f, false, null, msg, List.of("error: " + msg));
         }
-        Api.Reply reply = send(api, f, content, bean);
-        if (succeeded(reply)) {
-            return new Result(f, true, reply.body(), null, successDetails(reply.body()));
+        JsonNode body = reply.body();
+        if (body != null && succeeded(reply)) {
+            return new Result(f, true, body, null, successDetails(body));
         }
         return new Result(f, false, reply.body(), reply.error(), Render.failure(reply));
     }

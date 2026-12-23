@@ -16,6 +16,8 @@
 
 package cherry.sidedoor.cli;
 
+import org.jspecify.annotations.Nullable;
+
 import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.StreamWriteConstraints;
 import tools.jackson.core.json.JsonFactory;
@@ -43,7 +45,7 @@ final class Json {
     }
 
     /** オブジェクトの文字列項目。なければ null。 */
-    static String str(JsonNode node, String field) {
+    static @Nullable String str(@Nullable JsonNode node, String field) {
         if (node == null) {
             return null;
         }

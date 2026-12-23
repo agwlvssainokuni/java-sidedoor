@@ -32,7 +32,7 @@ import tools.jackson.databind.json.JsonMapper;
 class RelayUnitTest {
 
     private final ConsoleProperties console = new ConsoleProperties("http://localhost:1", java.time.Duration.ofSeconds(1),
-            java.time.Duration.ofSeconds(1), null);
+            java.time.Duration.ofSeconds(1), java.util.List.of());
 
     private RelayController controller(HttpClient client) {
         return new RelayController(client, console, new ApiProperties("X-Sidedoor-Api-Key", null), JsonMapper.builder().build());

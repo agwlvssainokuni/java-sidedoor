@@ -55,7 +55,7 @@ public class ScriptEvaluator {
     /**
      * スクリプトを評価する。
      *
-     * @param args スクリプトから {@code args}、{@code arg0}、{@code arg1}、… で参照できる値
+     * @param args スクリプトから {@code args} と、位置ごとの変数(<code>arg0</code> など)で参照できる値
      */
     public ScriptResult evaluate(String script, @Nullable Object... args) {
         try {
@@ -122,7 +122,8 @@ public class ScriptEvaluator {
             return ScriptException.ofHostException(hostException + location(e), hostException);
         }
         // 構文エラーのメッセージには、位置と該当行がすでに入っている。
-        return new ScriptException(e.isSyntaxError() ? e.getMessage().strip() : e.getMessage() + location(e), e);
+        String message = String.valueOf(e.getMessage());
+        return new ScriptException(e.isSyntaxError() ? message.strip() : message + location(e), e);
     }
 
     /** エラーの位置。{@code throw} 文などでは例外自身が位置を持たないので、スタックトレースから探す。 */

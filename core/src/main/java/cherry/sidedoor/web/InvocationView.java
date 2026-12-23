@@ -16,6 +16,8 @@
 
 package cherry.sidedoor.web;
 
+import java.util.Objects;
+
 import org.jspecify.annotations.Nullable;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -62,7 +64,8 @@ sealed interface InvocationView {
         try {
             return String.valueOf(value);
         } catch (Exception | StackOverflowError | LinkageError | AssertionError e) {
-            return value.getClass().getName() + "@" + Integer.toHexString(System.identityHashCode(value));
+            // null の文字列化は失敗しないので、ここでは null にならない。
+            return Objects.requireNonNull(value).getClass().getName() + "@" + Integer.toHexString(System.identityHashCode(value));
         }
     }
 }

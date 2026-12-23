@@ -16,6 +16,7 @@
 
 package cherry.sidedoor.cli;
 
+import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,17 +29,9 @@ import tools.jackson.databind.node.ObjectNode;
 final class InvokeCommand extends FileCommand {
 
     @Override
-    boolean readsContent() {
-        return true;
-    }
-
-    @Override
-    boolean sendsBean() {
-        return true;
-    }
-
-    @Override
-    Api.Reply send(Api api, ScriptFile file, String content, String beanName) {
+    Api.Reply send(Api api, ScriptFile file) throws IOException {
+        String content = ScriptFile.read(file.path());
+        String beanName = ScriptFile.beanName(content);
         ObjectNode body = Json.MAPPER.createObjectNode();
         body.put("className", file.className());
         body.put("method", file.method());

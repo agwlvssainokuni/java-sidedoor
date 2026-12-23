@@ -122,6 +122,7 @@ public class MethodInvoker {
      * メソッドを宣言した型の型変数を解決できるクラス。Bean の実際のクラスを使うが、Spring Data のリポジトリのように、
      * プロキシのインタフェースでだけ決まることもある。
      */
+    @SuppressWarnings("ReferenceEquality") // ResolvableType.NONE は同一性で調べる定数
     private static Class<?> containingClass(Method method, Class<?> type, @Nullable Object bean) {
         if (bean == null) {
             return type;

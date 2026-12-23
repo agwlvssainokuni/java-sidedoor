@@ -2,12 +2,18 @@
 spring-boot = "4.1.2"
 graaljs = "25.5.5.0.3"
 picocli = "4.7.7"
+errorprone = "2.54.0"
+errorprone-plugin = "5.2.0"
+nullaway = "0.14.4"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
 graal-polyglot = { module = "org.graalvm.polyglot:polyglot", version.ref = "graaljs" }
 graal-js = { module = "org.graalvm.js:js-language", version.ref = "graaljs" }
 picocli = { module = "info.picocli:picocli", version.ref = "picocli" }
+errorprone-core = { module = "com.google.errorprone:error_prone_core", version.ref = "errorprone" }
+nullaway = { module = "com.uber.nullaway:nullaway", version.ref = "nullaway" }
 
 [plugins]
+errorprone = { id = "net.ltgt.errorprone", version.ref = "errorprone-plugin" }
 spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }

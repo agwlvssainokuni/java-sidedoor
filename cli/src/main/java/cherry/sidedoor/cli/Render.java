@@ -19,6 +19,8 @@ package cherry.sidedoor.cli;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.jspecify.annotations.Nullable;
+
 import tools.jackson.databind.JsonNode;
 
 /** テキスト出力用の整形。1要素が1項目で、複数行になる項目は表示時に字下げする。 */
@@ -56,7 +58,7 @@ final class Render {
     }
 
     /** 例外と原因の連鎖。スタックトレースは最も外側のものだけ、先頭の数行を出す。 */
-    static void exception(List<String> out, String label, JsonNode ex, boolean withStack) {
+    static void exception(List<String> out, String label, @Nullable JsonNode ex, boolean withStack) {
         for (int depth = 0; ex != null && ex.isObject() && depth < MAX_CAUSES; depth++) {
             String message = Json.str(ex, "message");
             out.add((depth == 0 ? label : "caused by") + ": " + Json.str(ex, "type")

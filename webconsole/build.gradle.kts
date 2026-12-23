@@ -4,6 +4,7 @@ plugins {
 
 dependencies {
     implementation(platform(libs.spring.boot.bom))
+    implementation("org.jspecify:jspecify")
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-starter-security")
 

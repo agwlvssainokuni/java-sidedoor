@@ -138,7 +138,7 @@ public class BeanResolver {
                 return null;
             }
             boolean matched = type == null || type.isAssignableFrom(userClass)
-                    || beanType != null && type.isAssignableFrom(beanType);
+                    || (beanType != null && type.isAssignableFrom(beanType));
             return matched ? new BeanCandidate(beanName, userClass.getName()) : null;
         } catch (RuntimeException | LinkageError e) {
             LOG.debug("Bean の型を調べられないため、候補から除きます: {}", beanName, e);

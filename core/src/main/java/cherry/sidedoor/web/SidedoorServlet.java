@@ -205,8 +205,8 @@ public class SidedoorServlet extends HttpServlet {
                 .filter(method -> methodName == null || methodName.isBlank()
                         || method.getName().equals(methodName.strip()))
                 .map(method -> new MethodView(MethodNotation.canonical(method),
-                        counts.get(MethodNotation.shortened(method)) == 1 ? MethodNotation.shortened(method)
-                                : MethodNotation.canonical(method),
+                        counts.getOrDefault(MethodNotation.shortened(method), 0L) == 1
+                                ? MethodNotation.shortened(method) : MethodNotation.canonical(method),
                         method.getReturnType().getTypeName(), method.getDeclaringClass().getName()))
                 .toList());
     }

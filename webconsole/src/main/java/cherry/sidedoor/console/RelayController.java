@@ -32,6 +32,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.InvalidMediaTypeException;
@@ -101,7 +102,8 @@ class RelayController {
             error(response, 504, "BACKEND_TIMEOUT", "対象アプリの応答を待つ時間が切れました");
             return;
         } catch (ExecutionException e) {
-            fail(response, e.getCause());
+            Throwable cause = e.getCause();
+            fail(response, cause == null ? e : cause);
             return;
         }
 
@@ -154,7 +156,7 @@ class RelayController {
         }
     }
 
-    private static boolean isJson(String contentType) {
+    private static boolean isJson(@Nullable String contentType) {
         if (contentType == null) {
             return false;
         }

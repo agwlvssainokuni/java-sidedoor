@@ -71,7 +71,7 @@ final class StrictConversionService extends ApplicationConversionService {
 
     private static void rejectBlank(String source, Class<?> target) {
         boolean textual = target.isAssignableFrom(String.class) || CharSequence.class.isAssignableFrom(target)
-                || target == char[].class || target == Character.class && !source.isEmpty();
+                || target == char[].class || (target == Character.class && !source.isEmpty());
         // Optional は、中身を変換するときに調べる。
         if (source.isBlank() && !textual && target != Optional.class) {
             throw new IllegalArgumentException("空文字は %s に変換できません".formatted(target.getTypeName()));
@@ -83,8 +83,8 @@ final class StrictConversionService extends ApplicationConversionService {
     }
 
     private static boolean isInfinite(@Nullable Object value) {
-        return value instanceof Double d && d.isInfinite() || value instanceof Float f && f.isInfinite()
-                || value instanceof String s && s.contains("Infinity");
+        return (value instanceof Double d && d.isInfinite()) || (value instanceof Float f && f.isInfinite())
+                || (value instanceof String s && s.contains("Infinity"));
     }
 
     /** 小数部のある数値や NaN を整数型へ変換するときはエラーにする。 */

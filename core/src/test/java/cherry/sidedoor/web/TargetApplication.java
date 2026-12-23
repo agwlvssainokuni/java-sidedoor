@@ -86,7 +86,7 @@ class TargetApplication {
                 registry.addMapping("/**").allowedOrigins("*").allowedMethods("*");
             }
 
-            /** バージョンのヘッダを必須にする。 */
+            /* バージョンのヘッダを必須にする。 */
             @Override
             public void configureApiVersioning(ApiVersionConfigurer configurer) {
                 configurer.useRequestHeader("API-Version").addSupportedVersions("1");

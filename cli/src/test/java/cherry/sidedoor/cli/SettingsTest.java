@@ -32,35 +32,35 @@ class SettingsTest {
 
     @Test
     void urlの優先順位は引数_環境変数_既定() {
-        assertThat(resolve(null, null, null, Map.of()).baseUrl()).isEqualTo("http://localhost:8080");
-        assertThat(resolve(null, null, null, Map.of("SIDEDOOR_URL", "http://a:1")).baseUrl()).isEqualTo("http://a:1");
-        assertThat(resolve("http://b:2", null, null, Map.of("SIDEDOOR_URL", "http://a:1")).baseUrl())
+        assertThat(resolve(null, null, List.of(), Map.of()).baseUrl()).isEqualTo("http://localhost:8080");
+        assertThat(resolve(null, null, List.of(), Map.of("SIDEDOOR_URL", "http://a:1")).baseUrl()).isEqualTo("http://a:1");
+        assertThat(resolve("http://b:2", null, List.of(), Map.of("SIDEDOOR_URL", "http://a:1")).baseUrl())
                 .isEqualTo("http://b:2");
-        assertThat(resolve(null, null, null, Map.of("SIDEDOOR_URL", "  ")).baseUrl()).isEqualTo("http://localhost:8080");
+        assertThat(resolve(null, null, List.of(), Map.of("SIDEDOOR_URL", "  ")).baseUrl()).isEqualTo("http://localhost:8080");
     }
 
     @Test
     void urlの末尾スラッシュを除き_コンテキストパスを保つ() {
-        assertThat(resolve("http://h:1/", null, null, Map.of()).baseUrl()).isEqualTo("http://h:1");
-        assertThat(resolve("https://h/app//", null, null, Map.of()).baseUrl()).isEqualTo("https://h/app");
-        assertThat(resolve("HTTP://h/a/b", null, null, Map.of()).baseUrl()).isEqualTo("http://h/a/b");
+        assertThat(resolve("http://h:1/", null, List.of(), Map.of()).baseUrl()).isEqualTo("http://h:1");
+        assertThat(resolve("https://h/app//", null, List.of(), Map.of()).baseUrl()).isEqualTo("https://h/app");
+        assertThat(resolve("HTTP://h/a/b", null, List.of(), Map.of()).baseUrl()).isEqualTo("http://h/a/b");
     }
 
     @Test
     void 不正なurlは引数エラー() {
         for (String bad : List.of("ftp://h", "localhost:8080", "http://", "http://h?x=1", "http://u:p@h", "not a url", "")) {
-            assertThatThrownBy(() -> resolve(bad, null, null, Map.of()))
+            assertThatThrownBy(() -> resolve(bad, null, List.of(), Map.of()))
                     .as(bad).isInstanceOf(IllegalArgumentException.class);
         }
     }
 
     @Test
     void basic認証はutf8のbase64() {
-        Settings s = resolve(null, "ユーザ:パス", null, Map.of());
+        Settings s = resolve(null, "ユーザ:パス", List.of(), Map.of());
         String expected = java.util.Base64.getEncoder()
                 .encodeToString("ユーザ:パス".getBytes(java.nio.charset.StandardCharsets.UTF_8));
         assertThat(s.headers()).containsExactly(new Settings.Header("Authorization", "Basic " + expected));
-        assertThatThrownBy(() -> resolve(null, "nocolon", null, Map.of())).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> resolve(null, "nocolon", List.of(), Map.of())).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
@@ -84,37 +84,37 @@ class SettingsTest {
     void ascii印字可能文字以外の値は引数エラー() {
         assertThatThrownBy(() -> resolve(null, null, List.of("X-A: ké"), Map.of()))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> resolve(null, null, null, Map.of("SIDEDOOR_API_KEY", "ké")))
+        assertThatThrownBy(() -> resolve(null, null, List.of(), Map.of("SIDEDOOR_API_KEY", "ké")))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageNotContaining("ké");
         assertThat(resolve(null, null, List.of("X-A: a\tb c"), Map.of()).headers()).hasSize(1);
     }
 
     @Test
     void 範囲外のポートは引数エラー() {
-        assertThatThrownBy(() -> resolve("http://h:99999", null, null, Map.of()))
+        assertThatThrownBy(() -> resolve("http://h:99999", null, List.of(), Map.of()))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThat(resolve("http://h:65535", null, null, Map.of()).baseUrl()).isEqualTo("http://h:65535");
+        assertThat(resolve("http://h:65535", null, List.of(), Map.of()).baseUrl()).isEqualTo("http://h:65535");
     }
 
     @Test
     void 共有キーは環境変数から既定または指定のヘッダ名で() {
-        assertThat(resolve(null, null, null, Map.of("SIDEDOOR_API_KEY", "k")).headers())
+        assertThat(resolve(null, null, List.of(), Map.of("SIDEDOOR_API_KEY", "k")).headers())
                 .containsExactly(new Settings.Header("X-Sidedoor-Api-Key", "k"));
-        assertThat(resolve(null, null, null, Map.of("SIDEDOOR_API_KEY", "k", "SIDEDOOR_API_HEADER", " X-K ")).headers())
+        assertThat(resolve(null, null, List.of(), Map.of("SIDEDOOR_API_KEY", "k", "SIDEDOOR_API_HEADER", " X-K ")).headers())
                 .containsExactly(new Settings.Header("X-K", "k"));
-        assertThat(resolve(null, null, null, Map.of("SIDEDOOR_API_KEY", "")).headers()).isEmpty();
+        assertThat(resolve(null, null, List.of(), Map.of("SIDEDOOR_API_KEY", "")).headers()).isEmpty();
     }
 
     @Test
     void 空白のみの共有キーは引数エラー() {
-        assertThatThrownBy(() -> resolve(null, null, null, Map.of("SIDEDOOR_API_KEY", "  ")))
+        assertThatThrownBy(() -> resolve(null, null, List.of(), Map.of("SIDEDOOR_API_KEY", "  ")))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("SIDEDOOR_API_KEY");
     }
 
     @Test
     void formatはtextとjsonだけ() {
-        assertThat(Settings.resolve(null, null, null, "JSON", k -> null).json()).isTrue();
-        assertThatThrownBy(() -> Settings.resolve(null, null, null, "xml", k -> null))
+        assertThat(Settings.resolve(null, null, List.of(), "JSON", k -> null).json()).isTrue();
+        assertThatThrownBy(() -> Settings.resolve(null, null, List.of(), "xml", k -> null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 }

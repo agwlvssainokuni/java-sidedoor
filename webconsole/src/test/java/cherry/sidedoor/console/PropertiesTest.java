@@ -86,7 +86,7 @@ class PropertiesTest {
 
     @Test
     void エラーに_userinfoを出さない(CapturedOutput output) {
-        assertThatThrownBy(() -> new ConsoleProperties("http://user:s3cretpw@h:8080", Duration.ofSeconds(1), Duration.ofSeconds(1), null))
+        assertThatThrownBy(() -> new ConsoleProperties("http://user:s3cretpw@h:8080", Duration.ofSeconds(1), Duration.ofSeconds(1), List.of()))
                 .satisfies(e -> {
                     for (Throwable t = e; t != null; t = t.getCause()) {
                         assertThat(String.valueOf(t.getMessage())).doesNotContain("s3cretpw");
@@ -95,7 +95,7 @@ class PropertiesTest {
         assertThatThrownBy(() -> new SpringApplicationBuilder(ConsoleApplication.class).web(WebApplicationType.SERVLET)
                 .run("--server.port=0", "--sidedoor.console.backend-url=http://user:s3cretpw@h:99999").close());
         // 構文自体が不正な場合(URI の例外は入力を含む)。
-        assertThatThrownBy(() -> new ConsoleProperties("http://user:s3cretpw@h:80 80", Duration.ofSeconds(1), Duration.ofSeconds(1), null))
+        assertThatThrownBy(() -> new ConsoleProperties("http://user:s3cretpw@h:80 80", Duration.ofSeconds(1), Duration.ofSeconds(1), List.of()))
                 .satisfies(e -> {
                     for (Throwable t = e; t != null; t = t.getCause()) {
                         assertThat(String.valueOf(t.getMessage())).doesNotContain("s3cretpw");
@@ -110,9 +110,9 @@ class PropertiesTest {
             runner.withPropertyValues("sidedoor.console.backend-url=" + v).run(c -> assertThat(c).as(v).hasFailed());
         }
         runner.withPropertyValues("sidedoor.console.backend-url=https://h:8443/app/").run(c -> assertThat(c).hasNotFailed());
-        assertThat(new ConsoleProperties("http://h:1/app//", Duration.ofSeconds(1), Duration.ofSeconds(1), null).backendBase())
+        assertThat(new ConsoleProperties("http://h:1/app//", Duration.ofSeconds(1), Duration.ofSeconds(1), List.of()).backendBase())
                 .isEqualTo("http://h:1/app");
-        assertThat(new ConsoleProperties("http://h:1/", Duration.ofSeconds(1), Duration.ofSeconds(1), null).backendBase())
+        assertThat(new ConsoleProperties("http://h:1/", Duration.ofSeconds(1), Duration.ofSeconds(1), List.of()).backendBase())
                 .isEqualTo("http://h:1");
     }
 
