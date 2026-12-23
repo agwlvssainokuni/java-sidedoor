@@ -1,0 +1,295 @@
+package cherry.sidedoor.web;
+
+import static cherry.sidedoor.web.ApiClient.query;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.test.web.server.LocalServerPort;
+
+import cherry.sidedoor.web.ApiClient.Response;
+import tools.jackson.databind.JsonNode;
+
+@SpringBootTest(classes = TargetApplication.class, webEnvironment = WebEnvironment.RANDOM_PORT, properties = {
+        "server.servlet.context-path=/ctx", "logging.level.cherry.sidedoor.audit=DEBUG" })
+@ExtendWith(OutputCaptureExtension.class)
+class SidedoorApiTest {
+
+    private static final String SERVICE = TargetService.class.getName();
+
+    @LocalServerPort
+    private int port;
+
+    private ApiClient client;
+
+    @BeforeEach
+    void setUp() {
+        client = new ApiClient(port, "/ctx/sidedoor/v1");
+        client.delete("/stubs");
+    }
+
+    private Response invoke(String method, @Nullable String script) {
+        Map<String, @Nullable String> body = new HashMap<>();
+        body.put("className", SERVICE);
+        body.put("method", method);
+        body.put("script", script);
+        return client.post("/invocations", ApiClient.json(body));
+    }
+
+    private static String stub(String method) {
+        return query("/stub", "className", SERVICE, "method", method);
+    }
+
+    private static void assertError(Response response, int status, String code) {
+        assertThat(response.status()).as(response.body()).isEqualTo(status);
+        assertThat(response.contentType()).startsWith("application/json");
+        assertThat(response.text("/code")).isEqualTo(code);
+        assertThat(response.text("/message")).isNotBlank();
+    }
+
+    @Test
+    void 対象アプリの設定は対象アプリの応答には効いている() {
+        Response response = new ApiClient(port, "/ctx").get("/app");
+        assertThat(response.body()).isEqualTo("wrapped:app");
+    }
+
+    @Test
+    void 呼出しの戻り値を返す() {
+        Response response = invoke("add(long,long)", "[3, 4]");
+        assertThat(response.status()).isEqualTo(200);
+        assertThat(response.contentType()).startsWith("application/json");
+        assertThat(response.body()).isEqualTo("{\"outcome\":\"RETURNED\",\"className\":\"" + SERVICE
+                + "\",\"method\":\"add(long,long)\",\"type\":\"java.lang.Long\",\"value\":7,\"text\":\"7\"}");
+    }
+
+    @Test
+    void 戻り値がなければvalueはnullになる() {
+        for (Response response : List.of(invoke("nothing", null), invoke("echo", "null"))) {
+            assertThat(response.json().propertyNames()).containsExactly("outcome", "className", "method", "value", "text");
+            assertThat(response.json().get("value").isNull()).isTrue();
+            assertThat(response.text("/text")).isEqualTo("null");
+        }
+    }
+
+    @Test
+    void 数値の精度を保ち日時はISO形式で返す() {
+        Response response = invoke("dto", null);
+        assertThat(response.text("/text")).isEqualTo("""
+                {
+                  "userId" : 9007199254740993,
+                  "createdAt" : "2026-01-02T03:04:05",
+                  "amount" : 1.10
+                }""");
+        assertThat(response.json().at("/value/userId").longValue()).isEqualTo(9007199254740993L);
+        assertThat(invoke("decimals", null).text("/text")).contains("12345678901234567890.1234567890");
+        assertThat(invoke("echo", "9223372036854775807n").text("/text")).isEqualTo("9223372036854775807");
+        assertThat(invoke("empty", null).text("/text").replaceAll("\\s", "")).isEqualTo("{}");
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "cycle, Node!", "listCycle, java.util.ArrayList@", "broken, cherry.sidedoor.web.TargetService$Broken@" })
+    void 戻り値をJSONにできなければserializationErrorを返す(String method, String text) {
+        Response response = invoke(method, null);
+        assertThat(response.status()).isEqualTo(200);
+        assertThat(response.text("/outcome")).isEqualTo("RETURNED");
+        assertThat(response.json().get("value").isNull()).isTrue();
+        assertThat(response.text("/text")).startsWith(text);
+        assertThat(response.text("/type")).isNotEmpty();
+        assertThat(response.text("/serializationError/type")).isNotEmpty();
+    }
+
+    @Test
+    void 不正なサロゲートを含む文字列でも応答を返す() {
+        Response response = invoke("loneSurrogate", null);
+        assertThat(response.status()).isEqualTo(200);
+        assertThat(response.text("/value")).endsWith("x");
+    }
+
+    @Test
+    void 呼び出したメソッドが投げた例外を200で返す() {
+        Response response = invoke("throwing", null);
+        assertThat(response.status()).isEqualTo(200);
+        JsonNode json = response.json();
+        assertThat(json.propertyNames()).containsExactly("outcome", "className", "method", "exception");
+        assertThat(json.at("/outcome").stringValue()).isEqualTo("THREW");
+        assertThat(json.at("/exception/type").stringValue()).isEqualTo("java.lang.IllegalStateException");
+        assertThat(json.at("/exception/message").stringValue()).isEqualTo("thrown");
+        assertThat(json.at("/exception/stackTrace/0").stringValue()).contains("TargetService.throwing");
+        assertThat(json.at("/exception/cause/message").stringValue()).isEqualTo("cause");
+        // 循環しているので、ここで打ち切る。
+        assertThat(json.at("/exception/cause").has("cause")).isFalse();
+    }
+
+    @Test
+    void 呼出しのエラー() {
+        assertError(invoke("none", null), 404, "METHOD_NOT_FOUND");
+        assertError(invoke("add(long,long)", "[1]"), 422, "ARGUMENT_MISMATCH");
+        assertError(invoke("nothing", "foo"), 422, "SCRIPT_ERROR");
+        assertError(invoke("add(", null), 400, "INVALID_REQUEST");
+        assertError(client.post("/invocations", "{\"className\":\"no.such.Type\",\"method\":\"a\"}"), 404,
+                "CLASS_NOT_FOUND");
+        assertError(client.post("/invocations", "{\"className\":\"java.util.Optional\",\"method\":\"get\"}"), 404,
+                "BEAN_NOT_FOUND");
+        assertError(client.post("/invocations", ApiClient.json(
+                Map.of("className", SERVICE, "method", "nothing", "beanName", "none"))), 404, "BEAN_NOT_FOUND");
+    }
+
+    @Test
+    void 複数該当するときは候補を返す() {
+        Response response = invoke("add", "[1, 2]");
+        assertError(response, 409, "METHOD_AMBIGUOUS");
+        assertThat(response.json().get("candidates")).extracting(JsonNode::stringValue)
+                .containsExactly("add(int,int)", "add(long,long)");
+        assertThat(response.json().has("exception")).isFalse();
+    }
+
+    @Test
+    void 原因の例外があればexceptionを返す() {
+        Response response = invoke("nothing", "throw new (Java.type('java.io.IOException'))('io')");
+        assertError(response, 422, "SCRIPT_ERROR");
+        assertThat(response.text("/exception/type")).isEqualTo("java.io.IOException");
+        assertThat(response.json().has("candidates")).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "", "null", "[]", "\"x\"", "{", "{} x", "{\"method\":\"nothing\"}",
+            "{\"className\":\" \",\"method\":\"nothing\"}", "{\"className\":null,\"method\":\"nothing\"}",
+            "{\"className\":\"java.lang.String\"}", "{\"className\":1,\"method\":\"nothing\"}" })
+    void 本文の誤りはINVALID_REQUESTになる(String body) {
+        assertError(client.post("/invocations", body), 400, "INVALID_REQUEST");
+    }
+
+    @Test
+    void 未知の項目は無視しnullは省略と同じに扱う() {
+        assertThat(client.post("/invocations", "{\"className\":\"" + SERVICE
+                + "\",\"method\":\"nothing\",\"beanName\":null,\"script\":null,\"unknown\":{\"a\":1}}").status())
+                .isEqualTo(200);
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = { "text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x",
+            "application/problem+json", "application/*", "x" })
+    void ContentTypeがJSONでなければ415になる(@Nullable String contentType) {
+        String body = "{\"className\":\"" + SERVICE + "\",\"method\":\"nothing\"}";
+        assertError(client.send("POST", "/invocations", contentType, body), 415, "UNSUPPORTED_MEDIA_TYPE");
+        assertError(client.send("PUT", stub("nothing"), contentType, "{\"script\":\"1\"}"), 415,
+                "UNSUPPORTED_MEDIA_TYPE");
+    }
+
+    @Test
+    void ContentTypeの文字コードとAcceptは問わない() {
+        String body = "{\"className\":\"" + SERVICE + "\",\"method\":\"echo\",\"script\":\"'あ'\"}";
+        Response response = client.send("POST", "/invocations", "application/json;charset=UTF-8", body, "Accept",
+                "text/html");
+        assertThat(response.status()).isEqualTo(200);
+        assertThat(response.text("/value")).isEqualTo("あ");
+    }
+
+    @Test
+    void スタブを登録し取得し解除する() {
+        assertError(client.get(stub("add(long,long)")), 404, "STUB_NOT_FOUND");
+        assertThat(client.delete(stub("add(long,long)")).body()).isEqualTo("{\"removed\":0}");
+
+        String expected = "{\"className\":\"" + SERVICE + "\",\"method\":\"add(long,long)\",\"script\":\"9999\"}";
+        Response put = client.put(stub("add( long, long )"), "{\"script\":\"9999\"}");
+        assertThat(put.status()).isEqualTo(200);
+        assertThat(put.body()).isEqualTo(expected);
+        assertThat(client.get(stub("add(long,long)")).body()).isEqualTo(expected);
+        assertThat(client.get("/stubs").body()).isEqualTo("{\"stubs\":[" + expected + "]}");
+        assertThat(client.get(query("/stubs", "className", SERVICE)).body()).contains("9999");
+        assertThat(client.get(query("/stubs", "className", "no.such.Type")).body()).isEqualTo("{\"stubs\":[]}");
+
+        assertThat(client.delete(stub("add(long,long)")).body()).isEqualTo("{\"removed\":1}");
+        assertThat(client.get("/stubs").body()).isEqualTo("{\"stubs\":[]}");
+    }
+
+    @Test
+    void スタブを一括解除する() {
+        client.put(stub("nothing"), "{\"script\":\"1\"}");
+        client.put(stub("dto"), "{\"script\":\"1\"}");
+        assertThat(client.delete(query("/stubs", "className", "no.such.Type")).body()).isEqualTo("{\"removed\":0}");
+        assertThat(client.delete(query("/stubs", "className", SERVICE)).body()).isEqualTo("{\"removed\":2}");
+        assertThat(client.delete("/stubs").body()).isEqualTo("{\"removed\":0}");
+    }
+
+    @Test
+    void スタブのエラー() {
+        assertError(client.put(stub("add(long,long)"), "{\"script\":\" \"}"), 400, "INVALID_REQUEST");
+        assertError(client.put(stub("add(long,long)"), "{}"), 400, "INVALID_REQUEST");
+        assertError(client.put(stub("add(long,long)"), "{\"script\":\"var x = ;\"}"), 422, "SCRIPT_ERROR");
+        assertError(client.put(stub("add"), "{\"script\":\"1\"}"), 409, "METHOD_AMBIGUOUS");
+        assertError(client.put("/stub?method=add", "{\"script\":\"1\"}"), 400, "INVALID_REQUEST");
+        for (String path : List.of("/stub", "/stub?className=", query("/stub", "className", SERVICE))) {
+            assertError(client.get(path), 400, "INVALID_REQUEST");
+            assertError(client.delete(path), 400, "INVALID_REQUEST");
+        }
+        assertThat(client.get("/stubs").body()).isEqualTo("{\"stubs\":[]}");
+    }
+
+    @Test
+    void Beanの候補を返す() {
+        assertThat(client.get(query("/beans", "className", SERVICE)).body())
+                .isEqualTo("{\"beans\":[{\"beanName\":\"targetService\",\"className\":\"" + SERVICE + "\"}]}");
+        assertThat(client.get("/beans").json().get("beans")).extracting(bean -> bean.get("beanName").stringValue())
+                .contains("targetService").isSorted();
+        assertError(client.get(query("/beans", "className", "no.such.Type")), 404, "CLASS_NOT_FOUND");
+    }
+
+    @Test
+    void メソッドの候補を返す() {
+        assertThat(client.get(query("/methods", "className", SERVICE, "methodName", "add")).body())
+                .isEqualTo("{\"methods\":["
+                        + "{\"method\":\"add(int,int)\",\"shortMethod\":\"add(int,int)\",\"returnType\":\"int\","
+                        + "\"declaringClass\":\"" + SERVICE + "\"},"
+                        + "{\"method\":\"add(long,long)\",\"shortMethod\":\"add(long,long)\",\"returnType\":\"long\","
+                        + "\"declaringClass\":\"" + SERVICE + "\"}]}");
+        JsonNode echo = client.get(query("/methods", "className", SERVICE, "methodName", "echo")).json();
+        assertThat(echo.at("/methods/0/shortMethod").stringValue()).isEqualTo("echo(Object)");
+        assertThat(client.get(query("/methods", "className", SERVICE)).json().get("methods"))
+                .extracting(method -> method.get("method").stringValue()).hasSizeGreaterThan(10).isSorted();
+        assertThat(client.get(query("/methods", "className", SERVICE, "methodName", "none")).body())
+                .isEqualTo("{\"methods\":[]}");
+        assertError(client.get("/methods"), 400, "INVALID_REQUEST");
+    }
+
+    @Test
+    void 単純名による表記が重複するときは正規の表記を返す() {
+        JsonNode methods = client.get(query("/methods", "className", SERVICE, "methodName", "same")).json()
+                .get("methods");
+        assertThat(methods).hasSize(2).allSatisfy(
+                method -> assertThat(method.get("shortMethod")).isEqualTo(method.get("method")));
+    }
+
+    @Test
+    void 監査ログに操作と結果を記録する(CapturedOutput output) {
+        invoke("add(long,long)", "[1,\n2]");
+        invoke("throwing", null);
+        client.put(stub("nothing"), "{\"script\":\"1\"}");
+        client.delete(stub("nothing"));
+        client.delete("/stubs");
+        client.post("/invocations", "{\"className\":\"x\\r\\nINVOKE class=fake\",\"method\":\"a\"}");
+        assertThat(output.getOut())
+                .contains("INVOKE class=" + SERVICE + " method=add(long,long) result=RETURNED from=127.0.0.1")
+                .contains("INVOKE class=" + SERVICE + " method=add(long,long) script=[1,\\u000a2]")
+                .contains("method=throwing result=THREW")
+                .contains("STUB_PUT class=" + SERVICE + " method=nothing result=OK")
+                .contains("STUB_REMOVE class=" + SERVICE + " method=nothing result=removed:1")
+                .contains("STUB_CLEAR class=- method=- result=removed:0")
+                .contains("class=x\\u000d\\u000aINVOKE class=fake method=a result=CLASS_NOT_FOUND");
+    }
+}

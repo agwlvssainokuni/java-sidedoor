@@ -26,3 +26,8 @@ tasks.jar {
         attributes("Automatic-Module-Name" to "cherry.sidedoor.core")
     }
 }
+
+tasks.test {
+    // Mockito のエージェントの読込みに伴う、クラスデータ共有の警告を抑止する。
+    jvmArgs("-Xshare:off")
+}
