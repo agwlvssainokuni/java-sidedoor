@@ -54,6 +54,10 @@
 - [x] JSpecify の `@NullMarked` を全モジュールへ広げ、NullAway で検査する
 - [x] ライセンスヘッダを Spotless で検査する(ビルドファイルにもヘッダを付ける)
 - [x] CI(GitHub Actions)で、3つの OS でのビルドと e2e を自動で実行する
+- [ ] 実際の構成のアプリへの組込みを、テスト専用のモジュール `integration` で確かめる
+  - [ ] Spring Security(既定の保護、CSRF、メソッドの認可)
+  - [ ] Spring Data JPA(リポジトリの呼出しとスタブ、エンティティ、トランザクション)
+  - [ ] DevTools(再起動用のクラスローダー、再起動の前後)
 
 ## 検証の記録
 
@@ -67,7 +71,3 @@
 | webconsole サーバ(JUnit) | 37 |
 | webconsole 画面(Vitest) | 58 |
 | e2e(Playwright、共有キーなし・あり) | 53 |
-
-## 残っている課題
-
-- [ ] Spring Security、Spring Data、DevTools を使う実際の対象アプリへの組込みの確認
