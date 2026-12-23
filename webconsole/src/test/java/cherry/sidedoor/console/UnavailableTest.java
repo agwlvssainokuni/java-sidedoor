@@ -32,7 +32,8 @@ class UnavailableTest {
     @DynamicPropertySource
     static void props(DynamicPropertyRegistry r) throws Exception {
         int closed;
-        try (var s = new java.net.ServerSocket(0)) {
+        // 127.0.0.1 で空いているポートを得る(全アドレスで得ると、127.0.0.1 では別のプロセスが使っていることがある)。
+        try (var s = new java.net.ServerSocket(0, 0, java.net.InetAddress.getLoopbackAddress())) {
             closed = s.getLocalPort();
         }
         int port = closed;
