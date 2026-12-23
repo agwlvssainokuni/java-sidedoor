@@ -112,7 +112,7 @@ class RelayController {
             // 利用者の認証失敗と区別する。共有キーの誤りのほか、対象アプリの Spring Security などが拒否したときもある。
             error(response, 502, "BACKEND_UNAUTHORIZED", isApiKeyError(backend.body())
                     ? "対象アプリが共有キーを受け付けませんでした。sidedoor.api.key を確認してください"
-                    : "対象アプリの認証が要求を拒否しました。対象アプリのセキュリティの設定で /sidedoor/** を許可してください");
+                    : "対象アプリの認証が要求を拒否しました。対象アプリのセキュリティの設定で /sidedoor/** を許可し、CSRF 保護の対象から外してください");
             return;
         }
         response.setStatus(backend.statusCode());
