@@ -1,0 +1,79 @@
+package cherry.sidedoor.invoke;
+
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.Arrays;
+import java.util.stream.Stream;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.aop.framework.Advised;
+import org.springframework.aop.framework.AopProxyUtils;
+import org.springframework.aop.support.AopUtils;
+
+/**
+ * リフレクションで呼び出すメソッドとオブジェクト。
+ *
+ * @param object 静的メソッドのときは null
+ */
+record InvocationTarget(Method method, @Nullable Object object) {
+
+    /**
+     * アスペクトが効くよう、できるだけプロキシに対して呼び出す。プロキシで横取りできないメソッド(private、final など)を
+     * プロキシに対して呼ぶと、初期化されていないフィールドを参照するため、内側の実体に対して呼び出す。
+     */
+    static InvocationTarget select(Method method, @Nullable Object bean) {
+        if (bean == null) {
+            return new InvocationTarget(method, null);
+        }
+        if (AopUtils.isCglibProxy(bean)) {
+            // CGLIB のプロキシのクラスは、横取りできるメソッドをすべてオーバーライドしている。総称型の親のメソッドは、
+            // 引数型が異なることがあるため、実装クラスでのメソッドにそろえて比べる。
+            Method specific = AopUtils.getMostSpecificMethod(method, bean.getClass());
+            boolean intercepted = !Modifier.isPrivate(method.getModifiers())
+                    && Stream.of(bean.getClass().getDeclaredMethods()).anyMatch(each -> isSameSignature(each, specific));
+            return new InvocationTarget(method, intercepted ? bean : unwrap(bean));
+        }
+        if (AopUtils.isJdkDynamicProxy(bean)) {
+            Method interfaceMethod = findInterfaceMethod(method, bean);
+            return interfaceMethod == null ? new InvocationTarget(method, unwrap(bean))
+                    : new InvocationTarget(interfaceMethod, bean);
+        }
+        return new InvocationTarget(method, bean);
+    }
+
+    /** JDK プロキシが実装するインタフェースから、対応するメソッドを探す。 */
+    private static @Nullable Method findInterfaceMethod(Method method, Object proxy) {
+        Class<?> targetClass = AopProxyUtils.ultimateTargetClass(proxy);
+        Method specific = AopUtils.getMostSpecificMethod(method, targetClass);
+        return Stream.of(proxy.getClass().getInterfaces())
+                .flatMap(type -> Stream.of(type.getMethods()))
+                .filter(each -> each.getName().equals(method.getName())
+                        && each.getParameterCount() == method.getParameterCount()
+                        && !Modifier.isStatic(each.getModifiers()))
+                .filter(each -> AopUtils.getMostSpecificMethod(each, targetClass).equals(specific))
+                .findFirst().orElse(null);
+    }
+
+    private static Object unwrap(Object proxy) {
+        Object current = proxy;
+        try {
+            while (current instanceof Advised advised) {
+                Object target = advised.getTargetSource().getTarget();
+                if (target == null) {
+                    break;
+                }
+                current = target;
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException("プロキシの実体を取得できません: " + proxy.getClass().getName(), e);
+        }
+        if (current == proxy) {
+            throw new IllegalStateException("プロキシの実体を取得できません: " + proxy.getClass().getName());
+        }
+        return current;
+    }
+
+    private static boolean isSameSignature(Method a, Method b) {
+        return a.getName().equals(b.getName()) && Arrays.equals(a.getParameterTypes(), b.getParameterTypes());
+    }
+}
