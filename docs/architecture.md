@@ -58,7 +58,7 @@ cli は Spring を使わないため、環境変数だけを読む。cli では�
 
 - GraalVM JavaScript を Polyglot API で評価する。評価ごとに新しいコンテキストを使い、状態を持ち越さない。`Engine` は共有する。
 - すべてのアクセスを許可し、`Java.type(...)` は対象アプリのクラスローダーで解決する。
-- 変数: `appctx`(`ApplicationContext`)、`args`(引数の配列。呼出しでは空)、`arg0`、`arg1`、…。
+- 変数: `appctx`(`ApplicationContext`)、`args`(引数の配列。呼出しでは空)、`arg0`、`arg1`、…。スタブでは、元の処理を呼ぶ関数 `proceed` も使える(§3.5)。
 - スクリプトの最後の式の値が結果になる。評価結果は次の規則で Java の値にする(入れ子にも適用する)。
 
 | JavaScript の値 | Java の値 |
@@ -105,6 +105,9 @@ cli は Spring を使わないため、環境変数だけを読む。cli では�
 - キーは「登録時に指定したクラス + 正規の表記のメソッド」。スレッドセーフに保持し、再起動で消える。
 - 横取り点では、呼出しの対象のクラスから、スーパークラス、インタフェース(プロキシが実装するものを含む)の順にたどり、最初に見つかった登録を使う。登録がなければ元の処理を行う。
 - スクリプトの値を戻り値型へ変換して返す。`void` のメソッドでは値を捨てる。変換できなければ実行時例外にする。`Optional` を返すメソッドでは、null や何も返さないスクリプトが「該当なし」(空の `Optional`)になる。`Java.type("java.util.Optional").empty()` とも書ける。
+- `proceed()` で元の処理を呼べる。元の引数のまま、同じスレッドで動き、その戻り値を返す。呼ばなくても、何度呼んでもよい。引数を渡すとスクリプトのエラーになる。元の処理の中で、ほかのスタブや同じスタブが動いてもよい。
+  - スクリプトの値が `proceed()` の返した値そのものなら、変換せずに返す。コレクションを写し直したり、遅延読込みを起こしたりしない。
+  - 元の処理が投げた例外は `catch (e)` で捕まえられる(`e instanceof Java.type("java.io.IOException")`、`e.getMessage()`)。捕まえないか、`throw e` で投げ直せば、同じ例外が呼出し元へ届く。
 - スクリプトが Java の例外を投げたら、その例外をそのまま呼出し元へ投げる。JavaScript のエラーは実行時例外にする。
 - メソッドの宣言にないチェック例外を投げると、Spring のプロキシが `UndeclaredThrowableException` に包む。
 - 実行内容を TRACE でログに出す。
@@ -209,6 +212,66 @@ Holder.setContext(context);
 | `@Order(Ordered.HIGHEST_PRECEDENCE)` | どちらも動かさずに値を返す | 同上 |
 
 スタブが投げた例外は、元のメソッドが投げた例外と同じに扱われる。実行時例外なら、呼出し元のトランザクションが取り消される。
+
+#### 更新を取り消して、同じリクエストを何度でも実行する
+
+脆弱性診断のように同じ更新を繰り返すと、2回目から重複キーなどで失敗することがある。次のスタブは、元の処理を最後まで動かし、データベースの更新だけを取り消す。
+
+```javascript
+const tx = Java.type('org.springframework.transaction.interceptor.TransactionAspectSupport').currentTransactionStatus()
+const result = proceed()
+tx.flush()            // JPA で、まだ送っていない SQL を送る
+tx.setRollbackOnly()  // 更新だけを取り消す
+result
+```
+
+- **最も外側の `@Transactional` のメソッドに登録する。** 外側に別のトランザクションがあると、その全体が取り消され、外側を確定するときに `UnexpectedRollbackException` になる。
+- `const tx = …` は `proceed()` より先に書く。スタブがトランザクションの外で動いていれば、元の処理を動かす前に `NoTransactionException` で止まる。後に書くと、更新が確定してから止まる。
+- `tx.flush()` を書かないと、JPA では SQL を送らないまま取り消すことがあり、重複キーなどのエラーも起きない。
+- `StubAspect` に `@Order` がないとき(スタブがトランザクションの中で動くとき)の書き方である。`HIGHEST_PRECEDENCE` ではトランザクションの外で動くので、代わりに、次のように外側のトランザクションを作る。
+
+```javascript
+const manager = appctx.getBean(Java.type('org.springframework.transaction.PlatformTransactionManager').class)
+const Template = Java.type('org.springframework.transaction.support.TransactionTemplate')
+new Template(manager).execute(tx => {
+    const result = proceed()
+    tx.flush()
+    tx.setRollbackOnly()
+    return result
+})
+```
+
+更新そのものが失敗するとき(すでにあるキーの登録など)は、例外を捕まえて代わりの値を返せば、成功とみなせる。登録する場所は同じで、更新の取消しも要る。取り消さなければ、確定に失敗する。
+
+```javascript
+const tx = Java.type('org.springframework.transaction.interceptor.TransactionAspectSupport').currentTransactionStatus()
+let result
+try {
+    result = proceed()
+    tx.flush()
+} catch (e) {
+    if (!(e instanceof Java.type('org.springframework.dao.DataIntegrityViolationException'))) throw e
+    result = {id: 0, name: arg0}   // 代わりの戻り値
+}
+tx.setRollbackOnly()
+result
+```
+
+例外を捕まえるスタブを内側のメソッドに登録し、外側のトランザクションを確定させたいときは、次の制約がある。
+
+- Spring Data のリポジトリでは確定できない。例外を捕まえても、リポジトリ自身のトランザクション処理が取消しの印を付けているので、`UnexpectedRollbackException` になる。また、`save` の中ではまだ SQL が送られていないことがあり、そのときの例外は、捕まえられずに外側の確定で起きる。
+- `JdbcTemplate` を使う DAO のように、自身のトランザクションを持たないものなら確定できる(H2 で確かめた)。
+
+ほかの限界は次のとおり。
+
+- 採番(シーケンス)は戻らない。更新は、後のリクエストからは見えない。
+- 取り消すと、エンティティは `EntityManager` から切り離される。`spring.jpa.open-in-view` に頼って、トランザクションの後で遅延読込みをするアプリでは、`LazyInitializationException` になる。
+
+次は、`integration` では確かめていない一般的な事実である。
+
+- 別のトランザクション(`REQUIRES_NEW`、別のスレッド、別のデータベース)の更新と、メールの送信や外部の API の呼出しなど、データベースの外への作用は戻らない。確定した後に動く処理(`@TransactionalEventListener` の既定など)は動かない。
+- JDBC や既定の設定の MyBatis では、SQL をその場で送るので、`tx.flush()` は要らない(書いても何も起きない)。
+- PostgreSQL などは、SQL のエラーの後に同じトランザクションを続けられない。DAO で例外を捕まえても、その後の SQL は失敗する。
 
 #### DevTools
 

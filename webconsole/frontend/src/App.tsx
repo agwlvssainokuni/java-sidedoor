@@ -386,8 +386,12 @@ export function App() {
                 label="戻り値のスクリプト"
                 doc={stubDoc}
                 onChange={typeStub}
-                placeholder="例: 9999  (最後の式の値が戻り値になります)"
+                placeholder="例: 9999"
               />
+              <div className="hint">
+                最後の式の値が戻り値になります。元の引数は <span className="mono">arg0</span>、
+                <span className="mono">arg1</span>…、元の処理は <span className="mono">proceed()</span> で使えます。
+              </div>
               <div className="actions bar">
                 <Button
                   className="primary"

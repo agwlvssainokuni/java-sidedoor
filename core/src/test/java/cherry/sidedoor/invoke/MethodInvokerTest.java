@@ -303,6 +303,11 @@ class MethodInvokerTest {
     }
 
     @Test
+    void 引数のスクリプトではproceedを使えない() {
+        assertThat(call("echo", "typeof proceed")).isEqualTo("undefined");
+    }
+
+    @Test
     void 値がなければ引数なしになる() {
         for (String script : new String[] { null, "", " \n", "undefined", "// コメント", "[]" }) {
             assertThat(call("nothing", script)).isNull();

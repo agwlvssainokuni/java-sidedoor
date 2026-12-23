@@ -22,6 +22,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import org.graalvm.polyglot.Context;
@@ -46,6 +47,21 @@ final class ScriptValues {
         return value.isNull() && !value.isHostObject() && value.toString().equals("undefined");
     }
 
+    /**
+     * スクリプトの中で区別できない、同じ値か。オブジェクトは、中身が等しくても、同一でなければ違うものとする。数値や文字列には
+     * 同一性がないので、値で比べる。
+     */
+    boolean isSame(Value value, Value other) {
+        if (isScalar(value) && isScalar(other)) {
+            return Objects.equals(toJava(value), toJava(other));
+        }
+        return value.equals(other);
+    }
+
+    private static boolean isScalar(Value value) {
+        return !value.isHostObject() && (value.isBoolean() || value.isString() || value.isNumber());
+    }
+
     @Nullable Object toJava(Value value) {
         return toJava(value, new HashSet<>());
     }
@@ -59,7 +75,11 @@ final class ScriptValues {
             return value.asHostObject();
         }
         if (value.isProxyObject()) {
-            return value.asProxyObject();
+            Object proxy = value.asProxyObject();
+            if (proxy instanceof ProceedFunction) {
+                throw new ScriptException("proceed は関数なので、値にできません。proceed() と書いて呼び出してください", null);
+            }
+            return proxy;
         }
         if (value.isBoolean()) {
             return value.asBoolean();
