@@ -53,7 +53,7 @@
 
 - [x] JSpecify の `@NullMarked` を全モジュールへ広げ、NullAway で検査する
 - [x] ライセンスヘッダを Spotless で検査する(ビルドファイルにもヘッダを付ける)
-- [ ] CI(GitHub Actions)で、3つの OS でのビルドと e2e を自動で実行する
+- [x] CI(GitHub Actions)で、3つの OS でのビルドと e2e を自動で実行する
 
 ## 検証の記録
 
