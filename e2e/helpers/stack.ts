@@ -91,7 +91,9 @@ async function waitReady(p: Proc, url: string) {
 
 async function startJar(name: 'demo' | 'console', port: number, cwd: string, env: Record<string, string>, args: string[]) {
   const jar = path.join(jarDir(), `${name}.jar`)
-  const child = spawn('java', ['-jar', jar, `--server.port=${port}`, ...args], {
+  // freePort で調べたのと同じ 127.0.0.1 だけで待ち受けさせる。全アドレスで待ち受けると、起動までに別のプロセスが
+  // 127.0.0.1 の同じポートを使い始めても起動でき、要求がそのプロセスに届いてしまう。
+  const child = spawn('java', ['-jar', jar, '--server.address=127.0.0.1', `--server.port=${port}`, ...args], {
     cwd,
     env: baseEnv(env),
     stdio: ['ignore', 'pipe', 'pipe'],
