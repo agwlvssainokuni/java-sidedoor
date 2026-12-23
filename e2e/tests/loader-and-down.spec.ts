@@ -14,9 +14,7 @@ test.describe('起動時ロード', () => {
   })
 
   test('起動直後から 9999 が返る', async () => {
-    // 一括登録は HTTP の受付開始より後(ApplicationRunner)に行われるため、完了までは待つ(製品の挙動として報告)。
-    const count = async () => (await (await stack.demoFetch('/sidedoor/v1/stubs')).json()).stubs.length
-    await expect.poll(count, { intervals: [100] }).toBe(3)
+    // 一括登録は HTTP の受付開始より前に終わっているため、待たずに確かめる。
     expect(await (await stack.demoFetch(STUBBED1_URL)).text()).toBe('9999')
   })
 })
