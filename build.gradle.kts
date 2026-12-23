@@ -36,6 +36,6 @@ subprojects {
         useJUnitPlatform()
         // GraalVM のインタプリタ実行の警告を抑止する。
         systemProperty("polyglot.engine.WarnInterpreterOnly", "false")
-        jvmArgs("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow", "-XX:+EnableDynamicAgentLoading")
+        jvmArgs("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow", "-XX:+EnableDynamicAgentLoading", "-Xshare:off")
     }
 }

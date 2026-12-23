@@ -20,9 +20,16 @@ tasks.jar {
 // ---- 画面(frontend)のビルド ----
 // 成果物は frontend/dist に出し、jar の static/ に取り込む。ソースの src/main/resources/static には何も生成しない。
 val frontendDir = layout.projectDirectory.dir("frontend")
-val npm = if (System.getProperty("os.name").lowercase().contains("windows")) "npm.cmd" else "npm"
+val npmName = if (System.getProperty("os.name").lowercase().contains("windows")) "npm.cmd" else "npm"
 
-val npmCi by tasks.registering(Exec::class) {
+// コマンド名だけを渡すと、再利用された Gradle デーモンが起動したときの PATH(IDE から起動した場合など)で
+// 探されて見つからないことがある。ビルドを実行した環境の PATH から絶対パスを求める。
+val npm = providers.environmentVariable("PATH").map { path ->
+    path.split(File.pathSeparator).filter { it.isNotEmpty() }.map { File(it, npmName) }
+        .firstOrNull { it.canExecute() }?.absolutePath ?: npmName
+}.getOrElse(npmName)
+
+val npmCi = tasks.register<Exec>("npmCi") {
     description = "frontend の依存を package-lock.json どおりに導入する。"
     workingDir = frontendDir.asFile
     commandLine(npm, "ci", "--no-audit", "--no-fund")
@@ -40,7 +47,7 @@ val frontendSources = files(
     frontendDir.file("vite.config.ts"),
 )
 
-val buildFrontend by tasks.registering(Exec::class) {
+val buildFrontend = tasks.register<Exec>("buildFrontend") {
     description = "frontend を型検査して Vite でビルドする。"
     dependsOn(npmCi)
     workingDir = frontendDir.asFile
@@ -49,7 +56,7 @@ val buildFrontend by tasks.registering(Exec::class) {
     outputs.dir(frontendDir.dir("dist"))
 }
 
-val testFrontend by tasks.registering(Exec::class) {
+val testFrontend = tasks.register<Exec>("testFrontend") {
     description = "frontend のテスト(Vitest)を実行する。"
     dependsOn(npmCi)
     workingDir = frontendDir.asFile
