@@ -1,10 +1,12 @@
 package cherry.sidedoor.cli;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -26,10 +28,13 @@ record ScriptFile(Path path, String className, String method) {
     static List<ScriptFile> collect(List<Path> dirs) throws IOException {
         List<ScriptFile> result = new ArrayList<>();
         for (Path dir : dirs) {
-            try (Stream<Path> walk = Files.walk(dir)) {
+            // リンクはたどる。循環などで走査できなければ UncheckedIOException になる
+            try (Stream<Path> walk = Files.walk(dir, FileVisitOption.FOLLOW_LINKS)) {
                 walk.filter(p -> p.getFileName().toString().endsWith(SUFFIX) && Files.isRegularFile(p))
                         .sorted()
                         .forEach(p -> result.add(of(p)));
+            } catch (UncheckedIOException e) {
+                throw e.getCause();
             }
         }
         return result;

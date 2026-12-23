@@ -5,6 +5,8 @@ import java.io.FileOutputStream;
 import java.io.OutputStreamWriter;
 import java.io.PrintStream;
 import java.io.PrintWriter;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.function.Function;
 
@@ -30,9 +32,14 @@ public final class SidedoorCli {
             description = "Basic 認証(Web コンソールやリバースプロキシを経由するとき)")
     String basicAuth;
 
+    /** 複数の階層に書かれた --header をすべて残す(階層ごとに値が置き換わらないよう setter で貯める)。 */
+    final List<String> headers = new java.util.ArrayList<>();
+
     @Option(names = "--header", paramLabel = "\"NAME: VALUE\"", scope = ScopeType.INHERIT,
             description = "追加のヘッダ(複数指定可)")
-    List<String> headers;
+    void addHeader(String header) {
+        headers.add(header);
+    }
 
     @Option(names = "--format", paramLabel = "text|json", scope = ScopeType.INHERIT,
             description = "出力形式(既定: text)")
@@ -86,6 +93,8 @@ public final class SidedoorCli {
     static int run(String[] args, Function<String, String> env, PrintStream out, PrintStream err) {
         SidedoorCli root = new SidedoorCli(env, out, err);
         CommandLine cmd = new CommandLine(root);
+        // 階層をまたいで同じオプションを書いたときは、後のものを優先する
+        cmd.setOverwrittenOptionsAllowed(true);
         cmd.setOut(new PrintWriter(new OutputStreamWriter(out, out.charset()), true));
         cmd.setErr(new PrintWriter(new OutputStreamWriter(err, err.charset()), true));
         cmd.setParameterExceptionHandler((ex, a) -> {
@@ -105,9 +114,14 @@ public final class SidedoorCli {
         }
     }
 
+    /** 日本語を表せない文字コード(LC_ALL=C など)のときだけ UTF-8 にする。 */
+    static Charset textCharset(Charset c) {
+        return c.newEncoder().canEncode("日本語") ? c : StandardCharsets.UTF_8;
+    }
+
     public static void main(String[] args) {
-        PrintStream out = new PrintStream(new FileOutputStream(FileDescriptor.out), false, System.out.charset());
-        PrintStream err = new PrintStream(new FileOutputStream(FileDescriptor.err), false, System.err.charset());
+        PrintStream out = new PrintStream(new FileOutputStream(FileDescriptor.out), false, textCharset(System.out.charset()));
+        PrintStream err = new PrintStream(new FileOutputStream(FileDescriptor.err), false, textCharset(System.err.charset()));
         int code;
         try {
             code = run(args, System::getenv, out, err);

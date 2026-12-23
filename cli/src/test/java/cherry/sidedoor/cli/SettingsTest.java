@@ -56,10 +56,28 @@ class SettingsTest {
 
     @Test
     void 不正なheaderは引数エラーで値を出さない() {
-        for (String bad : List.of("novalue", ": v", "Host: x", "Bad Name: v", "X-A: a\nb")) {
+        for (String bad : List.of("Authorization Bearer SECRET", ": SECRET", "Host: SECRET", "Bad Name: SECRET",
+                "X-A: SECRET\nb", "X-A: SECRETé")) {
             assertThatThrownBy(() -> resolve(null, null, List.of(bad), Map.of()))
-                    .as(bad).isInstanceOf(IllegalArgumentException.class);
+                    .as(bad).isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageNotContaining("SECRET");
         }
+    }
+
+    @Test
+    void ascii印字可能文字以外の値は引数エラー() {
+        assertThatThrownBy(() -> resolve(null, null, List.of("X-A: ké"), Map.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> resolve(null, null, null, Map.of("SIDEDOOR_API_KEY", "ké")))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageNotContaining("ké");
+        assertThat(resolve(null, null, List.of("X-A: a\tb c"), Map.of()).headers()).hasSize(1);
+    }
+
+    @Test
+    void 範囲外のポートは引数エラー() {
+        assertThatThrownBy(() -> resolve("http://h:99999", null, null, Map.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(resolve("http://h:65535", null, null, Map.of()).baseUrl()).isEqualTo("http://h:65535");
     }
 
     @Test

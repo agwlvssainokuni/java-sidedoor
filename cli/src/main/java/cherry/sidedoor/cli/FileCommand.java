@@ -46,8 +46,8 @@ abstract class FileCommand extends BaseCommand {
         List<ScriptFile> files;
         try {
             files = ScriptFile.collect(dirs);
-        } catch (IOException | java.io.UncheckedIOException e) {
-            throw new IllegalStateException("ディレクトリを走査できません: " + e.getMessage(), e);
+        } catch (IOException e) {
+            throw new IllegalStateException("ディレクトリを走査できません: " + e, e);
         }
 
         List<Result> results = new ArrayList<>();

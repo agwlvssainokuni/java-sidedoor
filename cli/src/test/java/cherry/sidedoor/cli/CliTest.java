@@ -166,7 +166,7 @@ class CliTest {
         try (FakeServer s = new FakeServer(r -> new FakeServer.Res(502, "text/html", "<html>Bad Gateway</html>", Map.of()))) {
             Run r = run("invoke", tmp.toString(), "--url", s.url());
             assertThat(r.code()).isEqualTo(1);
-            assertThat(r.out()).contains("HTTP 502").contains("JSON ではありません").contains("Bad Gateway");
+            assertThat(r.out()).contains("HTTP 502").contains("JSON オブジェクトではありません").contains("Bad Gateway");
             Run j = run("invoke", tmp.toString(), "--url", s.url(), "--format", "json");
             JsonNode res = j.json().get("results").get(0);
             assertThat(res.get("ok").asBoolean()).isFalse();
@@ -337,5 +337,86 @@ class CliTest {
         } finally {
             locked.resolve("sub").toFile().setReadable(true);
         }
+    }
+
+    @Test
+    void シンボリックリンクのDIRと下位ディレクトリをたどる() throws Exception {
+        Path real = tmp.resolve("real");
+        script("real/a.Svc/m.js", "1");
+        Path link = tmp.resolve("link");
+        Files.createSymbolicLink(link, real);
+        Path root = tmp.resolve("root");
+        Files.createDirectories(root);
+        Files.createSymbolicLink(root.resolve("a.Other"), real.resolve("a.Svc"));
+        try (FakeServer s = new FakeServer(r -> ok(RETURNED))) {
+            assertThat(run("invoke", link.toString(), "--url", s.url()).out()).contains("total=1 ok=1");
+            Run r = run("invoke", root.toString(), "--url", s.url());
+            assertThat(r.out()).contains("total=1 ok=1");
+            assertThat(Json.MAPPER.readTree(s.requests.get(1).body()).get("className").asString()).isEqualTo("a.Other");
+        }
+    }
+
+    @Test
+    void 循環リンクはapiを呼ばず短いメッセージで終了コード1() throws Exception {
+        script("d/a.Svc/m.js", "1");
+        Files.createSymbolicLink(tmp.resolve("d/a.Svc/loop"), tmp.resolve("d"));
+        try (FakeServer s = new FakeServer(r -> ok(RETURNED))) {
+            Run r = run("invoke", tmp.resolve("d").toString(), "--url", s.url());
+            assertThat(r.code()).isEqualTo(1);
+            assertThat(r.err()).startsWith("エラー: ").doesNotContain("\tat ");
+            assertThat(s.requests).isEmpty();
+        }
+    }
+
+    @Test
+    void headerを複数の階層に書いてもすべて送る_他のオプションは後が優先() throws Exception {
+        script("a.Svc/m.js", "1");
+        try (FakeServer s = new FakeServer(r -> ok(RETURNED))) {
+            Run r = run("--header", "X-A: 1", "--format", "text", "invoke", "--header", "X-B: 2", tmp.toString(),
+                    "--header", "X-A: 3", "--url", "http://127.0.0.1:1", "--url", s.url(), "--format", "json");
+            assertThat(r.code()).isZero();
+            assertThat(r.out().strip()).startsWith("{");
+            FakeServer.Req req = s.requests.get(0);
+            assertThat(req.headers().get("X-a")).containsExactly("1", "3");
+            assertThat(req.header("X-b")).isEqualTo("2");
+        }
+    }
+
+    @Test
+    void 本文が空やjsonでない応答はステータス付きのerrorを出す() throws Exception {
+        for (String body : new String[] { "", "null", "[1]" }) {
+            try (FakeServer s = new FakeServer(r -> FakeServer.Res.json(200, body))) {
+                Run l = run("stub", "list", "--url", s.url(), "--format", "json");
+                assertThat(l.code()).as(body).isEqualTo(1);
+                assertThat(l.json().get("error").asString()).as(body).contains("HTTP 200");
+                script("a.Svc/m.js", "1");
+                Run i = run("invoke", tmp.toString(), "--url", s.url(), "--format", "json");
+                assertThat(i.json().get("results").get(0).get("error").asString()).as(body).contains("HTTP 200");
+            }
+        }
+    }
+
+    @Test
+    void 範囲外のポートは引数エラー() {
+        assertThat(run("stub", "list", "--url", "http://127.0.0.1:99999").code()).isEqualTo(2);
+    }
+
+    @Test
+    void 桁数の多い数値も読める() throws Exception {
+        script("a.Svc/m.js", "1");
+        String big = "1".repeat(3000);
+        try (FakeServer s = new FakeServer(r -> ok("{\"outcome\":\"RETURNED\",\"value\":" + big + ",\"text\":\"x\"}"))) {
+            Run r = run("invoke", tmp.toString(), "--url", s.url(), "--format", "json");
+            assertThat(r.code()).isZero();
+            assertThat(r.out()).contains(big);
+        }
+    }
+
+    @Test
+    void 日本語を表せない文字コードならutf8にする() {
+        assertThat(SidedoorCli.textCharset(StandardCharsets.US_ASCII)).isEqualTo(StandardCharsets.UTF_8);
+        assertThat(SidedoorCli.textCharset(java.nio.charset.Charset.forName("windows-31j")))
+                .isEqualTo(java.nio.charset.Charset.forName("windows-31j"));
+        assertThat(SidedoorCli.textCharset(StandardCharsets.UTF_8)).isEqualTo(StandardCharsets.UTF_8);
     }
 }

@@ -56,11 +56,11 @@ record Settings(String baseUrl, List<Header> headers, boolean json) {
             for (String raw : rawHeaders) {
                 int colon = raw.indexOf(':');
                 if (colon < 0) {
-                    throw new IllegalArgumentException("--header は \"NAME: VALUE\" の形で指定してください: " + raw);
+                    throw new IllegalArgumentException("--header は \"NAME: VALUE\" の形で指定してください");
                 }
                 String name = raw.substring(0, colon).strip();
                 if (name.isEmpty()) {
-                    throw new IllegalArgumentException("--header のヘッダ名が空です: " + raw);
+                    throw new IllegalArgumentException("--header のヘッダ名が空です");
                 }
                 headers.add(checked(name, raw.substring(colon + 1).strip(), "--header"));
             }
@@ -100,6 +100,9 @@ record Settings(String baseUrl, List<Header> headers, boolean json) {
         if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
             throw new IllegalArgumentException("URL にクエリやフラグメントは書けません: " + s);
         }
+        if (uri.getPort() > 65535) {
+            throw new IllegalArgumentException("URL のポートが範囲外です: " + s);
+        }
         String path = uri.getRawPath() == null ? "" : uri.getRawPath();
         int end = path.length();
         while (end > 0 && path.charAt(end - 1) == '/') {
@@ -110,6 +113,10 @@ record Settings(String baseUrl, List<Header> headers, boolean json) {
 
     /** HttpClient が受け付けない名前・値(Host など)を、送る前に引数エラーにする。値は出力しない。 */
     private static Header checked(String name, String value, String origin) {
+        // 印字可能な ASCII(とタブ)だけを認める。それ以外は送信時に別の文字へ化ける
+        if (!value.chars().allMatch(c -> c == '\t' || (c >= 0x20 && c < 0x7f))) {
+            throw new IllegalArgumentException(origin + " のヘッダ \"" + name + "\" の値に ASCII の印字可能文字以外が含まれます");
+        }
         try {
             HttpRequest.newBuilder(URI.create("http://localhost/")).header(name, value);
         } catch (IllegalArgumentException e) {

@@ -71,15 +71,21 @@ final class Api implements AutoCloseable {
             String location = res.headers().firstValue("Location").map(l -> " (Location: " + l + ")").orElse("");
             return new Reply(status, null, "HTTP " + status + ": リダイレクトは追いません" + location);
         }
+        JsonNode node = null;
         try {
-            return new Reply(status, Json.MAPPER.readTree(res.body()), null);
+            node = Json.MAPPER.readTree(res.body());
         } catch (JacksonException e) {
-            String text = new String(res.body(), StandardCharsets.UTF_8).replaceAll("\\s+", " ").strip();
-            if (text.length() > 200) {
-                text = text.substring(0, 200) + "...";
-            }
-            return new Reply(status, null, "HTTP " + status + ": 応答が JSON ではありません: " + text);
+            // 下で説明を作る
         }
+        if (node != null && node.isObject()) {
+            return new Reply(status, node, null);
+        }
+        String text = new String(res.body(), StandardCharsets.UTF_8).replaceAll("\\s+", " ").strip();
+        if (text.length() > 200) {
+            text = text.substring(0, 200) + "...";
+        }
+        String what = text.isEmpty() ? "応答本文が空です" : "応答が JSON オブジェクトではありません: " + text;
+        return new Reply(status, null, "HTTP " + status + ": " + what);
     }
 
     private boolean hasHeader(String name) {
