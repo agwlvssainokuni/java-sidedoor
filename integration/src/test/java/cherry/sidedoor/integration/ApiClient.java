@@ -16,8 +16,6 @@
 
 package cherry.sidedoor.integration;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -26,10 +24,15 @@ import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.jspecify.annotations.Nullable;
 
@@ -42,6 +45,9 @@ final class ApiClient {
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
     private static final HttpClient CLIENT = HttpClient.newHttpClient();
+
+    /** 対象アプリが応答しなくなっても、テストが止まったままにならないようにする。 */
+    private static final Duration TIMEOUT = Duration.ofMinutes(1);
 
     private final String baseUrl;
 
@@ -114,11 +120,17 @@ final class ApiClient {
         for (int i = 0; i < all.size(); i += 2) {
             request.setHeader(all.get(i), all.get(i + 1));
         }
+        CompletableFuture<HttpResponse<String>> future = CLIENT.sendAsync(request.build(),
+                BodyHandlers.ofString(StandardCharsets.UTF_8));
         try {
-            HttpResponse<String> response = CLIENT.send(request.build(), BodyHandlers.ofString(StandardCharsets.UTF_8));
+            // HttpRequest の timeout は応答のヘッダを受け取るまでしか効かないので、全体に期限をかける。
+            HttpResponse<String> response = future.get(TIMEOUT.toSeconds(), TimeUnit.SECONDS);
             return new Response(response.statusCode(), response.headers().map(), response.body());
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
+        } catch (TimeoutException e) {
+            future.cancel(true);
+            throw new AssertionError("応答がありません: " + method + " " + baseUrl + path, e);
+        } catch (ExecutionException e) {
+            throw new IllegalStateException("要求に失敗しました: " + method + " " + baseUrl + path, e.getCause());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
