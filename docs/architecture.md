@@ -218,16 +218,17 @@ Holder.setContext(context);
 脆弱性診断のように同じ更新を繰り返すと、2回目から重複キーなどで失敗することがある。次のスタブは、元の処理を最後まで動かし、データベースの更新だけを取り消す。
 
 ```javascript
-const result = proceed()
 const tx = Java.type('org.springframework.transaction.interceptor.TransactionAspectSupport').currentTransactionStatus()
+const result = proceed()
 tx.flush()            // JPA で、まだ送っていない SQL を送る
 tx.setRollbackOnly()  // 更新だけを取り消す
 result
 ```
 
 - **最も外側の `@Transactional` のメソッドに登録する。** 外側に別のトランザクションがあると、その全体が取り消され、外側を確定するときに `UnexpectedRollbackException` になる。
+- `const tx = …` は `proceed()` より先に書く。スタブがトランザクションの外で動いていれば、元の処理を動かす前に `NoTransactionException` で止まる。後に書くと、更新が確定してから止まる。
 - `tx.flush()` を書かないと、JPA では SQL を送らないまま取り消すことがあり、重複キーなどのエラーも起きない。
-- `StubAspect` に `@Order` がないとき(スタブがトランザクションの中で動くとき)の書き方である。`HIGHEST_PRECEDENCE` では、**更新が確定した後に** `NoTransactionException` になる。`const tx = …` の行を先頭に置けば、元の処理を動かす前に止まる。この構成では、代わりに外側のトランザクションを作る。
+- `StubAspect` に `@Order` がないとき(スタブがトランザクションの中で動くとき)の書き方である。`HIGHEST_PRECEDENCE` ではトランザクションの外で動くので、代わりに、次のように外側のトランザクションを作る。
 
 ```javascript
 const manager = appctx.getBean(Java.type('org.springframework.transaction.PlatformTransactionManager').class)

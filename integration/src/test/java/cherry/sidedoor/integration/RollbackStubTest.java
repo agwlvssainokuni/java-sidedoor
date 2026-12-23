@@ -63,7 +63,8 @@ class RollbackStubTest {
             """;
 
     /** 文書に示した、更新を取り消す書き方。 */
-    private static final String ROLLBACK = "const result = proceed()\n" + CURRENT_STATUS + """
+    private static final String ROLLBACK = CURRENT_STATUS + """
+            const result = proceed()
             tx.flush()
             tx.setRollbackOnly()
             result
@@ -252,18 +253,17 @@ class RollbackStubTest {
         private static final String NO_TRANSACTION = "org.springframework.transaction.NoTransactionException";
 
         @Test
-        void 更新が確定した後に例外になる() {
+        void 元の処理を動かす前に例外になる() {
             client.putStub(CustomerService.class, "register", ROLLBACK);
             assertThat(thrown(client.invoke(CustomerService.class, "register", "['bob']"))).isEqualTo(NO_TRANSACTION);
-            assertThat(customers.findByName("bob")).isPresent();
+            assertThat(customers.findByName("bob")).isEmpty();
         }
 
         @Test
-        void トランザクションの状態を先に得れば元の処理の前に例外になる() {
-            client.putStub(CustomerService.class, "register",
-                    CURRENT_STATUS + ROLLBACK.replace(CURRENT_STATUS, ""));
+        void トランザクションの状態を元の処理の後に得ると更新が確定してから例外になる() {
+            client.putStub(CustomerService.class, "register", "proceed()\n" + CURRENT_STATUS);
             assertThat(thrown(client.invoke(CustomerService.class, "register", "['bob']"))).isEqualTo(NO_TRANSACTION);
-            assertThat(customers.findByName("bob")).isEmpty();
+            assertThat(customers.findByName("bob")).isPresent();
         }
 
         @Test
