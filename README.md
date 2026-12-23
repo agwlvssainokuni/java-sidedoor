@@ -1,5 +1,7 @@
 # java-sidedoor
 
+[![CI](https://github.com/agwlvssainokuni/java-sidedoor/actions/workflows/ci.yml/badge.svg)](https://github.com/agwlvssainokuni/java-sidedoor/actions/workflows/ci.yml)
+
 稼働中の Spring Boot アプリケーションの内部へ勝手口(side door)から入り、Bean のメソッドを直接呼んだり、メソッドの戻り値をスクリプトで差し替えたりする、開発・テスト支援ツールです。
 
 > **本番環境には組み込まないでください。** 接続できる人は、だれでも任意のメソッドとスクリプトを実行できます。
