@@ -22,7 +22,11 @@
 
 - 候補は、指定したクラスで宣言したメソッドと、継承した private 以外のメソッド(`Object` のものを除く)。オーバーライドされたもの、コンパイラが生成したもの(bridge、synthetic)は除く。
 - 該当なしは `METHOD_NOT_FOUND`、複数該当は `METHOD_AMBIGUOUS`(`candidates` に候補を返す)。
-- 総称型の引数は、消去した型で表す。例えば Spring Data のリポジトリの `findById(ID)` は `findById(java.lang.Object)` となる。
+- 総称型の引数は、消去した型でも、指定したクラスで型変数を解決した実際の型でも指定できる。例えば `ProductRepository extends JpaRepository<Product, Long>` では、`findById(Object)` でも `findById(Long)` でもよく、`save(Object)` でも `save(Product)` でもよい。
+  - まず消去した型で照合し、1つも一致しないときだけ実際の型で照合する。つまり消去した型の一致が優先される。実際の型で複数該当すれば `METHOD_AMBIGUOUS` となる。
+  - 照合は引数の並び全体で行う。`both(T,T)` に対する `both(Object,Long)` のように、消去した型と実際の型を混ぜた指定は認めない。
+  - 型変数は指定したクラスだけで解決し、Bean の実際のクラスは使わない。`CrudRepository` を指定した `findById(Long)` は `METHOD_NOT_FOUND` となる。解決できない型変数は消去した型と同じになる。
+  - 正規の表記、`/methods` の `method`・`shortMethod`、スタブのキー、応答の `method` は、消去した型のままである(`findById(java.lang.Object)`)。実際の型では別々のメソッドの表記が同じになりうるためで、`findById(Long)` で登録したスタブも `findById(Object)` や `findById` で取得・解除できる。
 - 応答の `method` は、引数型を `Class#getTypeName` で表した**正規の表記**(例 `toBeInvoked6(int,int)`、`find(java.lang.String[])`)とする。
 
 ### エラー
