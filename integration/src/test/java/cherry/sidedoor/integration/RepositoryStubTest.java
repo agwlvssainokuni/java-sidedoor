@@ -58,6 +58,28 @@ class RepositoryStubTest extends AppTest {
         assertThat(products.findById(5L)).get().extracting(Product::getId, Product::getName).containsExactly(5L, "stub");
     }
 
+    /** 実際の型で登録しても、キーも応答の method も消去した型の表記になるので、どちらの指定でも取得・解除できる。 */
+    @Test
+    void 総称型のメソッドを実際の型で登録する() {
+        long apple = products.require("A1").getId();
+        ApiClient.Response put = client.putStub(ProductRepository.class, "findById(Long)", "({id: arg0, name: 'stub'})");
+        assertThat(put.status()).isEqualTo(200);
+        assertThat(put.text("/method")).isEqualTo("findById(java.lang.Object)");
+        assertThat(products.findById(5L)).get().extracting(Product::getName).isEqualTo("stub");
+
+        for (String method : List.of("findById(Object)", "findById", "findById(Long)")) {
+            ApiClient.Response get = client.get(ApiClient.query("/sidedoor/v1/stub", "className",
+                    ProductRepository.class.getName(), "method", method));
+            assertThat(get.status()).as(method).isEqualTo(200);
+            assertThat(get.text("/method")).isEqualTo("findById(java.lang.Object)");
+        }
+
+        ApiClient.Response delete = client.send("DELETE", ApiClient.query("/sidedoor/v1/stub", "className",
+                ProductRepository.class.getName(), "method", "findById(Object)"), null);
+        assertThat(delete.json().get("removed").intValue()).isEqualTo(1);
+        assertThat(products.findById(apple)).get().extracting(Product::getName).isEqualTo("apple");
+    }
+
     /** null は変換しないので、Optional を返すメソッドの null は、空の Optional ではなく null になる。 */
     @Test
     void 該当なしは空のOptionalで表す() {

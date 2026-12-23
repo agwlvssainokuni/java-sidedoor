@@ -102,9 +102,13 @@ public final class MethodResolver {
         List<String> parameterTypes = matcher.group("list") == null ? null
                 : matcher.group("types") == null ? List.of() : List.of(matcher.group("types").split(","));
 
-        List<Method> matched = candidates(type).stream()
-                .filter(method -> method.getName().equals(name))
-                .filter(method -> parameterTypes == null || matches(method.getParameterTypes(), parameterTypes))
+        List<Method> candidates = candidates(type).stream().filter(method -> method.getName().equals(name)).toList();
+        List<Method> erased = candidates.stream()
+                .filter(method -> parameterTypes == null || matches(List.of(method.getParameterTypes()), parameterTypes))
+                .toList();
+        // 消去した型で1つも一致しないときだけ、指定されたクラスで解決した実際の型で照合する。
+        List<Method> matched = parameterTypes == null || !erased.isEmpty() ? erased : candidates.stream()
+                .filter(method -> matches(resolvedSignature(method, type).parameterTypes(), parameterTypes))
                 .toList();
         if (matched.size() == 1) {
             return matched.getFirst();
@@ -120,9 +124,9 @@ public final class MethodResolver {
                         matched.stream().map(MethodNotation::canonical).toList()));
     }
 
-    private static boolean matches(Class<?>[] types, List<String> names) {
-        return types.length == names.size() && IntStream.range(0, types.length)
-                .allMatch(i -> matches(types[i], names.get(i)));
+    private static boolean matches(List<Class<?>> types, List<String> names) {
+        return types.size() == names.size() && IntStream.range(0, types.size())
+                .allMatch(i -> matches(types.get(i), names.get(i)));
     }
 
     private static boolean matches(Class<?> type, String name) {
