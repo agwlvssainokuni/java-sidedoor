@@ -161,6 +161,7 @@ class RollbackStubTest {
             assertThat(customers.findByName("bob")).isEmpty();
         }
 
+        /** 文書に示した、例外を成功とみなす書き方。 */
         @Test
         void 最も外側で例外を捕まえ更新も取り消せば成功になる() {
             String script = CURRENT_STATUS + """
