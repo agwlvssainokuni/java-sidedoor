@@ -90,7 +90,7 @@ public class SidedoorController {
     }
 
     @PostMapping("/invocations")
-    void invoke(HttpServletRequest request, HttpServletResponse response) {
+    public void invoke(HttpServletRequest request, HttpServletResponse response) {
         respond(request, response, () -> {
             JsonNode body = json.read(request);
             String className = required("className", text(body, "className"));
@@ -104,26 +104,26 @@ public class SidedoorController {
     }
 
     @GetMapping("/stubs")
-    void listStubs(HttpServletRequest request, HttpServletResponse response) {
+    public void listStubs(HttpServletRequest request, HttpServletResponse response) {
         respond(request, response, () -> new StubsView(
                 stubRegistry.list(request.getParameter("className")).stream().map(StubView::of).toList()));
     }
 
     @DeleteMapping("/stubs")
-    void clearStubs(HttpServletRequest request, HttpServletResponse response) {
+    public void clearStubs(HttpServletRequest request, HttpServletResponse response) {
         String className = request.getParameter("className");
         respond(request, response, () -> audited(request, "STUB_CLEAR", className, null, null,
                 () -> new RemovedView(stubRegistry.clear(className)), view -> "removed:" + view.removed()));
     }
 
     @GetMapping("/stub")
-    void getStub(HttpServletRequest request, HttpServletResponse response) {
+    public void getStub(HttpServletRequest request, HttpServletResponse response) {
         respond(request, response, () -> StubView.of(
                 stubRegistry.get(requiredParameter(request, "className"), requiredParameter(request, "method"))));
     }
 
     @PutMapping("/stub")
-    void putStub(HttpServletRequest request, HttpServletResponse response) {
+    public void putStub(HttpServletRequest request, HttpServletResponse response) {
         respond(request, response, () -> {
             JsonNode body = json.read(request);
             String className = requiredParameter(request, "className");
@@ -135,7 +135,7 @@ public class SidedoorController {
     }
 
     @DeleteMapping("/stub")
-    void removeStub(HttpServletRequest request, HttpServletResponse response) {
+    public void removeStub(HttpServletRequest request, HttpServletResponse response) {
         respond(request, response, () -> {
             String className = requiredParameter(request, "className");
             String method = requiredParameter(request, "method");
@@ -146,7 +146,7 @@ public class SidedoorController {
     }
 
     @GetMapping("/beans")
-    void listBeans(HttpServletRequest request, HttpServletResponse response) {
+    public void listBeans(HttpServletRequest request, HttpServletResponse response) {
         respond(request, response, () -> {
             String className = request.getParameter("className");
             return new BeansView(beanResolver.candidates(
@@ -155,7 +155,7 @@ public class SidedoorController {
     }
 
     @GetMapping("/methods")
-    void listMethods(HttpServletRequest request, HttpServletResponse response) {
+    public void listMethods(HttpServletRequest request, HttpServletResponse response) {
         respond(request, response, () -> {
             String methodName = request.getParameter("methodName");
             List<Method> candidates = MethodResolver
