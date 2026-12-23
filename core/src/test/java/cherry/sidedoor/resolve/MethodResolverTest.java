@@ -23,6 +23,7 @@ import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -392,6 +393,29 @@ class MethodResolverTest {
         assertThatExceptionOfType(SidedoorException.class)
                 .isThrownBy(() -> MethodResolver.resolve(LongRepository.class, "find(java.lang.String)"))
                 .satisfies(e -> assertThat(e.code()).isEqualTo(ErrorCode.METHOD_NOT_FOUND));
+    }
+
+    @Test
+    void 実際の型の表記は消去した型と違うときだけ返す() {
+        assertThat(actual(LongRepository.class, "find(Object)")).isEqualTo("find(Long)");
+        assertThat(actual(LongRepository.class, "saveAll(Object[])")).isEqualTo("saveAll(Inner[])");
+        assertThat(actual(LongRepository.class, "save(Object)")).isEqualTo("save(Inner)");
+        assertThat(actual(LongRepository.class, "both(Object,Object)")).isEqualTo("both(Inner,Long)");
+        assertThat(actual(LongRepository.class, "mixed(Object,String)")).isEqualTo("mixed(Inner,String)");
+        assertThat(actual(LongBoundedRepository.class, "put(Number)")).isEqualTo("put(Long)");
+    }
+
+    @Test
+    void 実際の型が消去した型と同じなら表記を返さない() {
+        assertThat(actual(GenericRepository.class, "find(Object)")).isNull();
+        assertThat(actual(GenericRepository.class, "saveAll(Object[])")).isNull();
+        assertThat(actual(Overloads.class, "overload(Integer)")).isNull();
+        assertThat(actual(Overloads.class, "overload(String[])")).isNull();
+        assertThat(actual(StringRepositoryImpl.class, "find(String)")).isNull();
+    }
+
+    private static @Nullable String actual(Class<?> type, String specification) {
+        return MethodNotation.actual(MethodResolver.resolve(type, specification), type);
     }
 
     @Test

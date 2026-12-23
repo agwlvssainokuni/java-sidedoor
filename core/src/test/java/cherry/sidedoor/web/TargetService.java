@@ -99,6 +99,31 @@ public class TargetService {
         }
     }
 
+    public static class Item {
+    }
+
+    /** 総称型の引数を持つ親。 */
+    public static class GenericBase<T, ID> {
+
+        public void find(ID id) {
+        }
+
+        public void saveAll(T[] items) {
+        }
+
+        public void mixed(T item, String note) {
+        }
+
+        public void listed(List<T> items) {
+        }
+
+        public void plain(String note) {
+        }
+    }
+
+    public static class ItemRepository extends GenericBase<Item, Long> {
+    }
+
     public long add(long a, long b) {
         return a + b;
     }

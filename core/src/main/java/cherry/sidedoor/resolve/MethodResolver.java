@@ -155,12 +155,17 @@ public final class MethodResolver {
 
     /** 総称型の引数を、指定されたクラスでの具体的な型にしたもの。bridge が生成されない場合に備える。 */
     private static Signature resolvedSignature(Method method, Class<?> type) {
+        return new Signature(method.getName(), resolvedParameterTypes(method, type));
+    }
+
+    /** 引数型を、指定されたクラスで型変数を解決した型にしたもの。解決できない引数は消去した型のままとする。 */
+    static List<Class<?>> resolvedParameterTypes(Method method, Class<?> type) {
         Class<?>[] erased = method.getParameterTypes();
         List<Class<?>> resolved = new ArrayList<>();
         for (int i = 0; i < erased.length; i++) {
             Class<?> resolvedType = ResolvableType.forMethodParameter(method, i, type).resolve();
             resolved.add(resolvedType == null ? erased[i] : resolvedType);
         }
-        return new Signature(method.getName(), resolved);
+        return resolved;
     }
 }
