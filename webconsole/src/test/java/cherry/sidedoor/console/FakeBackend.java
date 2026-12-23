@@ -61,6 +61,15 @@ final class FakeBackend implements AutoCloseable {
                 ex.getResponseHeaders().add("Set-Cookie", "a=b");
                 reply(ex, 302, "text/plain", "moved");
                 return;
+            } else if (path.endsWith("/stall")) {
+                // ヘッダと本文の一部を送ってから止まる。
+                ex.getResponseHeaders().add("Content-Type", "application/json");
+                ex.sendResponseHeaders(200, 100);
+                ex.getResponseBody().write("{\"a\":".getBytes(StandardCharsets.UTF_8));
+                ex.getResponseBody().flush();
+                Thread.sleep(5000);
+                ex.close();
+                return;
             } else if (path.endsWith("/cut")) {
                 // 長さを偽って途中で切る。
                 ex.getResponseHeaders().add("Content-Type", "application/json");

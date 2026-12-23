@@ -17,6 +17,10 @@ public record ApiProperties(@DefaultValue("X-Sidedoor-Api-Key") String header, S
         if (key != null && key.isBlank()) {
             throw new IllegalArgumentException("sidedoor.api.key が空白のみです。使わないなら未設定にしてください");
         }
+        if (key != null && !key.chars().allMatch(c -> c >= 0x20 && c <= 0x7e)) {
+            // 非 ASCII は HTTP ヘッダに載せる際に文字化け(`?` への置換)する。
+            throw new IllegalArgumentException("sidedoor.api.key は ASCII の印字可能文字だけにしてください");
+        }
         if (header == null || header.isBlank()) {
             throw new IllegalArgumentException("sidedoor.api.header が空です");
         }
@@ -25,7 +29,8 @@ public record ApiProperties(@DefaultValue("X-Sidedoor-Api-Key") String header, S
             try {
                 java.net.http.HttpRequest.newBuilder(URI.create("http://localhost/")).setHeader(header, key);
             } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException("sidedoor.api.header または sidedoor.api.key が不正です: " + e.getMessage(), e);
+                // 共有キーを含みうるため、元の例外のメッセージは出さない。
+                throw new IllegalArgumentException("sidedoor.api.header または sidedoor.api.key が不正です");
             }
         }
     }

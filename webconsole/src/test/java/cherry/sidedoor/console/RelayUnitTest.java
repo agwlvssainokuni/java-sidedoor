@@ -23,7 +23,7 @@ class RelayUnitTest {
     }
 
     /** 指定した例外を投げる HttpClient。 */
-    private static HttpClient failing(Exception e) {
+    private static HttpClient failing(Throwable e) {
         return new HttpClient() {
             @Override public java.util.Optional<java.net.CookieHandler> cookieHandler() { return java.util.Optional.empty(); }
             @Override public java.util.Optional<java.time.Duration> connectTimeout() { return java.util.Optional.empty(); }
@@ -35,17 +35,15 @@ class RelayUnitTest {
             @Override public Version version() { return Version.HTTP_1_1; }
             @Override public java.util.Optional<java.util.concurrent.Executor> executor() { return java.util.Optional.empty(); }
             @Override
-            public <T> java.net.http.HttpResponse<T> send(java.net.http.HttpRequest r, java.net.http.HttpResponse.BodyHandler<T> h)
-                    throws IOException, InterruptedException {
-                if (e instanceof InterruptedException ie) {
-                    throw ie;
-                }
-                throw (IOException) e;
+            public <T> java.net.http.HttpResponse<T> send(java.net.http.HttpRequest r, java.net.http.HttpResponse.BodyHandler<T> h) {
+                throw new UnsupportedOperationException();
             }
             @Override
             public <T> java.util.concurrent.CompletableFuture<java.net.http.HttpResponse<T>> sendAsync(
                     java.net.http.HttpRequest r, java.net.http.HttpResponse.BodyHandler<T> h) {
-                throw new UnsupportedOperationException();
+                // 割込みは完了しない future で表し、呼び出し側が待っている間に割り込まれた状況にする。
+                return e instanceof InterruptedException
+                        ? new java.util.concurrent.CompletableFuture<>() : java.util.concurrent.CompletableFuture.failedFuture(e);
             }
             @Override
             public <T> java.util.concurrent.CompletableFuture<java.net.http.HttpResponse<T>> sendAsync(
@@ -56,9 +54,12 @@ class RelayUnitTest {
         };
     }
 
-    private MockHttpServletResponse run(Exception e) throws Exception {
+    private MockHttpServletResponse run(Throwable e) throws Exception {
         var req = new MockHttpServletRequest("GET", "/sidedoor/v1/x");
         var res = new MockHttpServletResponse();
+        if (e instanceof InterruptedException) {
+            Thread.currentThread().interrupt();
+        }
         controller(failing(e)).relay(req, res);
         return res;
     }
@@ -86,6 +87,15 @@ class RelayUnitTest {
         assertThat(res.getStatus()).isEqualTo(502);
         assertThat(res.getContentAsString()).contains("BACKEND_UNAVAILABLE");
         assertThat(run(new IOException("EOF")).getStatus()).isEqualTo(502);
+    }
+
+    @Test
+    void 実行時例外は502で割込みではない() throws Exception {
+        // 本文の読み込みで起きた UncheckedIOException など、IOException でない原因。
+        var res = run(new java.io.UncheckedIOException(new IOException("x")));
+        assertThat(res.getStatus()).isEqualTo(502);
+        var res2 = run(new IllegalStateException("x"));
+        assertThat(res2.getStatus()).isEqualTo(502);
     }
 
     @Test

@@ -41,18 +41,21 @@ public record ConsoleProperties(
     }
 
     public ConsoleProperties {
+        // 値に資格情報が含まれうるため、エラーに URL を出さない(URI の例外のメッセージにも入力が含まれる)。
+        String problem = "sidedoor.console.backend-url は http:// か https:// で始まる URL"
+                + "(ユーザー情報・クエリ・フラグメントなし、ポートは 1〜65535)にしてください";
         URI uri;
         try {
             uri = URI.create(backendUrl == null ? "" : backendUrl.trim());
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("sidedoor.console.backend-url が不正です: " + backendUrl, e);
+            throw new IllegalArgumentException(problem);
         }
         String scheme = uri.getScheme();
         if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))
                 || uri.getRawAuthority() == null || uri.getHost() == null
+                || uri.getRawUserInfo() != null || uri.getPort() > 65535 || uri.getPort() == 0
                 || uri.getRawQuery() != null || uri.getRawFragment() != null) {
-            throw new IllegalArgumentException(
-                    "sidedoor.console.backend-url は http:// か https:// で始まる URL(クエリなし)にしてください: " + backendUrl);
+            throw new IllegalArgumentException(problem);
         }
         backendUrl = uri.toString();
         if (connectTimeout.isZero() || connectTimeout.isNegative() || readTimeout.isZero() || readTimeout.isNegative()) {

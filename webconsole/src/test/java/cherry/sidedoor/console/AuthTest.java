@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.net.http.HttpResponse;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -12,6 +15,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 /** Basic 認証あり。平文・ハッシュ・紛らわしい平文の各パターンを確認する。 */
+@ExtendWith(OutputCaptureExtension.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class AuthTest {
 
@@ -80,6 +84,18 @@ class AuthTest {
     }
 
     @Test
+    void HTMLを求める401と404でもログにエラーを出さない(CapturedOutput output) throws Exception {
+        var r401 = TestSupport.send(port, "GET", "/test-page.txt", null, "Accept", "text/html");
+        assertThat(r401.statusCode()).isEqualTo(401);
+        var r404 = TestSupport.send(port, "GET", "/no-such-file", null, "Accept", "text/html,*/*;q=0.8",
+                "Authorization", TestSupport.basic("plain", "pässword"));
+        assertThat(r404.statusCode()).isEqualTo(404);
+        assertThat(r404.headers().firstValue("Content-Security-Policy")).isPresent();
+        assertThat(r404.body()).doesNotContain("Exception").doesNotContain("trace");
+        assertThat(output.getAll()).doesNotContain("ERROR").doesNotContain("Circular view path");
+    }
+
+    @Test
     void 誤りは401() throws Exception {
         assertThat(status("/test-page.txt", TestSupport.basic("plain", "wrong"))).isEqualTo(401);
         assertThat(status("/test-page.txt", TestSupport.basic("plain", "pässwor"))).isEqualTo(401);
@@ -103,8 +119,15 @@ class AuthTest {
     }
 
     @Test
-    void 認証済みで404や中継エラーにもヘッダが付く() throws Exception {
-        var r = TestSupport.send(port, "GET", "/no-such-file", null, "Authorization", TestSupport.basic("plain", "pässword"));
+    void 認証済みの中継エラー_502と404にもヘッダが付く(CapturedOutput output) throws Exception {
+        String auth = TestSupport.basic("plain", "pässword");
+        // 中継エラー: 対象アプリの 401 は 502 BACKEND_UNAUTHORIZED になる。
+        var relayErr = TestSupport.send(port, "GET", "/sidedoor/v1/unauth", null, "Authorization", auth);
+        assertThat(relayErr.statusCode()).isEqualTo(502);
+        assertThat(relayErr.body()).contains("BACKEND_UNAUTHORIZED");
+        assertThat(relayErr.headers().firstValue("X-Frame-Options")).contains("DENY");
+        assertThat(relayErr.headers().firstValue("Content-Security-Policy")).isPresent();
+        var r = TestSupport.send(port, "GET", "/no-such-file", null, "Authorization", auth);
         assertThat(r.statusCode()).isEqualTo(404);
         assertThat(r.headers().firstValue("X-Content-Type-Options")).contains("nosniff");
         // ログイン・ログアウトの経路はない。

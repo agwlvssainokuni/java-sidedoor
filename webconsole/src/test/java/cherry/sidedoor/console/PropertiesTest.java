@@ -53,6 +53,42 @@ class PropertiesTest {
     }
 
     @Test
+    void 共有キーはASCIIの印字可能文字だけ() {
+        for (String v : new String[] {"ké", "鍵", "a\u007fb", "a\tb", "a\u0001b"}) {
+            runner.withPropertyValues("sidedoor.api.key=" + v).run(c -> assertThat(c).as(v).hasFailed());
+        }
+        runner.withPropertyValues("sidedoor.api.key=Az09 !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~").run(c -> assertThat(c).hasNotFailed());
+    }
+
+    @Test
+    void backendUrlのポート範囲とuserinfo() {
+        for (String v : new String[] {"http://h:99999", "http://h:65536", "http://user:pass@h:8080", "http://user@h"}) {
+            runner.withPropertyValues("sidedoor.console.backend-url=" + v).run(c -> assertThat(c).as(v).hasFailed());
+        }
+        runner.withPropertyValues("sidedoor.console.backend-url=http://h:65535").run(c -> assertThat(c).hasNotFailed());
+    }
+
+    @Test
+    void エラーに_userinfoを出さない(CapturedOutput output) {
+        assertThatThrownBy(() -> new ConsoleProperties("http://user:s3cretpw@h:8080", Duration.ofSeconds(1), Duration.ofSeconds(1), null))
+                .satisfies(e -> {
+                    for (Throwable t = e; t != null; t = t.getCause()) {
+                        assertThat(String.valueOf(t.getMessage())).doesNotContain("s3cretpw");
+                    }
+                });
+        assertThatThrownBy(() -> new SpringApplicationBuilder(ConsoleApplication.class).web(WebApplicationType.SERVLET)
+                .run("--server.port=0", "--sidedoor.console.backend-url=http://user:s3cretpw@h:99999").close());
+        // 構文自体が不正な場合(URI の例外は入力を含む)。
+        assertThatThrownBy(() -> new ConsoleProperties("http://user:s3cretpw@h:80 80", Duration.ofSeconds(1), Duration.ofSeconds(1), null))
+                .satisfies(e -> {
+                    for (Throwable t = e; t != null; t = t.getCause()) {
+                        assertThat(String.valueOf(t.getMessage())).doesNotContain("s3cretpw");
+                    }
+                });
+        assertThat(output.getAll()).doesNotContain("s3cretpw");
+    }
+
+    @Test
     void backendUrlの検証() {
         for (String v : new String[] {"localhost:8080", "//localhost", "ftp://h", "http://", "http://h?x=1", "http://h#f", "http://h:99999x", "  "}) {
             runner.withPropertyValues("sidedoor.console.backend-url=" + v).run(c -> assertThat(c).as(v).hasFailed());

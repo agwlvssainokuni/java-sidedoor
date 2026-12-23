@@ -12,6 +12,10 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.InvalidMediaTypeException;
@@ -65,15 +69,23 @@ class RelayController {
             return;
         }
 
+        // HttpRequest#timeout はヘッダを受け取るまでしか効かない。本文を受け取り終えるまでの全体に期限をかける。
+        CompletableFuture<HttpResponse<byte[]>> future = client.sendAsync(backendRequest, HttpResponse.BodyHandlers.ofByteArray());
         HttpResponse<byte[]> backend;
         try {
-            backend = client.send(backendRequest, HttpResponse.BodyHandlers.ofByteArray());
+            backend = future.get(readTimeout.toNanos(), TimeUnit.NANOSECONDS);
         } catch (InterruptedException e) {
+            future.cancel(true);
             Thread.currentThread().interrupt();
             error(response, 502, "BACKEND_UNAVAILABLE", "中継が中断されました");
             return;
-        } catch (IOException e) {
-            fail(response, e);
+        } catch (TimeoutException e) {
+            future.cancel(true);
+            log.warn("対象アプリの応答が時間内に完了しませんでした");
+            error(response, 504, "BACKEND_TIMEOUT", "対象アプリの応答を待つ時間が切れました");
+            return;
+        } catch (ExecutionException e) {
+            fail(response, e.getCause());
             return;
         }
 
@@ -101,7 +113,7 @@ class RelayController {
         } else {
             body = HttpRequest.BodyPublishers.ofInputStream(() -> inputStream(request));
         }
-        HttpRequest.Builder builder = HttpRequest.newBuilder(uri).timeout(readTimeout).method(method, body);
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri).method(method, body);
         // 渡すのは Content-Type と Accept と共有キーだけ。Authorization や Cookie は渡さない。
         copy(request, builder, "Content-Type");
         copy(request, builder, "Accept");
@@ -139,7 +151,7 @@ class RelayController {
     }
 
     /** 失敗の種類を 502/504 に振り分ける。 */
-    private void fail(HttpServletResponse response, IOException e) throws IOException {
+    private void fail(HttpServletResponse response, Throwable e) throws IOException {
         log.warn("対象アプリへの中継に失敗しました: {}", e.toString());
         for (Throwable t = e; t != null; t = t.getCause()) {
             // HttpConnectTimeoutException は HttpTimeoutException のサブクラスなので先に判定する。

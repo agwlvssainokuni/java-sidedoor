@@ -4,13 +4,16 @@ server:
 spring:
   web:
     error:
-      # エラー応答に内部の詳細を出さない。
+      # エラー応答に内部の詳細を出さない。HTML を求める要求には Spring Boot 標準の簡素なエラーページを返す。
       include-message: never
       include-stacktrace: never
       include-exception: false
       include-binding-errors: never
-      whitelabel:
-        enabled: false
+    resources:
+      cache:
+        cachecontrol:
+          # 画面(index.html)は毎回サーバへ確認させる。/assets/** は WebConfig で長期キャッシュにする。
+          no-cache: true
   mvc:
     # 中継する本文をフォームとして解釈して消費しない。
     formcontent:

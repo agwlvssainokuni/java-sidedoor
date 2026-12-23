@@ -149,6 +149,31 @@ class RelayTest {
     }
 
     @Test
+    void 本文の途中で止まっても全体の時間切れで504() throws Exception {
+        long start = System.nanoTime();
+        var r = TestSupport.send(port, "GET", "/sidedoor/v1/stall", null);
+        assertThat(r.statusCode()).isEqualTo(504);
+        assertThat(r.body()).contains("\"code\":\"BACKEND_TIMEOUT\"");
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - start)).isLessThan(java.time.Duration.ofSeconds(4));
+        assertSecurityHeaders(r);
+    }
+
+    @Test
+    void 画面は毎回確認させ_assetsは長期キャッシュ_存在しないassetsは404でキャッシュさせない() throws Exception {
+        for (String p : new String[] {"/", "/index.html"}) {
+            var r = TestSupport.send(port, "GET", p, null);
+            assertThat(r.statusCode()).as(p).isEqualTo(200);
+            assertThat(r.headers().firstValue("Cache-Control")).as(p).contains("no-cache");
+        }
+        var a = TestSupport.send(port, "GET", "/assets/test-asset-abc123.js", null);
+        assertThat(a.statusCode()).isEqualTo(200);
+        assertThat(a.headers().firstValue("Cache-Control")).contains("max-age=31536000, public, immutable");
+        var nf = TestSupport.send(port, "GET", "/assets/no-such-abc.js", null);
+        assertThat(nf.statusCode()).isEqualTo(404);
+        assertThat(nf.headers().firstValue("Cache-Control").orElse("")).doesNotContain("max-age=31536000").doesNotContain("immutable");
+    }
+
+    @Test
     void 応答の途中の切断は502() throws Exception {
         var r = TestSupport.send(port, "GET", "/sidedoor/v1/cut", null);
         assertThat(r.statusCode()).isEqualTo(502);
