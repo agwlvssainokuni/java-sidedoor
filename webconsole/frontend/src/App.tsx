@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import * as api from './api'
-import { Editor } from './components/Editor'
+import { Editor, EMPTY_DOC, replaced, typed } from './components/Editor'
 import { FailureView } from './components/FailureView'
 import { HistoryList } from './components/HistoryList'
 import { OpStatus } from './components/OpStatus'
@@ -37,8 +37,10 @@ export function App() {
   const ready = committed !== '' && method !== ''
 
   const [tab, setTab] = useState<TabKey>('invoke')
-  const [argScript, setArgScript] = useState('')
-  const [stubScript, setStubScript] = useState('')
+  const [argDoc, setArgDoc] = useState(EMPTY_DOC)
+  const [stubDoc, setStubDoc] = useState(EMPTY_DOC)
+  const argScript = argDoc.text
+  const stubScript = stubDoc.text
   const [result, setResult] = useState<ResultState>({ kind: 'idle' })
   const [history, setHistory] = useState<HistoryEntry[]>(loadHistory)
 
@@ -96,7 +98,7 @@ export function App() {
       if (r.ok) {
         setRegistered({ state: 'found', stub: r.data })
         // 編集中のスクリプトがあるときは上書きしない(空のときだけ読み込む)。
-        if (stubScriptRef.current.trim() === '') setStubScript(r.data.script)
+        if (stubScriptRef.current.trim() === '') setStubDoc(replaced(r.data.script))
       } else if (r.failure.type === 'http' && r.failure.error.code === 'STUB_NOT_FOUND') {
         setRegistered({ state: 'none' })
       } else if (r.failure.type !== 'aborted') {
@@ -202,14 +204,14 @@ export function App() {
   function selectStub(s: StubInfo) {
     // 一覧の値をそのまま使い、候補の取得を待たずに対象を確定させる。
     target.applyTarget({ className: s.className, method: s.method, beanName: '' })
-    setStubScript(s.script)
+    setStubDoc(replaced(s.script))
     setRegistered({ state: 'found', stub: s })
     setTab('stub')
   }
 
   function selectHistory(h: HistoryEntry) {
     target.applyTarget({ className: h.className, method: h.method, beanName: h.beanName })
-    setArgScript(h.script)
+    setArgDoc(replaced(h.script))
     setTab('invoke')
   }
 
@@ -256,8 +258,8 @@ export function App() {
               <div className="editor-label">引数のスクリプト</div>
               <Editor
                 label="引数のスクリプト"
-                value={argScript}
-                onChange={setArgScript}
+                doc={argDoc}
+                onChange={(text) => setArgDoc(typed(text))}
                 onRun={doInvoke}
                 placeholder="例: [1, 2]  (空なら引数なし。Ctrl/Cmd+Enter で実行)"
               />
@@ -277,13 +279,13 @@ export function App() {
               <RegisteredNote
                 registered={registered}
                 stubScript={stubScript}
-                onLoad={(s) => setStubScript(s.script)}
+                onLoad={(s) => setStubDoc(replaced(s.script))}
               />
               <div className="editor-label">戻り値のスクリプト</div>
               <Editor
                 label="戻り値のスクリプト"
-                value={stubScript}
-                onChange={setStubScript}
+                doc={stubDoc}
+                onChange={(text) => setStubDoc(typed(text))}
                 placeholder="例: 9999  (最後の式の値が戻り値になります)"
               />
               <div className="actions bar">

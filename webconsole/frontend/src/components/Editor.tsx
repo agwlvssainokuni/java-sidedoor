@@ -35,9 +35,22 @@ const theme = EditorView.theme({
   '.cm-placeholder': { color: 'var(--fg-muted)' },
 })
 
+/**
+ * エディタの内容。入力中の内容はエディタ自身が正とし、外から差し替えるときだけ rev を進める。
+ * text の変化を書き戻すと、遅れて届いた古い値で入力中の文字が消えることがある。
+ */
+export interface ScriptDoc {
+  text: string
+  rev: number
+}
+
+export const EMPTY_DOC: ScriptDoc = { text: '', rev: 0 }
+export const typed = (text: string) => (d: ScriptDoc): ScriptDoc => ({ ...d, text })
+export const replaced = (text: string) => (d: ScriptDoc): ScriptDoc => ({ text, rev: d.rev + 1 })
+
 interface Props {
   label: string
-  value: string
+  doc: ScriptDoc
   onChange: (value: string) => void
   /** Ctrl/Cmd+Enter */
   onRun?: () => void
@@ -45,7 +58,7 @@ interface Props {
 }
 
 /** CodeMirror の薄いラッパ。Tab キーはフォーカス移動に使うため、編集には割り当てない。 */
-export function Editor({ label, value, onChange, onRun, placeholder }: Props) {
+export function Editor({ label, doc, onChange, onRun, placeholder }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const onChangeRef = useRef(onChange)
@@ -57,7 +70,7 @@ export function Editor({ label, value, onChange, onRun, placeholder }: Props) {
     const v = new EditorView({
       parent: host.current!,
       state: EditorState.create({
-        doc: value,
+        doc: doc.text,
         extensions: [
           keymap.of([
             {
@@ -90,19 +103,21 @@ export function Editor({ label, value, onChange, onRun, placeholder }: Props) {
     })
     view.current = v
     return () => v.destroy()
-    // 初期化は一度だけ。値の変化は下の effect で反映する。
+    // 初期化は一度だけ。差し替えは下の effect で反映する。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
     const v = view.current
-    if (v && v.state.doc.toString() !== value) {
+    if (v && v.state.doc.toString() !== doc.text) {
       v.dispatch({
-        changes: { from: 0, to: v.state.doc.length, insert: value },
+        changes: { from: 0, to: v.state.doc.length, insert: doc.text },
         annotations: external.of(true),
       })
     }
-  }, [value])
+    // text には依存させない(ScriptDoc の説明を参照)。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc.rev])
 
   return <div className="editor" ref={host} />
 }
