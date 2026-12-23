@@ -21,6 +21,10 @@ import { App } from './App'
 const SS = 'cherry.sidedoor.demo.SampleService'
 const M2 = 'toBeInvoked2(java.lang.Long,java.lang.Long)'
 const FIND = 'findById(java.lang.Object)'
+// 単純名が同じオーバーロードを持つクラス。サーバは shortMethod に正規の表記を入れる。
+const DUP = 'cherry.sidedoor.demo.Overloaded'
+const DUP_A = 'convert(a.Foo)'
+const DUP_B = 'convert(b.Foo)'
 
 interface Call { method: string; path: string; params: URLSearchParams; body?: any }
 let calls: Call[]
@@ -44,10 +48,16 @@ function installFetch() {
     switch (`${call.method} ${call.path}`) {
       case 'GET /beans':
         if (!cn) return json(200, { beans: [{ beanName: 'sampleService', className: SS }] })
-        return cn === SS
+        return cn === SS || cn === DUP
           ? json(200, { beans: [{ beanName: 'sampleService', className: SS }] })
           : json(404, { code: 'CLASS_NOT_FOUND', message: `not found: ${cn}` })
       case 'GET /methods':
+        if (cn === DUP) {
+          return json(200, { methods: [
+            { method: DUP_A, shortMethod: DUP_A, returnType: 'void', declaringClass: DUP },
+            { method: DUP_B, shortMethod: DUP_B, returnType: 'void', declaringClass: DUP },
+          ] })
+        }
         return cn === SS
           ? json(200, { methods: [
               { method: 'toBeInvoked0()', shortMethod: 'toBeInvoked0()', returnType: 'void', declaringClass: SS },
@@ -324,6 +334,19 @@ describe('App', () => {
       await user.keyboard('[[1]')
       await user.click(screen.getByRole('button', { name: '保存' }))
       expect(saved?.name).toBe('findById(Object).js')
+    })
+
+    it('単純名が同じオーバーロードでは、案内も保存も正規の表記のファイル名にする', async () => {
+      const user = userEvent.setup()
+      render(<App />)
+      await user.type(screen.getByLabelText('クラス'), DUP)
+      await user.tab()
+      await waitFor(() => expect(screen.getByRole('option', { name: /convert\(b\.Foo\)/ })).toBeInTheDocument())
+      await user.selectOptions(screen.getByLabelText('メソッド'), DUP_B)
+      await user.click(screen.getByRole('button', { name: '保存' }))
+      expect(saved?.name).toBe('convert(b.Foo).js')
+      expect(within(screen.getByRole('tabpanel')).getByText('convert(b.Foo).js', { selector: '.save-row .mono' }))
+        .toBeInTheDocument()
     })
 
     it('スタブ: Bean の指定は付けず、戻り値のスクリプトをそのまま保存する', async () => {
