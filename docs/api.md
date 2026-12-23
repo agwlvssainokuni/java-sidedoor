@@ -147,14 +147,9 @@
 { "methods": [ { "method": "toBeInvoked2(java.lang.Long,java.lang.Long)",
                  "shortMethod": "toBeInvoked2(Long,Long)",
                  "returnType": "java.lang.Long",
-                 "declaringClass": "cherry.sidedoor.demo.SampleService" },
-               { "method": "findById(java.lang.Object)",
-                 "shortMethod": "findById(Object)",
-                 "returnType": "java.util.Optional",
-                 "declaringClass": "org.springframework.data.repository.CrudRepository",
-                 "actualMethod": "findById(Long)" } ] }
+                 "declaringClass": "cherry.sidedoor.demo.SampleService" } ] }
 ```
 
 `shortMethod` は単純名による表記で、ファイル名と画面の表示に使う。同じクラスの候補の中で `shortMethod` が重複するときは、`shortMethod` に正規の表記を入れる。
 
-`actualMethod` は、指定したクラスで型変数を解決した引数型を単純名で表したもので、画面の表示のために添える。解決した引数型が消去した型と違うときだけ付き、同じとき(総称型でない、`List<T>` のように消去後の型が同じ、型変数を解決できない)は項目ごと出力しない。まれに別々のメソッドで同じ値になりうるので、メソッドを確実に指定するには `method` を使う。
+総称型の引数があり、指定したクラスでの実際の型が消去した型と違う候補には、実際の型を単純名で表した `actualMethod` が付く(例えばリポジトリの `findById(java.lang.Object)` に `"actualMethod": "findById(Long)"`)。`List<T>` のように消去した型が変わらないものや、型変数を解決できないものには付かない。画面の表示のためのもので、まれに別々のメソッドで同じ値になりうるので、メソッドの指定には `method` を使う。
