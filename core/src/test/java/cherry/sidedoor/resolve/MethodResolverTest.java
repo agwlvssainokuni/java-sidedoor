@@ -154,6 +154,64 @@ class MethodResolverTest {
     static class StringChild extends GenericBase<String> {
     }
 
+    static class GenericRepository<T, ID> {
+
+        void find(ID id) {
+        }
+
+        void saveAll(T[] entities) {
+        }
+
+        <S extends T> S save(S entity) {
+            return entity;
+        }
+
+        void both(T entity, ID id) {
+        }
+
+        void mixed(T entity, String note) {
+        }
+    }
+
+    static class LongRepository extends GenericRepository<Overloads.Inner, Long> {
+    }
+
+    interface BoundedRepository<T extends Number> {
+
+        void put(T value);
+    }
+
+    interface LongBoundedRepository extends BoundedRepository<Long> {
+    }
+
+    interface Picker<T> {
+
+        void pick(T value);
+    }
+
+    interface StringPicker {
+
+        void pick(String value);
+    }
+
+    /** 消去した型の {@code pick(Object)} と {@code pick(String)} が、実際の型ではどちらも String になる。 */
+    interface PreferredPicker extends Picker<String>, StringPicker {
+    }
+
+    interface PlainSame<T> {
+
+        void same(T value);
+    }
+
+    interface NumberSame<N extends Number> {
+
+        void same(N value);
+    }
+
+    /** 消去した型の {@code same(Object)} と {@code same(Number)} が、実際の型ではどちらも Long になる。 */
+    interface LongSame extends PlainSame<Long>, NumberSame<Long> {
+    }
+
     private static List<String> candidates(Class<?> type) {
         return MethodResolver.candidates(type).stream().map(MethodNotation::canonical).toList();
     }
@@ -259,6 +317,81 @@ class MethodResolverTest {
         assertThatExceptionOfType(SidedoorException.class)
                 .isThrownBy(() -> MethodResolver.resolve(Overloads.class, specification))
                 .satisfies(e -> assertThat(e.code()).isEqualTo(ErrorCode.INVALID_REQUEST));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            find(Long)                        | find(java.lang.Object)
+            find(java.lang.Long)              | find(java.lang.Object)
+            find(Object)                      | find(java.lang.Object)
+            saveAll(Inner[])                  | saveAll(java.lang.Object[])
+            saveAll(Object[])                 | saveAll(java.lang.Object[])
+            save(Inner)                       | save(java.lang.Object)
+            save(Object)                      | save(java.lang.Object)
+            both(Inner, Long)                 | both(java.lang.Object,java.lang.Object)
+            both(Object, Object)              | both(java.lang.Object,java.lang.Object)
+            mixed(Inner, String)              | mixed(java.lang.Object,java.lang.String)
+            mixed(Object, String)             | mixed(java.lang.Object,java.lang.String)
+            save(cherry.sidedoor.resolve.MethodResolverTest$Overloads$Inner)   | save(java.lang.Object)
+            save(cherry.sidedoor.resolve.MethodResolverTest.Overloads.Inner)   | save(java.lang.Object)
+            """)
+    void 総称型の引数は実際の型でも指定できる(String specification, String expected) {
+        Method method = MethodResolver.resolve(LongRepository.class, specification);
+        assertThat(MethodNotation.canonical(method)).isEqualTo(expected);
+    }
+
+    @Test
+    void 境界のある型変数も実際の型で指定できる() {
+        assertThat(MethodNotation.canonical(MethodResolver.resolve(LongBoundedRepository.class, "put(Long)")))
+                .isEqualTo("put(java.lang.Number)");
+        assertThat(MethodNotation.canonical(MethodResolver.resolve(LongBoundedRepository.class, "put(Number)")))
+                .isEqualTo("put(java.lang.Number)");
+    }
+
+    @Test
+    void 消去した型と実際の型を混ぜた指定は認めない() {
+        assertThatExceptionOfType(SidedoorException.class)
+                .isThrownBy(() -> MethodResolver.resolve(LongRepository.class, "both(Object, Long)"))
+                .satisfies(e -> assertThat(e.code()).isEqualTo(ErrorCode.METHOD_NOT_FOUND));
+        assertThatExceptionOfType(SidedoorException.class)
+                .isThrownBy(() -> MethodResolver.resolve(LongRepository.class, "both(Inner, Object)"))
+                .satisfies(e -> assertThat(e.code()).isEqualTo(ErrorCode.METHOD_NOT_FOUND));
+    }
+
+    @Test
+    void 消去した型での一致を実際の型より優先する() {
+        assertThat(MethodNotation.canonical(MethodResolver.resolve(PreferredPicker.class, "pick(String)")))
+                .isEqualTo("pick(java.lang.String)");
+        assertThat(MethodNotation.canonical(MethodResolver.resolve(PreferredPicker.class, "pick(Object)")))
+                .isEqualTo("pick(java.lang.Object)");
+    }
+
+    @Test
+    void 実際の型で複数該当すれば消去した型の表記を候補にして失敗する() {
+        assertThatExceptionOfType(SidedoorException.class)
+                .isThrownBy(() -> MethodResolver.resolve(LongSame.class, "same(Long)"))
+                .satisfies(e -> assertThat(e.code()).isEqualTo(ErrorCode.METHOD_AMBIGUOUS))
+                .satisfies(e -> assertThat(e.candidates())
+                        .containsExactly("same(java.lang.Number)", "same(java.lang.Object)"));
+    }
+
+    @Test
+    void 型変数は指定したクラスだけで解決する() {
+        assertThatExceptionOfType(SidedoorException.class)
+                .isThrownBy(() -> MethodResolver.resolve(GenericRepository.class, "find(Long)"))
+                .satisfies(e -> assertThat(e.code()).isEqualTo(ErrorCode.METHOD_NOT_FOUND));
+        assertThatExceptionOfType(SidedoorException.class)
+                .isThrownBy(() -> MethodResolver.resolve(BoundedRepository.class, "put(Long)"))
+                .satisfies(e -> assertThat(e.code()).isEqualTo(ErrorCode.METHOD_NOT_FOUND));
+        assertThat(MethodNotation.canonical(MethodResolver.resolve(GenericRepository.class, "find(Object)")))
+                .isEqualTo("find(java.lang.Object)");
+    }
+
+    @Test
+    void 総称型の名前の書き方は実際の型でも同じに扱う() {
+        assertThatExceptionOfType(SidedoorException.class)
+                .isThrownBy(() -> MethodResolver.resolve(LongRepository.class, "find(java.lang.String)"))
+                .satisfies(e -> assertThat(e.code()).isEqualTo(ErrorCode.METHOD_NOT_FOUND));
     }
 
     @Test
