@@ -17,6 +17,7 @@
 package cherry.sidedoor.script;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
@@ -32,6 +33,8 @@ import tools.jackson.databind.JacksonModule;
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.cfg.CoercionAction;
 import tools.jackson.databind.cfg.CoercionInputShape;
+import tools.jackson.databind.cfg.DateTimeFeature;
+import tools.jackson.databind.cfg.MapperBuilder;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.type.TypeFactory;
 
@@ -45,23 +48,30 @@ public class ValueConverter {
 
     private final JsonMapper jsonMapper;
 
-    public ValueConverter(@Nullable ClassLoader classLoader) {
-        // 先に加えたモジュールほど、読み書きの処理の外側になる。
-        JacksonModule scalars = new StrictScalarModule(conversionService);
-        JsonMapper copyingMapper = jsonMapper(classLoader, scalars);
-        this.jsonMapper = jsonMapper(classLoader, new JavaObjectModule(copyingMapper), scalars);
-    }
+    private final ContainerConverter containerConverter;
 
-    private static JsonMapper jsonMapper(@Nullable ClassLoader classLoader, JacksonModule... modules) {
-        // 書き間違いに気付けるよう、未知の項目と空文字はエラーにする。
-        return JsonMapper.builder()
-                .findAndAddModules(classLoader)
-                .addModules(modules)
+    public ValueConverter(@Nullable ClassLoader classLoader) {
+        // 書き間違いに気付けるよう、未知の項目と空文字はエラーにする。日時の時差も、読むときに変えない。
+        this.jsonMapper = JsonMapper.builder()
+                .addModules(modules(classLoader))
+                .addModule(new StrictScalarModule(conversionService))
                 .withCoercionConfigDefaults(
                         config -> config.setCoercion(CoercionInputShape.EmptyString, CoercionAction.Fail))
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                 .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
+                .disable(DateTimeFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE)
                 .build();
+        this.containerConverter = new ContainerConverter(jsonMapper);
+    }
+
+    /**
+     * 対象アプリのクラスパスにあるモジュール。Hibernate 用のものは、結果の表示のためのもので、JPA の {@code @Transient} の
+     * 項目に書いた値を黙って無視してしまうので除く。
+     */
+    private static List<JacksonModule> modules(@Nullable ClassLoader classLoader) {
+        return MapperBuilder.findModules(classLoader).stream()
+                .filter(module -> !module.getClass().getName().startsWith("tools.jackson.datatype.hibernate"))
+                .toList();
     }
 
     /**
@@ -97,7 +107,8 @@ public class ValueConverter {
         try {
             JavaType javaType = javaType(type, jsonMapper.getTypeFactory(), 0);
             typeName = typeName(javaType);
-            return jsonMapper.convertValue(value, javaType);
+            return isContainer(value) ? containerConverter.convert(value, javaType)
+                    : jsonMapper.convertValue(value, javaType);
         } catch (RuntimeException | StackOverflowError e) {
             if (failure != null) {
                 e.addSuppressed(failure);
