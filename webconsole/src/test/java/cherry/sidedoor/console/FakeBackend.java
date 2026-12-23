@@ -69,6 +69,9 @@ final class FakeBackend implements AutoCloseable {
             } else if (path.endsWith("/unauth")) {
                 reply(ex, 401, "text/plain", "no");
                 return;
+            } else if (path.endsWith("/badkey")) {
+                reply(ex, 401, "application/json", "{\"code\":\"UNAUTHORIZED\",\"message\":\"no\"}");
+                return;
             } else if (path.endsWith("/notfound")) {
                 reply(ex, 404, "application/json;charset=UTF-8", "{\"code\":\"CLASS_NOT_FOUND\"}");
                 return;

@@ -149,11 +149,20 @@ class RelayTest {
 
     @Test
     void 対象アプリの401は502_BACKEND_UNAUTHORIZED() throws Exception {
-        var r = TestSupport.send(port, "GET", "/sidedoor/v1/unauth", null);
+        var r = TestSupport.send(port, "GET", "/sidedoor/v1/badkey", null);
         assertThat(r.statusCode()).isEqualTo(502);
-        assertThat(r.body()).contains("\"code\":\"BACKEND_UNAUTHORIZED\"").contains("\"message\"");
+        assertThat(r.body()).contains("\"code\":\"BACKEND_UNAUTHORIZED\"").contains("sidedoor.api.key");
         assertThat(r.headers().firstValue("Content-Type").orElseThrow()).startsWith("application/json");
         assertSecurityHeaders(r);
+    }
+
+    /** 対象アプリの Spring Security などが返した 401 で、共有キーを疑わせない。 */
+    @Test
+    void 共有キーの誤りでない401は_説明を分ける() throws Exception {
+        var r = TestSupport.send(port, "GET", "/sidedoor/v1/unauth", null);
+        assertThat(r.statusCode()).isEqualTo(502);
+        assertThat(r.body()).contains("\"code\":\"BACKEND_UNAUTHORIZED\"").contains("/sidedoor/**")
+                .doesNotContain("sidedoor.api.key");
     }
 
     @Test
