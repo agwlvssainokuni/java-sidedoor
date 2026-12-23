@@ -19,10 +19,6 @@ package cherry.sidedoor.script;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.OptionalDouble;
-import java.util.OptionalInt;
-import java.util.OptionalLong;
 import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
@@ -91,7 +87,7 @@ public class ValueConverter {
             if (rawType.isPrimitive()) {
                 throw new ValueConversionException("null は %s に変換できません".formatted(rawType), null);
             }
-            return emptyOptional(rawType);
+            return conversionService.convert(null, null, descriptor(type, target));
         }
         if (!isContainer(value) && ClassUtils.resolvePrimitiveIfNecessary(rawType).isInstance(value)) {
             return value;
@@ -121,23 +117,6 @@ public class ValueConverter {
                     "%s の値を %s に変換できません: %s".formatted(value.getClass().getTypeName(), typeName, e.getMessage()),
                     e);
         }
-    }
-
-    /** null を、変換先が {@code Optional} 系の型なら空の値に、それ以外なら null にする。 */
-    private static @Nullable Object emptyOptional(Class<?> type) {
-        if (type == Optional.class) {
-            return Optional.empty();
-        }
-        if (type == OptionalInt.class) {
-            return OptionalInt.empty();
-        }
-        if (type == OptionalLong.class) {
-            return OptionalLong.empty();
-        }
-        if (type == OptionalDouble.class) {
-            return OptionalDouble.empty();
-        }
-        return null;
     }
 
     /** メッセージに使う型の名前。{@link ResolvableType} の文字列表現では、型変数が {@code ?} になる。 */

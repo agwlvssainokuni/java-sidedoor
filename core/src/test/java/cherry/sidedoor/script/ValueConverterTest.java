@@ -28,6 +28,8 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -196,6 +198,12 @@ class ValueConverterTest {
         abstract List<Optional<String>> optionalStringList();
 
         abstract Map<String, Optional<String>> optionalStringMap();
+
+        abstract List<OptionalInt> optionalIntList();
+
+        abstract OptionalLong[] optionalLongArray();
+
+        abstract Map<String, OptionalDouble> optionalDoubleMap();
 
         abstract OptionalHolder optionalHolder();
 
@@ -453,7 +461,7 @@ class ValueConverterTest {
     }
 
     @Test
-    void 要素や項目に入れたnullもOptionalなら空になる() {
+    void 要素や項目に入れたnullもOptional系の型なら空の値になる() {
         List<@Nullable String> elements = new ArrayList<>();
         elements.add("a");
         elements.add(null);
@@ -468,6 +476,12 @@ class ValueConverterTest {
         Map<String, @Nullable Object> map = new HashMap<>();
         map.put("k", null);
         assertThat(convert(map, "optionalStringMap")).isEqualTo(Map.of("k", Optional.empty()));
+        assertThat(convert(map, "optionalDoubleMap")).isEqualTo(Map.of("k", OptionalDouble.empty()));
+        assertThat(convert(Collections.singletonList(null), "optionalIntList")).isEqualTo(List.of(OptionalInt.empty()));
+        assertThat(convert(Arrays.asList(1, null), "optionalIntList"))
+                .isEqualTo(List.of(OptionalInt.of(1), OptionalInt.empty()));
+        assertThat(convert(Collections.singletonList(null), "optionalLongArray"))
+                .isEqualTo(new OptionalLong[] { OptionalLong.empty() });
     }
 
     @Test
