@@ -54,6 +54,8 @@
 | 422 | `ARGUMENT_MISMATCH` | 引数の過不足、引数型への変換の失敗 |
 | 500 | `INTERNAL_ERROR` | 想定外の例外(`exception` を必ず付ける) |
 
+未定義のパスと許可しない HTTP メソッドは、対象アプリの標準の応答(404・405)になり、`code` は付かない。
+
 ### 例外の表現
 
 | 項目 | 内容 |
@@ -124,11 +126,11 @@
 | `GET /stubs[?className=]` | 登録時のクラス名で絞り込める | `{"stubs": [...]}`。クラス名、メソッドの順に並ぶ |
 | `DELETE /stubs[?className=]` | 同上 | `{"removed": <件数>}` |
 
-`/stubs` の `className` は登録済みの名前との文字列比較で、存在しないクラスでもエラーにならない。
+`/stubs` の `className` は登録済みの名前との文字列比較で、存在しないクラスでもエラーにならない。空文字を指定した場合はどれにも一致しない(空のパラメータで全件を解除してしまう事故を防ぐ)。
 
 ## 5. 入力支援
 
-`GET /beans[?className=]`: className を指定するとその型の Bean(サブタイプを含む)、省略すると全 Bean を、Bean 名の順に返す。`className` は利用者が定義したクラス(プロキシのクラスではない)。
+`GET /beans[?className=]`: className を指定するとその型の Bean(サブタイプを含む)、省略・空文字なら全 Bean を、Bean 名の順に返す。`className` は利用者が定義したクラス(プロキシのクラスではない)。
 
 ```json
 { "beans": [ { "beanName": "sampleService", "className": "cherry.sidedoor.demo.SampleService" } ] }
