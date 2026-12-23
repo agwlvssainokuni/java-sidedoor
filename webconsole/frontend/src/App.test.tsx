@@ -49,7 +49,7 @@ function installFetch() {
       case 'GET /beans':
         if (!cn) return json(200, { beans: [{ beanName: 'sampleService', className: SS }] })
         return cn === SS || cn === DUP
-          ? json(200, { beans: [{ beanName: 'sampleService', className: SS }] })
+          ? json(200, { beans: [{ beanName: 'sampleService', className: cn }] })
           : json(404, { code: 'CLASS_NOT_FOUND', message: `not found: ${cn}` })
       case 'GET /methods':
         if (cn === DUP) {
