@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { classCandidates, toShortMethod } from './targets'
+import { classCandidates, methodLabel, toShortMethod } from './targets'
 
 describe('targets', () => {
   it('フレームワークのクラスを後ろに回し、重複を除く', () => {
@@ -29,5 +29,11 @@ describe('targets', () => {
 
   it('正規の表記を単純名にする', () => {
     expect(toShortMethod('f(java.lang.String[],a.b.Outer$Inner,int)')).toBe('f(String[],Inner,int)')
+  })
+
+  it('選択肢には、実際の型があれば引数の後ろに添える', () => {
+    const m = { method: 'f(java.lang.Object,int)', shortMethod: 'f(Object,int)', returnType: 'java.util.List', declaringClass: 'app.Svc' }
+    expect(methodLabel(m)).toBe('f(Object,int) → List')
+    expect(methodLabel({ ...m, actualMethod: 'f(Item[],int)' })).toBe('f(Object,int) [実際の型: Item[],int] → List')
   })
 })

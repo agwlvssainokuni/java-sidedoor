@@ -120,7 +120,7 @@ describe('App', () => {
     const user = userEvent.setup()
     render(<App />)
     await selectTarget(user)
-    const withActual = screen.getByRole('option', { name: 'findById(Object) → Optional [実際の型: findById(Long)]' })
+    const withActual = screen.getByRole('option', { name: 'findById(Object) [実際の型: Long] → Optional' })
     expect(withActual).toHaveValue(FIND)
     const without = screen.getByRole('option', { name: 'toBeInvoked2(Long,Long) → Long' })
     expect(without).toHaveValue(M2)
