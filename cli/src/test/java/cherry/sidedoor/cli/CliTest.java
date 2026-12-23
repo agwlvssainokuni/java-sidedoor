@@ -360,10 +360,10 @@ class CliTest {
         Path real = tmp.resolve("real");
         script("real/a.Svc/m.js", "1");
         Path link = tmp.resolve("link");
-        Files.createSymbolicLink(link, real);
+        Links.create(link, real);
         Path root = tmp.resolve("root");
         Files.createDirectories(root);
-        Files.createSymbolicLink(root.resolve("a.Other"), real.resolve("a.Svc"));
+        Links.create(root.resolve("a.Other"), real.resolve("a.Svc"));
         try (FakeServer s = new FakeServer(r -> ok(RETURNED))) {
             assertThat(run("invoke", link.toString(), "--url", s.url()).out()).contains("total=1 ok=1");
             Run r = run("invoke", root.toString(), "--url", s.url());
@@ -375,7 +375,7 @@ class CliTest {
     @Test
     void 循環リンクはapiを呼ばず短いメッセージで終了コード1() throws Exception {
         script("d/a.Svc/m.js", "1");
-        Files.createSymbolicLink(tmp.resolve("d/a.Svc/loop"), tmp.resolve("d"));
+        Links.create(tmp.resolve("d/a.Svc/loop"), tmp.resolve("d"));
         try (FakeServer s = new FakeServer(r -> ok(RETURNED))) {
             Run r = run("invoke", tmp.resolve("d").toString(), "--url", s.url());
             assertThat(r.code()).isEqualTo(1);
