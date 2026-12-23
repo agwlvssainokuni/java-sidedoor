@@ -1,0 +1,17 @@
+server:
+  port: 9090
+  error:
+    # エラー応答に内部の詳細を出さない。
+    include-message: never
+    include-stacktrace: never
+    include-exception: false
+    include-binding-errors: never
+    whitelabel:
+      enabled: false
+
+spring:
+  mvc:
+    # 中継する本文をフォームとして解釈して消費しない。
+    formcontent:
+      filter:
+        enabled: false

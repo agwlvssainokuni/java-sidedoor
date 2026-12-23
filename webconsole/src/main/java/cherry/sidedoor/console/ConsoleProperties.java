@@ -1,0 +1,79 @@
+package cherry.sidedoor.console;
+
+import java.net.URI;
+import java.time.Duration;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+
+/**
+ * Web コンソールの設定。不正な値は起動時の設定エラーにする。
+ *
+ * @param backendUrl 対象アプリの URL(コンテキストパスを含めてよい)
+ * @param connectTimeout 接続の時間切れ
+ * @param readTimeout 応答待ちの時間切れ
+ * @param users Basic 認証の利用者。空なら認証しない
+ */
+@ConfigurationProperties("sidedoor.console")
+public record ConsoleProperties(
+        @DefaultValue("http://localhost:8080") String backendUrl,
+        @DefaultValue("5s") Duration connectTimeout,
+        @DefaultValue("5m") Duration readTimeout,
+        List<User> users) {
+
+    public record User(String username, String password) {
+
+        public User {
+            if (username == null || username.isBlank()) {
+                throw new IllegalArgumentException("sidedoor.console.users の username が空です");
+            }
+            if (password == null || password.isBlank()) {
+                throw new IllegalArgumentException("sidedoor.console.users の password が空です(username=" + username + ")");
+            }
+        }
+
+        @Override
+        public String toString() {
+            return "User[username=" + username + "]";
+        }
+    }
+
+    public ConsoleProperties {
+        URI uri;
+        try {
+            uri = URI.create(backendUrl == null ? "" : backendUrl.trim());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("sidedoor.console.backend-url が不正です: " + backendUrl, e);
+        }
+        String scheme = uri.getScheme();
+        if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))
+                || uri.getRawAuthority() == null || uri.getHost() == null
+                || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            throw new IllegalArgumentException(
+                    "sidedoor.console.backend-url は http:// か https:// で始まる URL(クエリなし)にしてください: " + backendUrl);
+        }
+        backendUrl = uri.toString();
+        if (connectTimeout.isZero() || connectTimeout.isNegative() || readTimeout.isZero() || readTimeout.isNegative()) {
+            throw new IllegalArgumentException("sidedoor.console の時間切れは正の値にしてください");
+        }
+        users = users == null ? List.of() : List.copyOf(users);
+        Set<String> names = new HashSet<>();
+        for (User u : users) {
+            if (!names.add(u.username())) {
+                throw new IllegalArgumentException("sidedoor.console.users の username が重複しています: " + u.username());
+            }
+        }
+    }
+
+    /** 中継先の接頭辞(スキームと権限部 + コンテキストパス。末尾のスラッシュなし)。 */
+    String backendBase() {
+        URI uri = URI.create(backendUrl);
+        String path = uri.getRawPath() == null ? "" : uri.getRawPath();
+        while (path.endsWith("/")) {
+            path = path.substring(0, path.length() - 1);
+        }
+        return uri.getScheme() + "://" + uri.getRawAuthority() + path;
+    }
+}

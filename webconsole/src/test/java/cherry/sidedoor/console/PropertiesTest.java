@@ -1,0 +1,106 @@
+package cherry.sidedoor.console;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Duration;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.context.annotation.Configuration;
+
+/** 設定の検証と、利用者 0 件のときの起動。 */
+@ExtendWith(OutputCaptureExtension.class)
+class PropertiesTest {
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableConfigurationProperties({ApiProperties.class, ConsoleProperties.class})
+    static class Props {
+    }
+
+    private final ApplicationContextRunner runner = new ApplicationContextRunner().withUserConfiguration(Props.class);
+
+    @Test
+    void 既定値() {
+        runner.run(c -> {
+            assertThat(c).hasNotFailed();
+            var api = c.getBean(ApiProperties.class);
+            assertThat(api.key()).isNull();
+            assertThat(api.header()).isEqualTo("X-Sidedoor-Api-Key");
+            var con = c.getBean(ConsoleProperties.class);
+            assertThat(con.backendUrl()).isEqualTo("http://localhost:8080");
+            assertThat(con.connectTimeout()).isEqualTo(Duration.ofSeconds(5));
+            assertThat(con.readTimeout()).isEqualTo(Duration.ofMinutes(5));
+            assertThat(con.users()).isEmpty();
+        });
+    }
+
+    @Test
+    void 共有キーが空白のみなら起動失敗() {
+        for (String v : new String[] {"", " ", "   ", "\t"}) {
+            runner.withPropertyValues("sidedoor.api.key=" + v).run(c -> assertThat(c).hasFailed());
+        }
+        runner.withPropertyValues("sidedoor.api.key=abc").run(c -> assertThat(c).hasNotFailed());
+        runner.withPropertyValues("sidedoor.api.key=a\nb").run(c -> assertThat(c).hasFailed());
+        runner.withPropertyValues("sidedoor.api.header= ").run(c -> assertThat(c).hasFailed());
+        runner.withPropertyValues("sidedoor.api.header=bad name", "sidedoor.api.key=k").run(c -> assertThat(c).hasFailed());
+    }
+
+    @Test
+    void backendUrlの検証() {
+        for (String v : new String[] {"localhost:8080", "//localhost", "ftp://h", "http://", "http://h?x=1", "http://h#f", "http://h:99999x", "  "}) {
+            runner.withPropertyValues("sidedoor.console.backend-url=" + v).run(c -> assertThat(c).as(v).hasFailed());
+        }
+        runner.withPropertyValues("sidedoor.console.backend-url=https://h:8443/app/").run(c -> assertThat(c).hasNotFailed());
+        assertThat(new ConsoleProperties("http://h:1/app//", Duration.ofSeconds(1), Duration.ofSeconds(1), null).backendBase())
+                .isEqualTo("http://h:1/app");
+        assertThat(new ConsoleProperties("http://h:1/", Duration.ofSeconds(1), Duration.ofSeconds(1), null).backendBase())
+                .isEqualTo("http://h:1");
+    }
+
+    @Test
+    void 時間切れは正の値() {
+        runner.withPropertyValues("sidedoor.console.connect-timeout=0s").run(c -> assertThat(c).hasFailed());
+        runner.withPropertyValues("sidedoor.console.read-timeout=-1s").run(c -> assertThat(c).hasFailed());
+    }
+
+    @Test
+    void 利用者の検証() {
+        runner.withPropertyValues("sidedoor.console.users[0].username=a", "sidedoor.console.users[0].password=p")
+                .run(c -> assertThat(c.getBean(ConsoleProperties.class).users()).hasSize(1));
+        runner.withPropertyValues("sidedoor.console.users[0].username= ", "sidedoor.console.users[0].password=p")
+                .run(c -> assertThat(c).hasFailed());
+        runner.withPropertyValues("sidedoor.console.users[0].username=a", "sidedoor.console.users[0].password= ")
+                .run(c -> assertThat(c).hasFailed());
+        runner.withPropertyValues("sidedoor.console.users[0].username=a")
+                .run(c -> assertThat(c).hasFailed());
+        runner.withPropertyValues("sidedoor.console.users[0].username=a", "sidedoor.console.users[0].password=p",
+                "sidedoor.console.users[1].username=a", "sidedoor.console.users[1].password=q")
+                .run(c -> assertThat(c).hasFailed());
+        assertThatThrownBy(() -> new ConsoleProperties("http://h", Duration.ofSeconds(1), Duration.ofSeconds(1),
+                List.of(new ConsoleProperties.User("a", "x"), new ConsoleProperties.User("a", "y"))))
+                .hasMessageContaining("重複");
+        assertThat(new ConsoleProperties.User("a", "secret").toString()).doesNotContain("secret");
+    }
+
+    @Test
+    void 利用者0件の起動でパスワードを自動生成してログに出さない(CapturedOutput output) {
+        try (var ctx = new SpringApplicationBuilder(ConsoleApplication.class).web(WebApplicationType.SERVLET)
+                .run("--server.port=0", "--spring.main.banner-mode=off")) {
+            assertThat(ctx.getBean(ConsoleProperties.class).users()).isEmpty();
+        }
+        assertThat(output.getAll()).doesNotContain("generated security password").doesNotContain("Using generated");
+    }
+
+    @Test
+    void 設定が不正ならアプリは起動しない() {
+        assertThatThrownBy(() -> new SpringApplicationBuilder(ConsoleApplication.class).web(WebApplicationType.SERVLET)
+                .run("--server.port=0", "--sidedoor.api.key= ").close()).isNotNull();
+    }
+}
