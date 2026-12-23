@@ -1,6 +1,7 @@
 dependencies {
     // バージョンをそろえるためだけに BOM を使う。Spring には依存しない。
     implementation(platform(libs.spring.boot.bom))
+    implementation("org.jspecify:jspecify")
     implementation(libs.picocli)
     implementation("tools.jackson.core:jackson-databind")
 

@@ -31,6 +31,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * スクリプトファイル(`<クラス名>/<メソッド指定>.js`)。
  * 名前の妥当性は判断せず、そのまま API へ送ってサーバに任せる。
@@ -80,7 +82,7 @@ record ScriptFile(Path path, String className, String method) {
     }
 
     /** 先頭から続くコメント行・空行の範囲にある {@code // @bean: 名前}。なければ null。 */
-    static String beanName(String content) {
+    static @Nullable String beanName(String content) {
         for (String line : content.lines().toList()) {
             String s = line.strip();
             if (s.isEmpty()) {

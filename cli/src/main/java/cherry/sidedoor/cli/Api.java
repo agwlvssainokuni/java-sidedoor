@@ -26,6 +26,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
 
+import org.jspecify.annotations.Nullable;
+
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 
@@ -38,7 +40,7 @@ final class Api implements AutoCloseable {
      * 応答。{@code error} は応答が得られない、または JSON として扱えないときの説明。
      * {@code body} は JSON として読めた本文(HTTP エラーでも読めれば入る)。
      */
-    record Reply(int status, JsonNode body, String error) {
+    record Reply(int status, @Nullable JsonNode body, @Nullable String error) {
         boolean isObject() {
             return error == null && body != null && body.isObject();
         }
@@ -55,7 +57,7 @@ final class Api implements AutoCloseable {
         this.settings = settings;
     }
 
-    Reply call(String method, String path, Map<String, String> query, String jsonBody) {
+    Reply call(String method, String path, Map<String, String> query, @Nullable String jsonBody) {
         URI uri = URI.create(settings.baseUrl() + BASE_PATH + path + queryString(query));
         HttpRequest.Builder b = HttpRequest.newBuilder(uri);
         if (!hasHeader("Accept")) {

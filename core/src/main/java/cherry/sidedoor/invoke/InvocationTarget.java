@@ -70,6 +70,7 @@ record InvocationTarget(Method method, @Nullable Object object) {
                 .findFirst().orElse(null);
     }
 
+    @SuppressWarnings("ReferenceEquality") // 同じオブジェクトかどうかを調べる
     private static Object unwrap(Object proxy) {
         Object current = proxy;
         try {

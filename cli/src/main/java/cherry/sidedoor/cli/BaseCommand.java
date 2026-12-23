@@ -25,6 +25,8 @@ import picocli.CommandLine.Spec;
 /** 各コマンドの共通部分。共通オプションは根のコマンドが持つ。 */
 abstract class BaseCommand implements Callable<Integer> {
 
+    /** picocli が実行前に必ず入れる。 */
+    @SuppressWarnings("NullAway.Init")
     @Spec
     CommandSpec spec;
 

@@ -26,6 +26,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.function.Function;
 
+import org.jspecify.annotations.Nullable;
+
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.IVersionProvider;
@@ -42,11 +44,11 @@ public final class SidedoorCli {
 
     @Option(names = "--url", paramLabel = "URL", scope = ScopeType.INHERIT,
             description = "接続先(既定: 環境変数 SIDEDOOR_URL、なければ http://localhost:8080)")
-    String url;
+    @Nullable String url;
 
     @Option(names = "--basic-auth", paramLabel = "USER:PASS", scope = ScopeType.INHERIT,
             description = "Basic 認証(Web コンソールやリバースプロキシを経由するとき)")
-    String basicAuth;
+    @Nullable String basicAuth;
 
     /** 複数の階層に書かれた --header をすべて残す(階層ごとに値が置き換わらないよう setter で貯める)。 */
     final List<String> headers = new java.util.ArrayList<>();
@@ -59,7 +61,7 @@ public final class SidedoorCli {
 
     @Option(names = "--format", paramLabel = "text|json", scope = ScopeType.INHERIT,
             description = "出力形式(既定: text)")
-    String format;
+    @Nullable String format;
 
     @Option(names = { "-h", "--help" }, usageHelp = true, scope = ScopeType.INHERIT, description = "使い方を表示する")
     boolean help;
@@ -67,11 +69,11 @@ public final class SidedoorCli {
     @Option(names = { "-V", "--version" }, versionHelp = true, scope = ScopeType.INHERIT, description = "バージョンを表示する")
     boolean version;
 
-    private final Function<String, String> env;
+    private final Function<String, @Nullable String> env;
     private final PrintStream out;
     private final PrintStream err;
 
-    SidedoorCli(Function<String, String> env, PrintStream out, PrintStream err) {
+    SidedoorCli(Function<String, @Nullable String> env, PrintStream out, PrintStream err) {
         this.env = env;
         this.out = out;
         this.err = err;
@@ -106,7 +108,7 @@ public final class SidedoorCli {
     }
 
     /** 終了コードを返す(テストから呼べるよう、System.exit はしない)。 */
-    static int run(String[] args, Function<String, String> env, PrintStream out, PrintStream err) {
+    static int run(String[] args, Function<String, @Nullable String> env, PrintStream out, PrintStream err) {
         SidedoorCli root = new SidedoorCli(env, out, err);
         CommandLine cmd = new CommandLine(root);
         // 階層をまたいで同じオプションを書いたときは、後のものを優先する

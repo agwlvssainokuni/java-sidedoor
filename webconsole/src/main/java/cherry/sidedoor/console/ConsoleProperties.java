@@ -37,7 +37,7 @@ public record ConsoleProperties(
         @DefaultValue("http://localhost:8080") String backendUrl,
         @DefaultValue("5s") Duration connectTimeout,
         @DefaultValue("5m") Duration readTimeout,
-        List<User> users) {
+        @DefaultValue List<User> users) {
 
     public record User(String username, String password) {
 
@@ -62,7 +62,7 @@ public record ConsoleProperties(
                 + "(ユーザー情報・クエリ・フラグメントなし、ポートは 1〜65535)にしてください";
         URI uri;
         try {
-            uri = URI.create(backendUrl == null ? "" : backendUrl.trim());
+            uri = URI.create(backendUrl.trim());
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException(problem);
         }
@@ -77,7 +77,7 @@ public record ConsoleProperties(
         if (connectTimeout.isZero() || connectTimeout.isNegative() || readTimeout.isZero() || readTimeout.isNegative()) {
             throw new IllegalArgumentException("sidedoor.console の時間切れは正の値にしてください");
         }
-        users = users == null ? List.of() : List.copyOf(users);
+        users = List.copyOf(users);
         Set<String> names = new HashSet<>();
         for (User u : users) {
             if (!names.add(u.username())) {

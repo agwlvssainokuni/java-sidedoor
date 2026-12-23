@@ -74,7 +74,8 @@ public class StubFileLoader {
 
     private StubFileResult register(Path file) {
         // "." のように名前のないディレクトリを渡されても、親ディレクトリ名が分かるようにする。
-        String className = String.valueOf(file.toAbsolutePath().normalize().getParent().getFileName());
+        Path parent = file.toAbsolutePath().normalize().getParent();
+        String className = parent == null || parent.getFileName() == null ? "" : parent.getFileName().toString();
         String fileName = file.getFileName().toString();
         String method = fileName.substring(0, fileName.length() - SUFFIX.length());
         Throwable error = null;

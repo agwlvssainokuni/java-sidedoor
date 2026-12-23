@@ -17,6 +17,7 @@
 package cherry.sidedoor.console;
 
 import java.net.URI;
+import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
@@ -27,7 +28,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param key 共有キー。未設定なら付けない。空白のみは設定エラー
  */
 @ConfigurationProperties("sidedoor.api")
-public record ApiProperties(@DefaultValue("X-Sidedoor-Api-Key") String header, String key) {
+public record ApiProperties(@DefaultValue("X-Sidedoor-Api-Key") String header, @Nullable String key) {
 
     public ApiProperties {
         if (key != null && key.isBlank()) {
@@ -37,7 +38,7 @@ public record ApiProperties(@DefaultValue("X-Sidedoor-Api-Key") String header, S
             // 非 ASCII は HTTP ヘッダに載せる際に文字化け(`?` への置換)する。
             throw new IllegalArgumentException("sidedoor.api.key は ASCII の印字可能文字だけにしてください");
         }
-        if (header == null || header.isBlank()) {
+        if (header.isBlank()) {
             throw new IllegalArgumentException("sidedoor.api.header が空です");
         }
         if (key != null) {

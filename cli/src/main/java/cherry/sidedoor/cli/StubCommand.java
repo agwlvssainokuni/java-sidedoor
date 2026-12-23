@@ -16,10 +16,13 @@
 
 package cherry.sidedoor.cli;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.jspecify.annotations.Nullable;
 
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
@@ -50,14 +53,9 @@ final class StubCommand {
     @Command(name = "put", description = "ファイルごとにスタブを登録する")
     static final class Put extends FileCommand {
         @Override
-        boolean readsContent() {
-            return true;
-        }
-
-        @Override
-        Api.Reply send(Api api, ScriptFile file, String content, String beanName) {
+        Api.Reply send(Api api, ScriptFile file) throws IOException {
             ObjectNode body = Json.MAPPER.createObjectNode();
-            body.put("script", content);
+            body.put("script", ScriptFile.read(file.path()));
             return api.call("PUT", "/stub", target(file), Json.MAPPER.writeValueAsString(body));
         }
 
@@ -75,12 +73,7 @@ final class StubCommand {
     @Command(name = "remove", description = "ファイルに対応するスタブを解除する(未登録でも成功)")
     static final class Remove extends FileCommand {
         @Override
-        boolean readsContent() {
-            return false;
-        }
-
-        @Override
-        Api.Reply send(Api api, ScriptFile file, String content, String beanName) {
+        Api.Reply send(Api api, ScriptFile file) {
             return api.call("DELETE", "/stub", target(file), null);
         }
 
@@ -98,12 +91,7 @@ final class StubCommand {
     @Command(name = "show", description = "ファイルに対応するスタブの登録内容を表示する")
     static final class Show extends FileCommand {
         @Override
-        boolean readsContent() {
-            return false;
-        }
-
-        @Override
-        Api.Reply send(Api api, ScriptFile file, String content, String beanName) {
+        Api.Reply send(Api api, ScriptFile file) {
             return api.call("GET", "/stub", target(file), null);
         }
 
@@ -121,7 +109,7 @@ final class StubCommand {
     /** list と clear に共通。失敗時は終了コード 1。 */
     abstract static class Bulk extends BaseCommand {
         @Option(names = "--class", paramLabel = "NAME", description = "登録時のクラス名で絞り込む")
-        String className;
+        @Nullable String className;
 
         abstract String httpMethod();
 
@@ -139,15 +127,16 @@ final class StubCommand {
                 reply = api.call(httpMethod(), "/stubs", query, null);
             }
             boolean ok = okObject(reply);
+            JsonNode body = reply.body();
             if (settings.json()) {
                 // 失敗しても標準出力は1つの JSON 文書にする。応答本文がなければ error だけの文書にする
-                if (reply.body() != null) {
-                    root().printJson(reply.body());
+                if (body != null) {
+                    root().printJson(body);
                 } else {
                     root().printJson(Json.MAPPER.createObjectNode().put("error", reply.error()));
                 }
-            } else if (ok) {
-                textLines(reply.body()).forEach(root().out()::println);
+            } else if (body != null && ok) {
+                textLines(body).forEach(root().out()::println);
             }
             if (!ok) {
                 root().err().println("エラー: " + String.join("\n  ", Render.failure(reply)).replaceFirst("^error: ", ""));

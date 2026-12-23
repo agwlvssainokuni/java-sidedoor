@@ -26,6 +26,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.Function;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * 共通オプションと環境変数から決まる接続設定。
  * 不正な指定は {@link IllegalArgumentException}(引数エラー)で知らせる。
@@ -38,8 +40,8 @@ record Settings(String baseUrl, List<Header> headers, boolean json) {
     record Header(String name, String value) {
     }
 
-    static Settings resolve(String url, String basicAuth, List<String> rawHeaders, String format,
-            Function<String, String> env) {
+    static Settings resolve(@Nullable String url, @Nullable String basicAuth, List<String> rawHeaders,
+            @Nullable String format, Function<String, @Nullable String> env) {
         boolean json = parseFormat(format);
 
         String target = url;
@@ -68,23 +70,21 @@ record Settings(String baseUrl, List<Header> headers, boolean json) {
             headers.add(checked(name, key, "環境変数 SIDEDOOR_API_KEY"));
         }
 
-        if (rawHeaders != null) {
-            for (String raw : rawHeaders) {
-                int colon = raw.indexOf(':');
-                if (colon < 0) {
-                    throw new IllegalArgumentException("--header は \"NAME: VALUE\" の形で指定してください");
-                }
-                String name = raw.substring(0, colon).strip();
-                if (name.isEmpty()) {
-                    throw new IllegalArgumentException("--header のヘッダ名が空です");
-                }
-                headers.add(checked(name, raw.substring(colon + 1).strip(), "--header"));
+        for (String raw : rawHeaders) {
+            int colon = raw.indexOf(':');
+            if (colon < 0) {
+                throw new IllegalArgumentException("--header は \"NAME: VALUE\" の形で指定してください");
             }
+            String name = raw.substring(0, colon).strip();
+            if (name.isEmpty()) {
+                throw new IllegalArgumentException("--header のヘッダ名が空です");
+            }
+            headers.add(checked(name, raw.substring(colon + 1).strip(), "--header"));
         }
         return new Settings(baseUrl, List.copyOf(headers), json);
     }
 
-    private static boolean parseFormat(String format) {
+    private static boolean parseFormat(@Nullable String format) {
         if (format == null || format.equalsIgnoreCase("text")) {
             return false;
         }

@@ -58,6 +58,7 @@ class ValueConverterTest {
     record Nested(Dto dto, List<Dto> list, LocalDate date, DayOfWeek day, BigDecimal amount) {
     }
 
+    @SuppressWarnings("ArrayRecordComponent") // 配列の項目への変換を試すため
     record Scalars(@Nullable Byte by, byte @Nullable [] bytes, @Nullable Float fl, double @Nullable [] doubles,
             @Nullable Boolean flag, @Nullable Integer number, @Nullable Long millis, @Nullable LocalDate date,
             @Nullable LocalDateTime dateTime, @Nullable LocalTime time, @Nullable OffsetDateTime offset,
