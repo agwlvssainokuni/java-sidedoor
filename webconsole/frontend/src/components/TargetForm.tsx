@@ -2,13 +2,14 @@ import { useMemo } from 'react'
 import type { ChangeEvent, KeyboardEvent } from 'react'
 import { classCandidates, simpleClassName } from '../targets'
 import type { TargetState } from '../useTarget'
+import { Button } from './Button'
 import { failureSummary } from './FailureView'
 
 /** 対象(クラス・Bean・メソッド)の選択。 */
 export function TargetForm({ target }: { target: TargetState }) {
   const {
     classText, setClassText, committed, allBeans, allBeansError, beans, methods,
-    beanName, setBeanName, method, setMethod, classError, loading, commitClass,
+    beanName, setBeanName, method, setMethod, classError, loading, commitClass, retry,
   } = target
 
   const candidates = useMemo(() => classCandidates(allBeans), [allBeans])
@@ -55,11 +56,21 @@ export function TargetForm({ target }: { target: TargetState }) {
         </datalist>
         <div id="class-status" className="field-status" role="status">
           {classError && classError.type !== 'aborted' && (
-            <span className="error-text">{failureSummary(classError)}</span>
+            <>
+              <span className="error-text">{failureSummary(classError)}</span>{' '}
+              <Button className="small" onClick={retry}>
+                再取得
+              </Button>
+            </>
           )}
           {!classError && loading && <span className="muted">候補を取得中…</span>}
           {!classError && !loading && allBeansError && allBeansError.type !== 'aborted' && (
-            <span className="muted">Bean の一覧を取得できませんでした({failureSummary(allBeansError)})。クラス名は直接入力できます。</span>
+            <>
+              <span className="muted">Bean の一覧を取得できませんでした({failureSummary(allBeansError)})。クラス名は直接入力できます。</span>{' '}
+              <Button className="small" onClick={retry}>
+                再取得
+              </Button>
+            </>
           )}
         </div>
       </div>

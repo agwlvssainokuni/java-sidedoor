@@ -5,7 +5,8 @@ export interface HistoryEntry extends Target {
   at: number
 }
 
-const KEY = 'sidedoor.history'
+export const HISTORY_KEY = 'sidedoor.history'
+const KEY = HISTORY_KEY
 export const HISTORY_LIMIT = 20
 
 function isEntry(v: unknown): v is HistoryEntry {
@@ -20,16 +21,21 @@ function isEntry(v: unknown): v is HistoryEntry {
   )
 }
 
-/** 壊れたデータや localStorage が使えない環境でも空の履歴として動く。 */
-export function loadHistory(): HistoryEntry[] {
+/** 読めなければ null(使えない・壊れている)。保存がなければ空の履歴。 */
+function readStored(): HistoryEntry[] | null {
   try {
     const raw = localStorage.getItem(KEY)
     if (!raw) return []
     const v: unknown = JSON.parse(raw)
-    return Array.isArray(v) ? v.filter(isEntry).slice(0, HISTORY_LIMIT) : []
+    return Array.isArray(v) ? v.filter(isEntry).slice(0, HISTORY_LIMIT) : null
   } catch {
-    return []
+    return null
   }
+}
+
+/** 壊れたデータや localStorage が使えない環境でも空の履歴として動く。 */
+export function loadHistory(): HistoryEntry[] {
+  return readStored() ?? []
 }
 
 function save(list: HistoryEntry[]) {
@@ -49,9 +55,14 @@ function same(a: HistoryEntry, b: HistoryEntry) {
   )
 }
 
-/** 新しい順。直前と同じ内容は重複させない(時刻だけ更新する)。 */
+/**
+ * 新しい順。直前と同じ内容は重複させない(時刻だけ更新する)。
+ * 別のタブで追加・消去された内容を失わないよう、保存の直前に読み直した内容へ足す。
+ * 読めないときだけ、手元の履歴を土台にする。
+ */
 export function addHistory(list: HistoryEntry[], entry: HistoryEntry): HistoryEntry[] {
-  const rest = list[0] && same(list[0], entry) ? list.slice(1) : list
+  const base = readStored() ?? list
+  const rest = base[0] && same(base[0], entry) ? base.slice(1) : base
   const next = [entry, ...rest].slice(0, HISTORY_LIMIT)
   save(next)
   return next

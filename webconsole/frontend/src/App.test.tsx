@@ -88,7 +88,7 @@ describe('App', () => {
     const user = userEvent.setup()
     render(<App />)
     const run = screen.getByRole('button', { name: '実行' })
-    expect(run).toBeDisabled()
+    expect(run).toHaveAttribute('aria-disabled', 'true')
     await selectTarget(user)
     expect(run).toBeEnabled()
     await user.click(run)
@@ -119,7 +119,7 @@ describe('App', () => {
     await user.tab()
     expect(await screen.findByText(/CLASS_NOT_FOUND/)).toBeInTheDocument()
     expect(screen.getByLabelText('メソッド')).toHaveValue('')
-    expect(screen.getByRole('button', { name: '実行' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '実行' })).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('通信中は二重に送信せず、例外・エラーを区別して表示する', async () => {
@@ -133,7 +133,7 @@ describe('App', () => {
     render(<App />)
     await selectTarget(user)
     await user.click(screen.getByRole('button', { name: '実行' }))
-    expect(screen.getByRole('button', { name: '実行' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '実行' })).toHaveAttribute('aria-disabled', 'true')
     await user.keyboard('{Control>}{Enter}{/Control}')
     release()
     const region = screen.getByRole('region', { name: '結果' })
@@ -227,6 +227,67 @@ describe('App', () => {
     expect(JSON.parse(localStorage.getItem('sidedoor.history')!)).toHaveLength(1)
     await user.click(within(history).getByRole('button', { name: '履歴を消去' }))
     expect(within(history).getByText('呼出しの履歴はありません。')).toBeInTheDocument()
+  })
+
+  it('履歴を選ぶと、クラス・Bean・メソッド・スクリプトに反映して呼出しのタブを開く', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem('sidedoor.history', JSON.stringify([
+      { className: SS, method: M2, beanName: 'sampleService', script: '[5, 6]', at: 1 },
+    ]))
+    render(<App />)
+    await user.click(screen.getByRole('tab', { name: 'スタブ' }))
+    await user.click(within(screen.getByRole('region', { name: '履歴' })).getByRole('button', { name: /^toBeInvoked2/ }))
+    expect(screen.getByLabelText('クラス')).toHaveValue(SS)
+    expect(screen.getByLabelText('メソッド')).toHaveValue(M2)
+    expect(screen.getByLabelText('Bean')).toHaveValue('sampleService')
+    expect(screen.getByRole('textbox', { name: '引数のスクリプト' })).toHaveTextContent('[5, 6]')
+    expect(screen.getByRole('tab', { name: '呼出し' })).toHaveAttribute('aria-selected', 'true')
+    await user.click(screen.getByRole('button', { name: '実行' }))
+    await waitFor(() => expect(calls.find((c) => c.path === '/invocations')).toBeDefined())
+    expect(calls.find((c) => c.path === '/invocations')!.body).toEqual({
+      className: SS, method: M2, beanName: 'sampleService', script: '[5, 6]',
+    })
+  })
+
+  describe('保存', () => {
+    let saved: { name: string; text: Promise<string> } | undefined
+    beforeEach(() => {
+      saved = undefined
+      let blob: Blob
+      URL.createObjectURL = vi.fn((b: Blob) => { blob = b; return 'blob:x' })
+      URL.revokeObjectURL = vi.fn()
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+        saved = { name: this.download, text: blob.text() }
+      })
+    })
+    afterEach(() => vi.restoreAllMocks())
+
+    it('呼出し: <shortMethod>.js に、Bean を選んでいれば // @bean: を付けて保存する', async () => {
+      const user = userEvent.setup()
+      render(<App />)
+      await selectTarget(user)
+      await user.selectOptions(screen.getByLabelText('Bean'), 'sampleService')
+      await user.click(screen.getByRole('textbox', { name: '引数のスクリプト' }))
+      await user.keyboard('[[1, 2]')
+      await user.click(screen.getByRole('button', { name: '保存' }))
+      expect(saved?.name).toBe('toBeInvoked2(Long,Long).js')
+      expect(await saved!.text).toBe('// @bean: sampleService\n[1, 2]')
+      // クラス名(置き場所のディレクトリ名)を案内している
+      expect(within(screen.getByRole('tabpanel')).getByText(SS, { selector: '.save-row .mono' })).toBeInTheDocument()
+    })
+
+    it('スタブ: Bean の指定は付けず、戻り値のスクリプトをそのまま保存する', async () => {
+      const user = userEvent.setup()
+      render(<App />)
+      await selectTarget(user)
+      await user.selectOptions(screen.getByLabelText('Bean'), 'sampleService')
+      await user.click(screen.getByRole('tab', { name: 'スタブ' }))
+      await user.click(screen.getByRole('textbox', { name: '戻り値のスクリプト' }))
+      await user.keyboard('9999')
+      await user.click(within(screen.getByRole('tabpanel')).getByRole('button', { name: '保存' }))
+      expect(saved?.name).toBe('toBeInvoked2(Long,Long).js')
+      expect(await saved!.text).toBe('9999')
+    })
   })
 
   it('タブは矢印キーで切り替えられる', async () => {

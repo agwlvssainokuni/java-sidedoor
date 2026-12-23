@@ -20,11 +20,15 @@ export function useTarget() {
 
   const controller = useRef<AbortController | null>(null)
   const loadedFor = useRef('')
+  const failedRef = useRef(false)
   const committedRef = useRef('')
+  const allCtl = useRef<AbortController | null>(null)
+  const allState = useRef<'idle' | 'loading' | 'ok' | 'failed'>('idle')
 
   const load = useCallback(async (className: string) => {
     controller.current?.abort()
     loadedFor.current = ''
+    failedRef.current = false
     setBeans([])
     setMethods([])
     setClassError(null)
@@ -41,27 +45,50 @@ export function useTarget() {
     ])
     if (c.signal.aborted) return
     setLoading(false)
-    loadedFor.current = className
     setBeans(b.ok ? b.data : [])
     setMethods(m.ok ? m.data : [])
     const failure = !b.ok ? b.failure : !m.ok ? m.failure : null
+    // 失敗したクラスは「取得済み」としない。同じクラスでも取り直せるようにする。
+    failedRef.current = failure !== null
+    if (!failure) loadedFor.current = className
     setClassError(failure && failure.type !== 'aborted' ? failure : null)
   }, [])
 
-  useEffect(() => {
+  /** Bean 全件(クラス欄の補完用)。失敗していれば、次の機会に取り直す。 */
+  const loadAllBeans = useCallback(async () => {
+    if (allState.current === 'loading' || allState.current === 'ok') return
+    allState.current = 'loading'
     const c = new AbortController()
-    fetchBeans(undefined, c.signal).then((r) => {
-      if (c.signal.aborted) return
-      if (r.ok) setAllBeans(r.data)
-      else if (r.failure.type !== 'aborted') setAllBeansError(r.failure)
-    })
-    return () => c.abort()
+    allCtl.current = c
+    const r = await fetchBeans(undefined, c.signal)
+    if (c.signal.aborted) return
+    if (r.ok) {
+      allState.current = 'ok'
+      setAllBeans(r.data)
+      setAllBeansError(null)
+    } else {
+      allState.current = 'failed'
+      if (r.failure.type !== 'aborted') setAllBeansError(r.failure)
+    }
   }, [])
+
+  useEffect(() => {
+    void loadAllBeans()
+    return () => {
+      allCtl.current?.abort()
+      allState.current = 'idle'
+    }
+  }, [loadAllBeans])
 
   const commitClass = useCallback(
     (text: string) => {
       const cls = text.trim()
-      if (cls === committedRef.current) return
+      void loadAllBeans()
+      if (cls === committedRef.current) {
+        // 確定済みと同じ入力でも、取得に失敗していれば取り直す。
+        if (cls && failedRef.current) void load(cls)
+        return
+      }
       committedRef.current = cls
       setCommitted(cls)
       // クラスが変わったら、古い Bean・メソッドの選択を残さない。
@@ -69,12 +96,13 @@ export function useTarget() {
       setMethod('')
       void load(cls)
     },
-    [load],
+    [load, loadAllBeans],
   )
 
   /** スタブ一覧や履歴から対象をそのまま反映する。候補の取得を待たずに選択を確定させる。 */
   const applyTarget = useCallback(
     (t: Target) => {
+      void loadAllBeans()
       setClassText(t.className)
       setBeanName(t.beanName)
       setMethod(t.method)
@@ -84,8 +112,14 @@ export function useTarget() {
         void load(t.className)
       }
     },
-    [load],
+    [load, loadAllBeans],
   )
+
+  /** 「再取得」ボタン。 */
+  const retry = useCallback(() => {
+    void loadAllBeans()
+    if (committedRef.current) void load(committedRef.current)
+  }, [load, loadAllBeans])
 
   useEffect(() => () => controller.current?.abort(), [])
 
@@ -103,8 +137,11 @@ export function useTarget() {
     setMethod,
     classError,
     loading,
+    /** 入力欄の内容が、確定済みのクラスと違う。 */
+    dirty: classText.trim() !== committed,
     commitClass,
     applyTarget,
+    retry,
   }
 }
 

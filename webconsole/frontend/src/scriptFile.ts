@@ -1,4 +1,5 @@
-const BEAN_COMMENT = /^\s*\/\/\s*@bean\s*:/
+// cli の ScriptFile と同じ判定。名前が空白だけの指定は、指定とみなさない。
+const BEAN_COMMENT = /^\/\/\s*@bean:(.*)$/
 
 /** 先頭から続くコメント行と空行の中に @bean 指定があるか(docs/architecture.md §3.6)。 */
 export function hasBeanComment(script: string): boolean {
@@ -6,7 +7,8 @@ export function hasBeanComment(script: string): boolean {
     const t = line.trim()
     if (t === '') continue
     if (!t.startsWith('//')) return false
-    if (BEAN_COMMENT.test(line)) return true
+    const m = BEAN_COMMENT.exec(t)
+    if (m && m[1]!.trim() !== '') return true
   }
   return false
 }

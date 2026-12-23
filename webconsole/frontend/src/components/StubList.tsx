@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Failure, StubInfo } from '../types'
 import { simpleClassName, toShortMethod } from '../targets'
+import { Button } from './Button'
 import { FailureView } from './FailureView'
 
 interface Props {
@@ -23,12 +24,12 @@ export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onR
       <div className="card-head">
         <h2>スタブ一覧</h2>
         <div className="actions">
-          <button type="button" onClick={onReload} disabled={busy}>
+          <Button onClick={onReload} disabled={busy}>
             再読込み
-          </button>
-          <button type="button" className="danger" onClick={() => setConfirming(true)} disabled={busy || stubs.length === 0}>
+          </Button>
+          <Button className="danger" onClick={() => setConfirming(true)} disabled={busy || stubs.length === 0}>
             全解除
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -36,19 +37,17 @@ export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onR
         <div className="confirm" role="group" aria-label="全解除の確認">
           <p>登録済みの {stubs.length} 件をすべて解除します。よろしいですか。</p>
           <div className="actions">
-            <button
-              type="button"
+            <Button
               className="danger solid"
+              disabled={busy}
               onClick={() => {
                 setConfirming(false)
                 onClear()
               }}
             >
               すべて解除する
-            </button>
-            <button type="button" onClick={() => setConfirming(false)}>
-              やめる
-            </button>
+            </Button>
+            <Button onClick={() => setConfirming(false)}>やめる</Button>
           </div>
         </div>
       )}
@@ -66,15 +65,14 @@ export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onR
                 <span className="mono item-main">{toShortMethod(s.method)}</span>
                 <span className="mono item-sub">{s.className}</span>
               </button>
-              <button
-                type="button"
+              <Button
                 className="small"
                 onClick={() => onRemove(s)}
                 disabled={busy}
                 aria-label={`解除: ${simpleClassName(s.className)}#${toShortMethod(s.method)}`}
               >
                 解除
-              </button>
+              </Button>
             </li>
           )
         })}

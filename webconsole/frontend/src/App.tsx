@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import * as api from './api'
 import { Editor, EMPTY_DOC, replaced, typed } from './components/Editor'
+import { Button } from './components/Button'
 import { FailureView } from './components/FailureView'
 import { HistoryList } from './components/HistoryList'
 import { OpStatus } from './components/OpStatus'
@@ -11,7 +12,7 @@ import type { ResultState } from './components/ResultView'
 import { StubList } from './components/StubList'
 import { TabList } from './components/TabList'
 import { TargetForm } from './components/TargetForm'
-import { addHistory, clearHistory, loadHistory } from './history'
+import { addHistory, clearHistory, HISTORY_KEY, loadHistory } from './history'
 import type { HistoryEntry } from './history'
 import { buildScriptFile, downloadText, scriptFileName } from './scriptFile'
 import { toShortMethod } from './targets'
@@ -25,40 +26,60 @@ const TABS: { key: TabKey; label: string }[] = [
 ]
 
 type Registered =
-  | { state: 'idle' }
   | { state: 'checking' }
   | { state: 'none' }
   | { state: 'found'; stub: StubInfo }
   | { state: 'error'; failure: Failure }
 
+const keyOf = (className: string, method: string) => `${className}#${method}`
+
+// 登録状況と操作結果は、どの対象についてのものかを key で持つ。
+// 表示は現在の対象と key が一致するものだけにして、別の対象に前の結果が出ないようにする。
+interface KeyedReg { key: string; status: Registered }
+interface KeyedMsg { key: string; msg: OpMessage }
+const NO_MSG: OpMessage = { kind: 'none' }
+
 export function App() {
   const target = useTarget()
-  const { committed, method, beanName, methods } = target
-  const ready = committed !== '' && method !== ''
+  const { committed, method, beanName, methods, dirty } = target
+  // 確定済みのクラスとメソッドがそろった対象。登録状況の確認の単位。
+  const targetKey = committed !== '' && method !== '' ? keyOf(committed, method) : null
+  // 入力欄が確定済みのクラスと違う間は、操作を受け付けない(前のクラスのメソッドを実行しないため)。
+  const ready = targetKey !== null && !dirty
+  const targetKeyRef = useRef(targetKey)
+  targetKeyRef.current = targetKey
 
   const [tab, setTab] = useState<TabKey>('invoke')
   const [argDoc, setArgDoc] = useState(EMPTY_DOC)
   const [stubDoc, setStubDoc] = useState(EMPTY_DOC)
-  const argScript = argDoc.text
   const stubScript = stubDoc.text
+  // 入力直後(再描画の前)にキー操作が届いても最新の内容を使えるよう、同期的に更新する参照も持つ。
+  const argText = useRef('')
+  const stubText = useRef('')
+  const typeArg = (text: string) => { argText.current = text; setArgDoc(typed(text)) }
+  const typeStub = (text: string) => { stubText.current = text; setStubDoc(typed(text)) }
+  const replaceArg = (text: string) => { argText.current = text; setArgDoc(replaced(text)) }
+  const replaceStub = (text: string) => { stubText.current = text; setStubDoc(replaced(text)) }
   const [result, setResult] = useState<ResultState>({ kind: 'idle' })
   const [history, setHistory] = useState<HistoryEntry[]>(loadHistory)
 
   const [stubs, setStubs] = useState<StubInfo[]>([])
   const [stubsLoaded, setStubsLoaded] = useState(false)
   const [stubsFailure, setStubsFailure] = useState<Failure | null>(null)
-  const [registered, setRegistered] = useState<Registered>({ state: 'idle' })
-  const [stubMsg, setStubMsg] = useState<OpMessage>({ kind: 'none' })
-  const [listMsg, setListMsg] = useState<OpMessage>({ kind: 'none' })
+  const [reg, setReg] = useState<KeyedReg | null>(null)
+  const [stubMsg, setStubMsg] = useState<KeyedMsg>({ key: '', msg: NO_MSG })
+  const [listMsg, setListMsg] = useState<OpMessage>(NO_MSG)
+
+  const registered: Registered | null = reg && reg.key === targetKey ? reg.status : null
+  const shownStubMsg = stubMsg.key === targetKey ? stubMsg.msg : NO_MSG
 
   const running = result.kind === 'running'
   const runningRef = useRef(false)
   const invokeCtl = useRef<AbortController | null>(null)
   const stubsCtl = useRef<AbortController | null>(null)
+  const lookupRef = useRef<{ key: string; ctl: AbortController } | null>(null)
   const stubBusyRef = useRef(false)
   const [stubBusy, setStubBusy] = useState(false)
-  const stubScriptRef = useRef(stubScript)
-  stubScriptRef.current = stubScript
 
   // ---- スタブ一覧 ----
   const reloadStubs = useCallback(async () => {
@@ -85,33 +106,52 @@ export function App() {
     }
   }, [reloadStubs])
 
+  // 別のタブでの履歴の変更を取り込む。
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === HISTORY_KEY || e.key === null) setHistory(loadHistory())
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
   // ---- 対象の登録状況 ----
+  const lookup = useCallback(async (className: string, m: string) => {
+    const key = keyOf(className, m)
+    lookupRef.current?.ctl.abort()
+    const ctl = new AbortController()
+    lookupRef.current = { key, ctl }
+    setReg({ key, status: { state: 'checking' } })
+    const r = await api.fetchStub(className, m, ctl.signal)
+    if (ctl.signal.aborted) return // 古い応答は捨てる
+    if (r.ok) setReg({ key, status: { state: 'found', stub: r.data } })
+    else if (r.failure.type === 'http' && r.failure.error.code === 'STUB_NOT_FOUND')
+      setReg({ key, status: { state: 'none' } })
+    else if (r.failure.type !== 'aborted') setReg({ key, status: { state: 'error', failure: r.failure } })
+  }, [])
+
   useEffect(() => {
     if (!committed || !method) {
-      setRegistered({ state: 'idle' })
+      lookupRef.current?.ctl.abort()
+      lookupRef.current = null
       return
     }
-    const c = new AbortController()
-    setRegistered({ state: 'checking' })
-    api.fetchStub(committed, method, c.signal).then((r) => {
-      if (c.signal.aborted) return
-      if (r.ok) {
-        setRegistered({ state: 'found', stub: r.data })
-        // 編集中のスクリプトがあるときは上書きしない(空のときだけ読み込む)。
-        if (stubScriptRef.current.trim() === '') setStubDoc(replaced(r.data.script))
-      } else if (r.failure.type === 'http' && r.failure.error.code === 'STUB_NOT_FOUND') {
-        setRegistered({ state: 'none' })
-      } else if (r.failure.type !== 'aborted') {
-        setRegistered({ state: 'error', failure: r.failure })
-      }
-    })
-    return () => c.abort()
-  }, [committed, method])
+    void lookup(committed, method)
+    return () => lookupRef.current?.ctl.abort()
+  }, [committed, method, lookup])
 
-  // 対象が変わったら、前の対象の操作結果は消す。
-  useEffect(() => {
-    setStubMsg({ kind: 'none' })
-  }, [committed, method])
+  // 登録・解除の応答が確認の応答より先に届いても、あとから古い確認の結果で上書きしない。
+  const invalidateLookup = (key?: string) => {
+    if (!key || lookupRef.current?.key === key) lookupRef.current?.ctl.abort()
+  }
+  /** 現在の対象についてのときだけ登録状況を反映する。 */
+  const setRegFor = (key: string, status: Registered) => {
+    if (targetKeyRef.current === key) setReg({ key, status })
+  }
+  /** 操作が失敗して状況が分からなくなったので、確認し直す。 */
+  const relookup = (className: string, m: string) => {
+    if (targetKeyRef.current === keyOf(className, m)) void lookup(className, m)
+  }
 
   // ---- 呼出し ----
   const doInvoke = useCallback(async () => {
@@ -120,13 +160,14 @@ export function App() {
     const c = new AbortController()
     invokeCtl.current = c
     setResult({ kind: 'running' })
-    setHistory((h) => addHistory(h, { className: committed, method, beanName, script: argScript, at: Date.now() }))
+    const script = argText.current
+    setHistory((h) => addHistory(h, { className: committed, method, beanName, script, at: Date.now() }))
     const r = await api.invoke(
       {
         className: committed,
         method,
         beanName: beanName || undefined,
-        script: argScript.trim() ? argScript : undefined,
+        script: script.trim() ? script : undefined,
       },
       c.signal,
     )
@@ -135,7 +176,7 @@ export function App() {
     if (r.ok) setResult({ kind: 'done', response: r.data })
     else if (r.failure.type === 'aborted') setResult({ kind: 'idle' })
     else setResult({ kind: 'failed', failure: r.failure })
-  }, [ready, committed, method, beanName, argScript])
+  }, [ready, committed, method, beanName])
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     // エディタ内の Ctrl/Cmd+Enter はエディタ側で処理済み。
@@ -147,7 +188,8 @@ export function App() {
   }
 
   // ---- スタブの登録・解除 ----
-  async function withStubBusy<T>(setMsg: (m: OpMessage) => void, text: string, op: () => Promise<T>) {
+  // 同時に1つだけ。完了時の反映は、操作した対象(key)についてだけ行う。
+  async function withStubBusy(setMsg: (m: OpMessage) => void, text: string, op: () => Promise<void>) {
     if (stubBusyRef.current) return
     stubBusyRef.current = true
     setStubBusy(true)
@@ -159,74 +201,110 @@ export function App() {
       setStubBusy(false)
     }
   }
+  const tabMsg = (key: string) => (msg: OpMessage) => setStubMsg({ key, msg })
 
-  const doRegister = () =>
-    withStubBusy(setStubMsg, '登録中…', async () => {
-      const r = await api.putStub(committed, method, stubScript)
+  const doRegister = () => {
+    if (!ready) return
+    const [cn, m, script, key] = [committed, method, stubText.current, targetKey!]
+    return withStubBusy(tabMsg(key), '登録中…', async () => {
+      invalidateLookup(key)
+      const r = await api.putStub(cn, m, script)
       if (r.ok) {
-        setRegistered({ state: 'found', stub: r.data })
-        setStubMsg({ kind: 'ok', text: '登録しました。' })
+        setRegFor(key, { state: 'found', stub: r.data })
+        tabMsg(key)({ kind: 'ok', text: '登録しました。' })
         void reloadStubs()
-      } else setStubMsg({ kind: 'failed', failure: r.failure })
+      } else {
+        tabMsg(key)({ kind: 'failed', failure: r.failure })
+        relookup(cn, m)
+      }
     })
+  }
 
-  const doUnregister = () =>
-    withStubBusy(setStubMsg, '解除中…', async () => {
-      const r = await api.deleteStub(committed, method)
+  const doUnregister = () => {
+    if (!ready) return
+    const [cn, m, key] = [committed, method, targetKey!]
+    return withStubBusy(tabMsg(key), '解除中…', async () => {
+      invalidateLookup(key)
+      const r = await api.deleteStub(cn, m)
       if (r.ok) {
-        setRegistered({ state: 'none' })
-        setStubMsg({ kind: 'ok', text: r.data.removed > 0 ? '解除しました。' : '登録されていませんでした。' })
+        setRegFor(key, { state: 'none' })
+        tabMsg(key)({ kind: 'ok', text: r.data.removed > 0 ? '解除しました。' : '登録されていませんでした。' })
         void reloadStubs()
-      } else setStubMsg({ kind: 'failed', failure: r.failure })
+      } else {
+        tabMsg(key)({ kind: 'failed', failure: r.failure })
+        relookup(cn, m)
+      }
     })
+  }
 
-  const removeFromList = (s: StubInfo) =>
-    withStubBusy(setListMsg, '解除中…', async () => {
+  const removeFromList = (s: StubInfo) => {
+    const key = keyOf(s.className, s.method)
+    return withStubBusy(setListMsg, '解除中…', async () => {
+      invalidateLookup(key)
       const r = await api.deleteStub(s.className, s.method)
       if (r.ok) {
         setListMsg({ kind: 'ok', text: `${toShortMethod(s.method)} を解除しました。` })
-        if (s.className === committed && s.method === method) setRegistered({ state: 'none' })
+        setRegFor(key, { state: 'none' })
+        // その対象についてタブに残る「登録しました。」などは、もう事実と違う。
+        setStubMsg((p) => (p.key === key ? { key: '', msg: NO_MSG } : p))
         void reloadStubs()
-      } else setListMsg({ kind: 'failed', failure: r.failure })
+      } else {
+        setListMsg({ kind: 'failed', failure: r.failure })
+        relookup(s.className, s.method)
+      }
     })
+  }
 
   const clearAll = () =>
     withStubBusy(setListMsg, '全解除中…', async () => {
+      invalidateLookup()
       const r = await api.deleteAllStubs()
       if (r.ok) {
         setListMsg({ kind: 'ok', text: `${r.data.removed} 件のスタブを解除しました。` })
-        if (ready) setRegistered({ state: 'none' })
+        if (targetKeyRef.current) setRegFor(targetKeyRef.current, { state: 'none' })
+        setStubMsg({ key: '', msg: NO_MSG })
         void reloadStubs()
-      } else setListMsg({ kind: 'failed', failure: r.failure })
+      } else {
+        setListMsg({ kind: 'failed', failure: r.failure })
+        relookup(committed, method)
+      }
     })
 
   // ---- 選択の反映 ----
   function selectStub(s: StubInfo) {
     // 一覧の値をそのまま使い、候補の取得を待たずに対象を確定させる。
     target.applyTarget({ className: s.className, method: s.method, beanName: '' })
-    setStubDoc(replaced(s.script))
-    setRegistered({ state: 'found', stub: s })
+    replaceStub(s.script)
+    setReg({ key: keyOf(s.className, s.method), status: { state: 'found', stub: s } })
     setTab('stub')
   }
 
   function selectHistory(h: HistoryEntry) {
     target.applyTarget({ className: h.className, method: h.method, beanName: h.beanName })
-    setArgDoc(replaced(h.script))
+    replaceArg(h.script)
     setTab('invoke')
+  }
+
+  function reload() {
+    setListMsg(NO_MSG)
+    void reloadStubs()
+    // 選択中の対象の登録状況も、一覧と同じ時点のものにする。
+    if (committed && method) void lookup(committed, method)
   }
 
   // ---- 保存 ----
   function save() {
+    if (!ready) return
     const short = methods.find((m) => m.method === method)?.shortMethod ?? toShortMethod(method)
-    const body = tab === 'invoke' ? buildScriptFile(argScript, beanName) : stubScript
+    const body = tab === 'invoke' ? buildScriptFile(argText.current, beanName) : stubText.current
     downloadText(scriptFileName(short), body)
   }
 
   const SavePane = (
     <div className="save-row">
-      <button type="button" onClick={save} disabled={!ready}>
+      <Button onClick={save} disabled={!ready}>
         保存
-      </button>
+      </Button>
       <span className="hint">
         {ready ? (
           <>
@@ -259,17 +337,21 @@ export function App() {
               <Editor
                 label="引数のスクリプト"
                 doc={argDoc}
-                onChange={(text) => setArgDoc(typed(text))}
+                onChange={typeArg}
                 onRun={doInvoke}
                 placeholder="例: [1, 2]  (空なら引数なし。Ctrl/Cmd+Enter で実行)"
               />
               <div className="hint">最後の式の値が引数になります。配列は各要素、それ以外は1個、値なしは引数なしです。</div>
               <div className="actions bar">
-                <button type="button" className="primary" onClick={() => void doInvoke()} disabled={!ready || running}>
+                <Button className="primary" onClick={() => void doInvoke()} disabled={!ready || running}>
                   実行
-                </button>
+                </Button>
                 {running && <span className="muted">実行中…</span>}
-                {!ready && <span className="muted">クラスとメソッドを選ぶと実行できます。</span>}
+                {!ready && (
+                  <span className="muted">
+                    {dirty ? 'クラス欄の入力を確定(Enter)すると操作できます。' : 'クラスとメソッドを選ぶと実行できます。'}
+                  </span>
+                )}
               </div>
               {SavePane}
               <ResultView result={result} />
@@ -279,29 +361,28 @@ export function App() {
               <RegisteredNote
                 registered={registered}
                 stubScript={stubScript}
-                onLoad={(s) => setStubDoc(replaced(s.script))}
+                onLoad={(s) => replaceStub(s.script)}
               />
               <div className="editor-label">戻り値のスクリプト</div>
               <Editor
                 label="戻り値のスクリプト"
                 doc={stubDoc}
-                onChange={(text) => setStubDoc(typed(text))}
+                onChange={typeStub}
                 placeholder="例: 9999  (最後の式の値が戻り値になります)"
               />
               <div className="actions bar">
-                <button
-                  type="button"
+                <Button
                   className="primary"
                   onClick={() => void doRegister()}
                   disabled={!ready || stubBusy || stubScript.trim() === ''}
                 >
                   登録
-                </button>
-                <button type="button" onClick={() => void doUnregister()} disabled={!ready || stubBusy}>
+                </Button>
+                <Button onClick={() => void doUnregister()} disabled={!ready || stubBusy}>
                   解除
-                </button>
+                </Button>
               </div>
-              <OpStatus message={stubMsg} />
+              <OpStatus message={shownStubMsg} />
               {SavePane}
             </div>
           </section>
@@ -313,14 +394,11 @@ export function App() {
             loaded={stubsLoaded}
             failure={stubsFailure}
             busy={stubBusy}
-            selected={ready ? { className: committed, method } : undefined}
+            selected={targetKey ? { className: committed, method } : undefined}
             onSelect={selectStub}
             onRemove={(s) => void removeFromList(s)}
             onClear={() => void clearAll()}
-            onReload={() => {
-              setListMsg({ kind: 'none' })
-              void reloadStubs()
-            }}
+            onReload={reload}
           />
           <OpStatus message={listMsg} />
           <HistoryList entries={history} onSelect={selectHistory} onClear={() => setHistory(clearHistory())} />
@@ -335,12 +413,13 @@ function RegisteredNote({
   stubScript,
   onLoad,
 }: {
-  registered: Registered
+  registered: Registered | null
   stubScript: string
   onLoad: (s: StubInfo) => void
 }) {
   let body = null
-  if (registered.state === 'checking') body = <span className="muted">登録状況を確認中…</span>
+  if (!registered) body = null
+  else if (registered.state === 'checking') body = <span className="muted">登録状況を確認中…</span>
   else if (registered.state === 'none') body = <span className="muted">この対象のスタブは登録されていません。</span>
   else if (registered.state === 'error') body = <FailureView failure={registered.failure} />
   else if (registered.state === 'found') {
@@ -353,9 +432,9 @@ function RegisteredNote({
         ) : (
           <>
             <span>エディタの内容と異なります。</span>{' '}
-            <button type="button" className="small" onClick={() => onLoad(registered.stub)}>
+            <Button className="small" onClick={() => onLoad(registered.stub)}>
               エディタへ読み込む
-            </button>
+            </Button>
           </>
         )}
       </>

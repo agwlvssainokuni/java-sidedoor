@@ -25,3 +25,19 @@ describe('scriptFile', () => {
     expect(scriptFileName('toBeStubbed1(Integer,Integer)')).toBe('toBeStubbed1(Integer,Integer).js')
   })
 })
+
+describe('空の @bean', () => {
+  it('名前が空の指定は指定とみなさず、選んだ Bean を付ける(cli の判定と同じ)', () => {
+    expect(hasBeanComment('// @bean:\n[1]')).toBe(false)
+    expect(hasBeanComment('// @bean:   \n[1]')).toBe(false)
+    expect(buildScriptFile('// @bean:\n[1]', 'sampleService')).toBe('// @bean: sampleService\n// @bean:\n[1]')
+  })
+
+  it('コロンの前に空白がある書き方は指定とみなさない(cli と同じ)', () => {
+    expect(hasBeanComment('// @bean : x\n[1]')).toBe(false)
+  })
+
+  it('名前があれば、後続のコメントを読み進めて見つける', () => {
+    expect(hasBeanComment('// @bean:\n// @bean: x\n[1]')).toBe(true)
+  })
+})

@@ -126,12 +126,12 @@ button {
   border-radius: 4px;
   cursor: pointer;
 }
-button:hover:not(:disabled) { background: var(--accent-soft); }
-button:disabled { opacity: 0.5; cursor: not-allowed; }
+button:hover:not([aria-disabled='true']) { background: var(--accent-soft); }
+button[aria-disabled='true'] { opacity: 0.5; cursor: not-allowed; }
 button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
-button.primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent); }
+button.primary:hover:not([aria-disabled='true']) { filter: brightness(1.08); background: var(--accent); }
 button.danger { color: var(--danger); border-color: var(--danger); }
-button.danger:hover:not(:disabled) { background: var(--danger-soft); }
+button.danger:hover:not([aria-disabled='true']) { background: var(--danger-soft); }
 button.danger.solid { background: var(--danger); color: var(--surface); }
 button.small { min-height: 1.6rem; padding: 0.1rem 0.5rem; font-size: 0.86em; }
 

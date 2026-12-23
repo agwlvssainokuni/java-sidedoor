@@ -1,4 +1,5 @@
 import type { HistoryEntry } from '../history'
+import { Button } from './Button'
 import { toShortMethod } from '../targets'
 
 interface Props {
@@ -13,9 +14,9 @@ export function HistoryList({ entries, onSelect, onClear }: Props) {
       <div className="card-head">
         <h2>履歴</h2>
         <div className="actions">
-          <button type="button" onClick={onClear} disabled={entries.length === 0}>
+          <Button onClick={onClear} disabled={entries.length === 0}>
             履歴を消去
-          </button>
+          </Button>
         </div>
       </div>
       {entries.length === 0 && <p className="muted">呼出しの履歴はありません。</p>}

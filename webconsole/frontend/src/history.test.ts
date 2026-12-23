@@ -54,3 +54,26 @@ describe('history', () => {
     expect(loadHistory()).toEqual([])
   })
 })
+
+describe('複数のタブ', () => {
+  it('保存の直前に読み直して、別のタブの履歴を失わない', () => {
+    const mine = addHistory([], e(1))
+    // 別のタブが追加した
+    localStorage.setItem('sidedoor.history', JSON.stringify([e(2), e(1)]))
+    const next = addHistory(mine, e(3))
+    expect(next.map((x) => x.at)).toEqual([3, 2, 1])
+    expect(loadHistory().map((x) => x.at)).toEqual([3, 2, 1])
+  })
+
+  it('別のタブが消去していれば、消去した状態へ足す', () => {
+    const mine = addHistory([], e(1))
+    localStorage.removeItem('sidedoor.history')
+    expect(addHistory(mine, e(2)).map((x) => x.at)).toEqual([2])
+  })
+
+  it('保存が壊れていれば、手元の履歴へ足す', () => {
+    const mine = addHistory([], e(1))
+    localStorage.setItem('sidedoor.history', '{broken')
+    expect(addHistory(mine, e(2)).map((x) => x.at)).toEqual([2, 1])
+  })
+})
