@@ -1,0 +1,108 @@
+package cherry.sidedoor.script;
+
+import java.util.stream.StreamSupport;
+
+import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.Engine;
+import org.graalvm.polyglot.PolyglotException;
+import org.graalvm.polyglot.PolyglotException.StackFrame;
+import org.graalvm.polyglot.Source;
+import org.graalvm.polyglot.SourceSection;
+import org.graalvm.polyglot.Value;
+import org.jspecify.annotations.Nullable;
+import org.springframework.context.ApplicationContext;
+
+/**
+ * JavaScript を評価する。複数のスレッドから同時に使える。
+ *
+ * <p>評価ごとに新しいコンテキストを使い、状態を持ち越さない。コンテキストは閉じない。{@code Java.extend} などで作った
+ * オブジェクトが、評価の後で使われるためである。参照されなくなればガベージコレクションで回収される。
+ */
+public class ScriptEvaluator {
+
+    private static final String LANGUAGE = "js";
+
+    private static final String SOURCE_NAME = "script.js";
+
+    private final ApplicationContext applicationContext;
+
+    private @Nullable Engine engine;
+
+    public ScriptEvaluator(ApplicationContext applicationContext) {
+        this.applicationContext = applicationContext;
+    }
+
+    /**
+     * スクリプトを評価する。
+     *
+     * @param args スクリプトから {@code args}、{@code arg0}、{@code arg1}、… で参照できる値
+     */
+    public ScriptResult evaluate(String script, @Nullable Object... args) {
+        try {
+            Context context = newContext();
+            Value bindings = context.getBindings(LANGUAGE);
+            bindings.putMember("appctx", applicationContext);
+            bindings.putMember("args", args);
+            for (int i = 0; i < args.length; i++) {
+                bindings.putMember("arg" + i, args[i]);
+            }
+            Value value = context.eval(source(script));
+            return new ScriptResult(ScriptValues.toJava(value), ScriptValues.isUndefined(value));
+        } catch (PolyglotException e) {
+            throw translate(e);
+        }
+    }
+
+    /** 評価せずに、構文だけを検査する。 */
+    public void checkSyntax(String script) {
+        try {
+            newContext().parse(source(script));
+        } catch (PolyglotException e) {
+            throw translate(e);
+        }
+    }
+
+    private Context newContext() {
+        Context.Builder builder = Context.newBuilder(LANGUAGE).engine(engine()).allowAllAccess(true);
+        ClassLoader classLoader = applicationContext.getClassLoader();
+        if (classLoader != null) {
+            builder.hostClassLoader(classLoader);
+        }
+        return builder.build();
+    }
+
+    /** 対象アプリの起動を遅くしないよう、最初に使うときに作る。 */
+    private synchronized Engine engine() {
+        if (engine == null) {
+            engine = Engine.newBuilder(LANGUAGE).option("engine.WarnInterpreterOnly", "false").build();
+        }
+        return engine;
+    }
+
+    private static Source source(String script) {
+        return Source.newBuilder(LANGUAGE, script, SOURCE_NAME).buildLiteral();
+    }
+
+    private static ScriptException translate(PolyglotException e) {
+        if (e.isHostException()) {
+            Throwable hostException = e.asHostException();
+            return ScriptException.ofHostException(hostException + location(e), hostException);
+        }
+        // 構文エラーのメッセージには、位置と該当行がすでに入っている。
+        return new ScriptException(e.isSyntaxError() ? e.getMessage().strip() : e.getMessage() + location(e), e);
+    }
+
+    /** エラーの位置。{@code throw} 文などでは例外自身が位置を持たないので、スタックトレースから探す。 */
+    private static String location(PolyglotException e) {
+        SourceSection section = e.getSourceLocation();
+        if (section == null) {
+            section = StreamSupport.stream(e.getPolyglotStackTrace().spliterator(), false)
+                    .filter(StackFrame::isGuestFrame)
+                    .map(StackFrame::getSourceLocation)
+                    .filter(s -> s != null && s.hasLines())
+                    .findFirst().orElse(null);
+        }
+        return section == null || !section.hasLines() ? ""
+                : " (%s:%d:%d)".formatted(SOURCE_NAME, section.getStartLine(), section.getStartColumn());
+    }
+}
