@@ -44,12 +44,12 @@ cli は Spring を使わないため、環境変数だけを読む。cli では�
 ### 3.1 組込み
 
 - Spring Boot の自動構成で部品を登録する。Web と AspectJ は必須の依存にしない(ないクラスパスでも起動できる)。
-- HTTP API は、Servlet の Web アプリで `sidedoor.api.enabled` が `false` でないときだけ登録する。
+- HTTP API は、Servlet の Web アプリで `sidedoor.api.enabled` が未設定か `true` のときだけ登録する(それ以外の値は無効とみなす)。専用のサーブレットを `/sidedoor/*` に登録するため、Spring MVC がなくても使える。
 - 共有キーの検証は `/sidedoor/*` に限定した Servlet フィルタで行う。UTF-8 のバイト列を定数時間で比較する。不一致は 401 `UNAUTHORIZED`。
 - 共有キーが空文字・空白のみなら起動に失敗させる。未設定なら、保護されていないことを起動時に WARN で出す。
 - ブラウザが別オリジンのページから送った要求(`Sec-Fetch-Site` が `same-origin`・`none` 以外、または `Sec-Fetch-Site` がなく `Origin` が要求先と異なるもの)は、対象アプリの CORS 設定にかかわらず 403 `CROSS_ORIGIN` で拒否する。
-- 対象アプリの Spring MVC の設定(CORS、API バージョニング、`@ModelAttribute` など)の影響を受けない。
-- 対象アプリが API のパスに接頭辞を付ける構成(`spring.mvc.servlet.path` など)では、フィルタの範囲から外れるため、API の中でも共有キーを検証する。
+- 対象アプリの Spring MVC の設定(パスの接頭辞、CORS、API バージョニング、`@ModelAttribute` など)の影響を受けない。その代わり、`spring.jpa.open-in-view` のような `DispatcherServlet` に依存する機能も効かない。遅延読込みの関連を持つエンティティを返すと `serializationError` になりうる。
+- 対象アプリ内の転送(forward)ではフィルタを通らないため、API の中でも共有キーを検証する。
 - API の処理で起きた例外は API の中で処理し、対象アプリの例外処理(`@ControllerAdvice` など)に渡さない。
 - 呼出し・スタブの登録・解除を、ロガー `cherry.sidedoor.audit` に INFO で記録する(操作、クラス、メソッド、結果、接続元アドレス。スクリプトの本文は DEBUG)。
 
@@ -84,7 +84,7 @@ cli は Spring を使わないため、環境変数だけを読む。cli では�
 
 書き間違いに気付けるよう、値が黙って変わる変換はエラーにする。小数部のある数値や `NaN` から整数、範囲を超える数値、数値から真偽値、空文字から文字列以外、配列・コレクションから単独の値や文字列、時差や時刻を捨てることになる日時の文字列、オブジェクトの未知の項目が当たる。
 
-JavaScript の `Date` から `LocalDate`・`LocalTime`・`LocalDateTime` へは、対象アプリの既定のタイムゾーンで変換する(`new Date(2026, 0, 2)` は 2026-01-02 になる)。オブジェクトの項目など変換できない場所ではエラーにする。
+JavaScript の `Date` から `LocalDate`・`LocalTime`・`LocalDateTime` へは、対象アプリの既定のタイムゾーンで変換する(`new Date(2026, 0, 2)` は 2026-01-02 になる)。コレクションの要素やオブジェクトの項目でも同じとする。
 
 ### 3.4 呼出し
 

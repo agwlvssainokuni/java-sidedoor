@@ -78,6 +78,8 @@ public class StubAspect {
 ```
 
 - 対象アプリが Spring Security を使っている場合は、`/sidedoor/**` への要求を許可し、CSRF 保護の対象から外してください。保護は次の共有キーで行います。
+- リバースプロキシを経由するときは、`Host` ヘッダを書き換えないでください。別オリジンからの要求とみなされ、拒否されることがあります。
+- 遅延読込みの関連を持つ JPA のエンティティは、そのままでは結果に表示できないことがあります。
 - 起動時に GraalVM の警告が出ます。抑えるには `--enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow -Dpolyglot.engine.WarnInterpreterOnly=false` を付けて起動します。
 
 ## スクリプト
