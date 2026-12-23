@@ -64,20 +64,20 @@ class ApiKeyTest {
 
         @Test
         void 存在しないパスでもキーを検証する() {
-            assertUnauthorized(get(port, "/sidedoor/none", "X-Sidedoor-Api-Key", null));
+            for (String path : new String[] { "/sidedoor", "/sidedoor/none", "/sidedoor/v1/stubs/" }) {
+                assertUnauthorized(get(port, path, "X-Sidedoor-Api-Key", null));
+                assertUnauthorized(get(port, path, "X-Sidedoor-Api-Key", "secret2"));
+            }
         }
 
         @Test
         void 許可しないHTTPメソッドでもキーを検証する() {
-            for (String method : new String[] { "POST", "PUT", "DELETE", "HEAD", "OPTIONS" }) {
+            for (String method : new String[] { "GET", "PUT", "DELETE", "HEAD", "OPTIONS" }) {
                 Response response = new ApiClient(port, "").send(method, "/sidedoor/v1/invocations", null, null);
                 assertThat(response.status()).as(method).isEqualTo(401);
                 if (!method.equals("HEAD")) {
                     assertThat(response.text("/code")).as(method).isEqualTo("UNAUTHORIZED");
                 }
-            }
-            for (String path : new String[] { "/sidedoor", "/sidedoor/v1", "/sidedoor/v1/stubs/" }) {
-                assertUnauthorized(get(port, path, "X-Sidedoor-Api-Key", "secret2"));
             }
         }
 

@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -140,14 +141,12 @@ public class SidedoorServlet extends HttpServlet {
         json.write(response, status, body);
     }
 
-    /** パスと HTTP メソッドに対応する処理を探す。なければ、{@code Allow} ヘッダを付けて例外にする。 */
+    /** パスと HTTP メソッドに対応する処理を探す。パスだけが合うときは、{@code Allow} ヘッダも付ける。 */
     private Operation find(HttpServletRequest request, HttpServletResponse response) {
         Map<String, Operation> resource = operations.get(String.valueOf(request.getPathInfo()));
         if (resource == null) {
-            String uri = request.getRequestURI();
-            String path = uri.startsWith(request.getContextPath()) ? uri.substring(request.getContextPath().length())
-                    : uri;
-            throw new SidedoorException(ErrorCode.PATH_NOT_FOUND, "パスが定義されていません: " + path);
+            throw new SidedoorException(ErrorCode.PATH_NOT_FOUND, "パスが定義されていません: "
+                    + request.getServletPath() + Objects.requireNonNullElse(request.getPathInfo(), ""));
         }
         Operation operation = resource.get(request.getMethod());
         if (operation == null) {
