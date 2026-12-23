@@ -191,6 +191,17 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
           </div>
         </section>
 
+        <div role="status" aria-live="polite">
+          {rec.comparison.kind === 'failed' && <FailureView failure={rec.comparison.failure} />}
+        </div>
+        {rec.comparison.kind === 'done' && (
+          <ComparisonView
+            comparison={rec.comparison.comparison}
+            onPrepare={(c, m) => onPrepareStub(c, m)}
+            onPrepareRollback={(c, m) => onPrepareStub(c, m, ROLLBACK_SCRIPT)}
+          />
+        )}
+
         {rec.detail.kind !== 'idle' && (
           <section className="rec-detail" aria-label="記録の内容">
             <div className="card-head">
@@ -209,17 +220,6 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
               </>
             )}
           </section>
-        )}
-
-        <div role="status" aria-live="polite">
-          {rec.comparison.kind === 'failed' && <FailureView failure={rec.comparison.failure} />}
-        </div>
-        {rec.comparison.kind === 'done' && (
-          <ComparisonView
-            comparison={rec.comparison.comparison}
-            onPrepare={(c, m) => onPrepareStub(c, m)}
-            onPrepareRollback={(c, m) => onPrepareStub(c, m, ROLLBACK_SCRIPT)}
-          />
         )}
       </>
     )

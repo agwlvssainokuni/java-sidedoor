@@ -84,8 +84,7 @@ export function ComparisonView({ comparison, onPrepare, onPrepareRollback }: Pro
         <section className="notice warn" aria-label="記録した呼出しの外での失敗">
           <strong>記録した呼出しの外で失敗した可能性があります</strong>
           <p>
-            ステータスは違いますが、呼出しの結果に例外・有無・呼出しの違いがありません。トランザクションの確定時など、
-            記録した呼出しの外で失敗したと考えられます。次の取消しのスタブを試してください。
+            ステータスは違いますが、呼出しの結果に例外・有無・呼出しの違いがありません。トランザクションの確定時など、記録した呼出しの外で失敗したと考えられます。次の取消しのスタブを試してください。
           </p>
         </section>
       )}
