@@ -31,7 +31,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import cherry.sidedoor.ErrorCode;
 import cherry.sidedoor.SidedoorException;
+import cherry.sidedoor.resolve.sub.PackagePrivateParent;
 import cherry.sidedoor.resolve.sub.PublicChild;
+import cherry.sidedoor.resolve.sub.PublicIntNumber;
 
 class MethodResolverTest {
 
@@ -255,6 +257,75 @@ class MethodResolverTest {
         }
     }
 
+    static class GenericNumber<T> {
+
+        public String number(T value) {
+            return value.getClass().getSimpleName();
+        }
+    }
+
+    interface IntegerNumber {
+
+        String number(Integer value);
+    }
+
+    /** 継承した {@code number(Integer)} と、引数が {@code int} であることだけが違うメソッドを宣言する。 */
+    static class BoxedByGenericParent extends GenericNumber<Integer> implements IntegerNumber {
+
+        public String number(int value) {
+            return "int";
+        }
+    }
+
+    static class IntegerNumberParent {
+
+        public String number(Integer value) {
+            return "Integer";
+        }
+    }
+
+    interface WiderReturn {
+
+        Object number(Integer value);
+    }
+
+    /** 戻り値の型の違いを埋める {@code Object number(Integer)} が、このクラスにできる。 */
+    static class WiderReturnNumber extends IntegerNumberParent implements WiderReturn {
+
+        public String number(int value) {
+            return "int";
+        }
+    }
+
+    interface Described {
+
+        default String describe(String value) {
+            return "default:" + value;
+        }
+    }
+
+    /** Java のコードから見える {@code describe} は、インタフェースのもの。 */
+    static class DescribedChild extends PackagePrivateParent implements Described {
+    }
+
+    interface GenericDescribed<T> {
+
+        default String describe(T value) {
+            return "default:" + value;
+        }
+    }
+
+    static class GenericDescribedChild extends PackagePrivateParent implements GenericDescribed<String> {
+    }
+
+    /** 親の {@code describe} とは、オーバーライドの関係がない。 */
+    static class DescribingChild extends PackagePrivateParent {
+
+        String describe(String value) {
+            return "child:" + value;
+        }
+    }
+
     private static List<String> candidates(Class<?> type) {
         return MethodResolver.candidates(type).stream().map(MethodNotation::canonical).toList();
     }
@@ -315,6 +386,34 @@ class MethodResolverTest {
                     .isEqualTo(OverridingEcho.class);
         }
         assertThat(actual(ExposedEcho.class, "echo")).isEqualTo("echo(String)");
+    }
+
+    @Test
+    void 継承したメソッドはintとIntegerのように違うだけのメソッドを宣言しても候補になる() {
+        assertThat(candidates(BoxedByGenericParent.class))
+                .containsExactly("number(int)", "number(java.lang.Object)");
+        assertThat(candidates(PublicIntNumber.class)).containsExactly("number(int)", "number(java.lang.Integer)");
+        assertThat(candidates(WiderReturnNumber.class)).containsExactly("number(int)", "number(java.lang.Integer)");
+
+        assertThat(MethodResolver.resolve(BoxedByGenericParent.class, "number(Integer)").getDeclaringClass())
+                .isEqualTo(GenericNumber.class);
+        assertThat(MethodResolver.resolve(PublicIntNumber.class, "number(Integer)").isBridge()).isFalse();
+    }
+
+    @Test
+    void 別のパッケージの公開していないメソッドは同じ引数型の候補を隠さない() {
+        assertThat(candidates(DescribedChild.class)).containsExactly("describe(java.lang.String)", "onlyInParent()");
+        assertThat(MethodResolver.resolve(DescribedChild.class, "describe").getDeclaringClass())
+                .isEqualTo(Described.class);
+
+        assertThat(candidates(GenericDescribedChild.class))
+                .containsExactly("describe(java.lang.Object)", "describe(java.lang.String)", "onlyInParent()");
+        assertThat(MethodResolver.resolve(GenericDescribedChild.class, "describe(Object)").getDeclaringClass())
+                .isEqualTo(GenericDescribed.class);
+
+        assertThat(candidates(DescribingChild.class)).containsExactly("describe(java.lang.String)", "onlyInParent()");
+        assertThat(MethodResolver.resolve(DescribingChild.class, "describe").getDeclaringClass())
+                .isEqualTo(DescribingChild.class);
     }
 
     @Test

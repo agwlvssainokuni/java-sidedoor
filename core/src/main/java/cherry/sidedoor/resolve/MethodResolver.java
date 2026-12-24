@@ -21,15 +21,14 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 
 import org.jspecify.annotations.Nullable;
-import org.springframework.core.BridgeMethodResolver;
 import org.springframework.core.ResolvableType;
 
 import cherry.sidedoor.ErrorCode;
@@ -56,45 +55,63 @@ public final class MethodResolver {
      * 指定できるメソッドを、正規の表記の順に返す。
      *
      * <p>クラスで宣言したメソッドと、継承した private 以外のメソッドからなる。{@code Object} のメソッド、オーバーライドされた
-     * もの、コンパイラが生成したものは含まない。
+     * もの、コンパイラが生成したものは含まない。同じ表記になるものは1つにする。
      */
     public static List<Method> candidates(Class<?> type) {
-        List<Method> candidates = new ArrayList<>();
-        Set<Signature> overridden = new HashSet<>();
-        Set<Method> bridged = new HashSet<>();
+        Map<Signature, Method> candidates = new HashMap<>();
+        Map<Signature, List<Method>> nearer = new HashMap<>();
         for (Class<?> declaring : TypeHierarchy.of(type)) {
             if (declaring == Object.class) {
                 continue;
             }
-            Set<Signature> declared = new HashSet<>();
+            List<Method> declared = new ArrayList<>();
             for (Method method : declaring.getDeclaredMethods()) {
                 if (declaring != type && !isInherited(method)) {
                     continue;
                 }
-                Signature signature = erasedSignature(method);
                 if (method.isBridge()) {
-                    Method target = BridgeMethodResolver.findBridgedMethod(method);
-                    // public でないクラスのメソッドを公開するための bridge は、引数型が呼び先と同じである。
-                    if (!Arrays.equals(target.getParameterTypes(), method.getParameterTypes())) {
-                        declared.add(signature);
-                        bridged.add(target);
+                    // 呼び先と引数型が同じ bridge は、public でないクラスのメソッドの公開か、戻り値の型の違いを埋めるもの。
+                    if (!hasSameParameterTypes(method, MethodSelection.bridged(method, declaring))) {
+                        declared.add(method);
                     }
                     continue;
                 }
                 if (method.isSynthetic()) {
                     continue;
                 }
-                declared.add(signature);
-                // bridge の呼び先は、その bridge と実際の引数型が同じでも、オーバーライドされていない。
-                if (!overridden.contains(signature)
-                        && (bridged.contains(method) || !overridden.contains(resolvedSignature(method, type)))) {
-                    candidates.add(method);
+                declared.add(method);
+                if (!isOverridden(method, type, nearer)) {
+                    // オーバーライドの関係がないのに同じ表記になるのは、別のパッケージの、公開していないメソッドがあるとき。
+                    // Java のコードから見えるほうを優先する。
+                    candidates.merge(erasedSignature(method), method,
+                            (near, far) -> Modifier.isPublic(far.getModifiers()) ? far : near);
                 }
             }
-            overridden.addAll(declared);
+            declared.forEach(method -> nearer.computeIfAbsent(erasedSignature(method), key -> new ArrayList<>())
+                    .add(method));
         }
-        candidates.sort(Comparator.comparing(MethodNotation::canonical));
-        return candidates;
+        return candidates.values().stream().sorted(Comparator.comparing(MethodNotation::canonical)).toList();
+    }
+
+    private static boolean isOverridden(Method method, Class<?> type, Map<Signature, List<Method>> nearer) {
+        // bridge が生成されない場合に備えて、実際の型でも調べる。bridge と実際の型が同じメソッドは、その呼び先である。
+        return nearer.getOrDefault(erasedSignature(method), List.of()).stream()
+                .anyMatch(each -> overrides(each, method))
+                || nearer.getOrDefault(resolvedSignature(method, type), List.of()).stream()
+                        .anyMatch(each -> !each.isBridge() && overrides(each, method));
+    }
+
+    /** 引数型が同じ、より近い型のメソッドが、オーバーライドしている(静的メソッドなら、隠している)か。 */
+    private static boolean overrides(Method nearer, Method method) {
+        int modifiers = method.getModifiers();
+        if (Modifier.isPublic(modifiers)) {
+            return Modifier.isPublic(nearer.getModifiers());
+        }
+        return Modifier.isProtected(modifiers) || MethodSelection.isSamePackage(method, nearer.getDeclaringClass());
+    }
+
+    private static boolean hasSameParameterTypes(Method a, Method b) {
+        return Arrays.equals(a.getParameterTypes(), b.getParameterTypes());
     }
 
     /** 指定に合うメソッドを1つに決める。 */
@@ -150,7 +167,7 @@ public final class MethodResolver {
         return new Signature(method.getName(), List.of(method.getParameterTypes()));
     }
 
-    /** 総称型の引数を、指定されたクラスでの具体的な型にしたもの。bridge が生成されない場合に備える。 */
+    /** 総称型の引数を、指定されたクラスでの具体的な型にしたもの。 */
     private static Signature resolvedSignature(Method method, Class<?> type) {
         return new Signature(method.getName(), resolvedParameterTypes(method, type));
     }

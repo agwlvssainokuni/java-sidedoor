@@ -183,8 +183,31 @@ class MethodInvokerTest {
     static class ExposedEcho extends Echo<Long> implements LongEcho {
     }
 
+    /** 継承した {@code echo(Long)} と、引数が {@code long} であることだけが違うメソッドを宣言する。 */
+    static class PrimitiveEcho extends Echo<Long> implements LongEcho {
+
+        public String echo(long value) {
+            return "long:" + value;
+        }
+    }
+
     @Configuration
     static class Config {
+
+        @Bean
+        PrimitiveEcho plainPrimitive() {
+            return new PrimitiveEcho();
+        }
+
+        @Bean
+        PrimitiveEcho cglibPrimitive() {
+            return new PrimitiveEcho();
+        }
+
+        @Bean
+        PrimitiveEcho jdkPrimitive() {
+            return new PrimitiveEcho();
+        }
 
         @Bean
         ExposedEcho plainEcho() {
@@ -444,6 +467,21 @@ class MethodInvokerTest {
                     new InvocationResult(ExposedEcho.class.getName(), "echo(java.lang.Object)", "Long:1", null));
             assertThat(INTERCEPTED).hasSize(intercepted);
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "plainPrimitive, 0, 0", "cglibPrimitive, 1, 1", "jdkPrimitive, 1, 0" })
+    void 引数がlongとLongのように違うだけのメソッドを呼び分ける(String beanName, int boxed, int primitive) {
+        for (String method : List.of("echo(Object)", "echo(Long)")) {
+            INTERCEPTED.clear();
+            assertThat(invoke(PrimitiveEcho.class, method, beanName, "1")).isEqualTo(
+                    new InvocationResult(PrimitiveEcho.class.getName(), "echo(java.lang.Object)", "Long:1", null));
+            assertThat(INTERCEPTED).hasSize(boxed);
+        }
+        INTERCEPTED.clear();
+        assertThat(invoke(PrimitiveEcho.class, "echo(long)", beanName, "1").value()).isEqualTo("long:1");
+        // JDK プロキシのインタフェースにない echo(long) は、実体に対して呼ぶ。
+        assertThat(INTERCEPTED).hasSize(primitive);
     }
 
     @Test

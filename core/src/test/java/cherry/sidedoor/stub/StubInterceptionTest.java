@@ -46,6 +46,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.EnableAspectJAutoProxy;
 
 import cherry.sidedoor.resolve.ClassResolver;
+import cherry.sidedoor.resolve.sub.PackagePrivateParent;
 import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ValueConversionException;
 import cherry.sidedoor.script.ValueConverter;
@@ -139,6 +140,40 @@ public class StubInterceptionTest {
     static class SubService extends Service {
     }
 
+    static class NumberBase<T> {
+
+        public String number(T value) {
+            return "Integer";
+        }
+    }
+
+    interface Numbers {
+
+        String number(int value);
+
+        String number(Integer value);
+    }
+
+    /** {@code number(Integer)} は継承し、{@code number(int)} は宣言する。 */
+    static class NumberService extends NumberBase<Integer> implements Numbers {
+
+        @Override
+        public String number(int value) {
+            return "int";
+        }
+    }
+
+    interface Described {
+
+        default String describe(String value) {
+            return "default:" + value;
+        }
+    }
+
+    /** 別のパッケージの親が、同じ名前と引数の、公開していないメソッドを持つ。 */
+    static class DescribedChild extends PackagePrivateParent implements Described {
+    }
+
     @Aspect
     static class StubAspect {
 
@@ -162,6 +197,16 @@ public class StubInterceptionTest {
         @Bean
         SubService subService() {
             return new SubService();
+        }
+
+        @Bean
+        NumberService numberService() {
+            return new NumberService();
+        }
+
+        @Bean
+        DescribedChild described() {
+            return new DescribedChild();
         }
 
         /** Spring Data のリポジトリのように、Bean 自体が JDK プロキシであるもの。 */
@@ -362,6 +407,38 @@ public class StubInterceptionTest {
         assertThat(finder.findAll()).containsExactly(new Dto(2L));
         register(Service.class, "defaultMethod", "'stubbed'");
         assertThat(calculator.defaultMethod()).isEqualTo("stubbed");
+    }
+
+    @Test
+    void 引数がintとIntegerのように違うだけのメソッドを取り違えない() {
+        Numbers numbers = (Numbers) context.getBean("numberService");
+        register(NumberService.class, "number(int)", "'stubbed int'");
+        assertThat(numbers.number(1)).isEqualTo("stubbed int");
+        assertThat(boxedNumber(numbers)).isEqualTo("Integer");
+
+        registry.clear(null);
+        register(NumberService.class, "number(Integer)", "'stubbed Integer'");
+        assertThat(numbers.number(1)).isEqualTo("int");
+        assertThat(boxedNumber(numbers)).isEqualTo("stubbed Integer");
+    }
+
+    /**
+     * {@code number(Integer)} を呼ぶ。Spring の CGLIB のプロキシは、インタフェースを通すとこの2つを取り違え、
+     * {@code number(int)} を動かすので、親クラスを通す。
+     */
+    @SuppressWarnings("unchecked")
+    private static String boxedNumber(Numbers numbers) {
+        return numbers instanceof NumberService service ? ((NumberBase<Integer>) service).number(1)
+                : numbers.number(Integer.valueOf(1));
+    }
+
+    /** 元の処理は、公開していないメソッドが選ばれて JVM のエラーになるが、スタブは効く。 */
+    @Test
+    void 別のパッケージの親の公開していないメソッドと同じ引数のデフォルトメソッドに効く() {
+        Described described = (Described) context.getBean("described");
+        assertThatExceptionOfType(IllegalAccessError.class).isThrownBy(() -> described.describe("x"));
+        register(DescribedChild.class, "describe", "'stubbed:' + arg0");
+        assertThat(described.describe("x")).isEqualTo("stubbed:x");
     }
 
     @Test

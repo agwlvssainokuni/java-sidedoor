@@ -26,6 +26,8 @@ import org.springframework.aop.framework.Advised;
 import org.springframework.aop.framework.AopProxyUtils;
 import org.springframework.aop.support.AopUtils;
 
+import cherry.sidedoor.resolve.MethodSelection;
+
 /**
  * リフレクションで呼び出すメソッドとオブジェクト。
  *
@@ -44,7 +46,7 @@ record InvocationTarget(Method method, @Nullable Object object) {
         if (AopUtils.isCglibProxy(bean)) {
             // CGLIB のプロキシのクラスは、横取りできるメソッドをすべてオーバーライドしている。総称型の親のメソッドは、
             // 引数型が異なることがあるため、実装クラスでのメソッドにそろえて比べる。
-            Method specific = AopUtils.getMostSpecificMethod(method, bean.getClass());
+            Method specific = MethodSelection.specific(method, bean.getClass());
             boolean intercepted = !Modifier.isPrivate(method.getModifiers())
                     && Stream.of(bean.getClass().getDeclaredMethods()).anyMatch(each -> isSameSignature(each, specific));
             return new InvocationTarget(method, intercepted ? bean : unwrap(bean));
@@ -60,13 +62,13 @@ record InvocationTarget(Method method, @Nullable Object object) {
     /** JDK プロキシが実装するインタフェースから、対応するメソッドを探す。 */
     private static @Nullable Method findInterfaceMethod(Method method, Object proxy) {
         Class<?> targetClass = AopProxyUtils.ultimateTargetClass(proxy);
-        Method specific = AopUtils.getMostSpecificMethod(method, targetClass);
+        Method specific = MethodSelection.specific(method, targetClass);
         return Stream.of(proxy.getClass().getInterfaces())
                 .flatMap(type -> Stream.of(type.getMethods()))
                 .filter(each -> each.getName().equals(method.getName())
                         && each.getParameterCount() == method.getParameterCount()
                         && !Modifier.isStatic(each.getModifiers()))
-                .filter(each -> AopUtils.getMostSpecificMethod(each, targetClass).equals(specific))
+                .filter(each -> MethodSelection.specific(each, targetClass).equals(specific))
                 .findFirst().orElse(null);
     }
 
