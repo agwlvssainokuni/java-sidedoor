@@ -379,6 +379,31 @@ describe('記録のタブ: 比較の結果', () => {
     expect(inRec().getByRole('button', { name: /^取消しのスタブを用意/ })).toBeInTheDocument()
   })
 
+  it('outsideCalls のときは、候補より先に取消しのスタブを示す', async () => {
+    comparison = () => json(200, { ...COMPARISON, differences: [{ ...diffPresence, kind: 'VALUE' }], outsideCalls: true })
+    const user = userEvent.setup()
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+    await compare(user)
+    const rollback = inRec().getByRole('region', { name: '更新を取り消す場所' })
+    const candidate = inRec().getByRole('region', { name: 'スタブの候補' })
+    expect(rollback.compareDocumentPosition(candidate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(candidate).toHaveTextContent('原因ではないことが多くあります')
+  })
+
+  it('outsideCalls でも取り消す場所がなければ、そのことを示す', async () => {
+    comparison = () => json(200, { base: 12, target: 13, differences: [], outsideCalls: true, rollbackPoints: [] })
+    const user = userEvent.setup()
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+    await compare(user)
+    const note = inRec().getByRole('region', { name: '記録した呼出しの外での失敗' })
+    expect(note).toHaveTextContent('トランザクションを始めたメソッドは、記録した呼出しの中にありません')
+    expect(note).not.toHaveTextContent('取消しのスタブを試してください')
+  })
+
   it('違いがなければ、その旨を示す', async () => {
     comparison = () => json(200, { base: 12, target: 13, differences: [], rollbackPoints: [] })
     const user = userEvent.setup()

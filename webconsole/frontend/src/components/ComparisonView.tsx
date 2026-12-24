@@ -59,32 +59,40 @@ function DiffTitle({ diff }: { diff: Difference }) {
   )
 }
 
-/** 比較の結果。候補を最初に、次に記録の外での失敗、取消しのスタブ、違いの一覧の順。 */
+/** 比較の結果。候補を最初に示す。記録した呼出しの外で失敗したときは、候補より先に、取消しのスタブを示す。 */
 export function ComparisonView({ comparison, onPrepare, onPrepareRollback }: Props) {
   const { differences, suggested, outsideCalls, rollbackPoints } = comparison
   const candidate = suggested !== undefined ? differences[suggested] : undefined
+  const candidateSection = candidate && (
+    <section className="candidate" aria-label="スタブの候補">
+      <h3>スタブの候補</h3>
+      <p className="candidate-title">
+        <DiffTitle diff={candidate} />
+      </p>
+      <DiffBody diff={candidate} onPrepare={onPrepare} />
+      <p className="hint">
+        {outsideCalls
+          ? '採番や時刻の違いのように、原因ではないことが多くあります。'
+          : '最も見込みのある違いです。原因と断定するものではありません。'}
+      </p>
+    </section>
+  )
   return (
     <section className="comparison" aria-label="比較の結果">
       <p className="muted">
         基準 <span className="mono">#{comparison.base}</span> と比較先 <span className="mono">#{comparison.target}</span> を比べました。
       </p>
 
-      {candidate && (
-        <section className="candidate" aria-label="スタブの候補">
-          <h3>スタブの候補</h3>
-          <p className="candidate-title">
-            <DiffTitle diff={candidate} />
-          </p>
-          <DiffBody diff={candidate} onPrepare={onPrepare} />
-          <p className="hint">最も見込みのある違いです。原因と断定するものではありません。</p>
-        </section>
-      )}
+      {!outsideCalls && candidateSection}
 
       {outsideCalls && (
         <section className="notice warn" aria-label="記録した呼出しの外での失敗">
           <strong>記録した呼出しの外で失敗した可能性があります</strong>
           <p>
-            ステータスは違いますが、呼出しの結果に例外・有無・呼出しの違いがありません。トランザクションの確定時など、記録した呼出しの外で失敗したと考えられます。次の取消しのスタブを試してください。
+            ステータスは違いますが、呼出しの結果に例外・有無・呼出しの違いがありません。トランザクションの確定時など、記録した呼出しの外で失敗したと考えられます。
+            {rollbackPoints.length > 0
+              ? '次の取消しのスタブを試してください。'
+              : 'トランザクションを始めたメソッドは、記録した呼出しの中にありません。'}
           </p>
         </section>
       )}
@@ -109,6 +117,8 @@ export function ComparisonView({ comparison, onPrepare, onPrepareRollback }: Pro
           </ul>
         </section>
       )}
+
+      {outsideCalls && candidateSection}
 
       <h3>違いの一覧(終わった順)</h3>
       {differences.length === 0 ? (
