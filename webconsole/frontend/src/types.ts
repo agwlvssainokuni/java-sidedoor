@@ -141,3 +141,11 @@ export interface Comparison {
   outsideCalls?: boolean
   rollbackPoints: RollbackPoint[]
 }
+
+/** 記録した呼出しと同じ結果になる、スタブのスクリプト。notes が空なら、同じ結果になることを確かめてある。 */
+export interface RecordScript {
+  className: string
+  method: string
+  script: string
+  notes: string[]
+}

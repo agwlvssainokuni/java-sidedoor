@@ -77,7 +77,6 @@ export function App() {
   const typeArg = (text: string) => { argText.current = text; setArgDoc(typed(text)) }
   const typeStub = (text: string) => { stubText.current = text; setStubDoc(typed(text)) }
   const replaceArg = (text: string) => { argText.current = text; setArgDoc(replaced(text)) }
-  const replaceStub = (text: string) => { stubText.current = text; setStubDoc(replaced(text)) }
   const [result, setResult] = useState<ResultState>({ kind: 'idle' })
   const [history, setHistory] = useState<HistoryEntry[]>(loadHistory)
 
@@ -86,6 +85,12 @@ export function App() {
   const [stubsFailure, setStubsFailure] = useState<Failure | null>(null)
   const [reg, setReg] = useState<KeyedReg | null>(null)
   const [stubMsg, setStubMsg] = useState<KeyedMsg>({ key: '', msg: NO_MSG })
+  /** エディタを置き換える。前の内容についての案内は残さない。 */
+  const replaceStub = (text: string) => {
+    stubText.current = text
+    setStubDoc(replaced(text))
+    setStubMsg({ key: '', msg: NO_MSG })
+  }
   const [listMsg, setListMsg] = useState<OpMessage>(NO_MSG)
 
   const registered: Registered | null = reg && reg.key === targetKey ? reg.status : null
@@ -298,9 +303,10 @@ export function App() {
   }
 
   /** 記録のタブから、対象を選んでスタブのタブを開く。script があるときだけエディタを置き換える。 */
-  function prepareStub(className: string, m: string, script?: string) {
+  function prepareStub(className: string, m: string, script?: string, message?: OpMessage) {
     target.applyTarget({ className, method: m, beanName: '' })
     if (script !== undefined) replaceStub(script)
+    if (message) setStubMsg({ key: keyOf(className, m), msg: message })
     setTab('stub')
     // 押したボタンは隠れるので、キーボードの位置を見失わないようにする。
     document.getElementById('op-tab-stub')?.focus()
