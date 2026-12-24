@@ -48,7 +48,7 @@ export function TargetForm({ target }: { target: TargetState }) {
   const hasMethod = methods.some((m) => m.method === method)
 
   return (
-    <section className="card target" aria-label="対象">
+    <section className="target" aria-label="対象">
       <div className="field wide">
         <label htmlFor="class-input">クラス</label>
         <input

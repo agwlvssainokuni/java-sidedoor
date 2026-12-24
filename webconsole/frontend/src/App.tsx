@@ -31,6 +31,7 @@ import { TabList } from './components/TabList'
 import { TargetForm } from './components/TargetForm'
 import { addHistory, clearHistory, HISTORY_KEY, loadHistory } from './history'
 import type { HistoryEntry } from './history'
+import { reveal } from './reveal'
 import { buildScriptFile, downloadText, scriptFileName } from './scriptFile'
 import { toShortMethod } from './targets'
 import type { Failure, StubInfo } from './types'
@@ -96,6 +97,7 @@ export function App() {
   const registered: Registered | null = reg && reg.key === targetKey ? reg.status : null
   const shownStubMsg = stubMsg.key === targetKey ? stubMsg.msg : NO_MSG
 
+  const resultEl = useRef<HTMLDivElement>(null)
   const running = result.kind === 'running'
   const runningRef = useRef(false)
   const invokeCtl = useRef<AbortController | null>(null)
@@ -200,6 +202,11 @@ export function App() {
     else if (r.failure.type === 'aborted') setResult({ kind: 'idle' })
     else setResult({ kind: 'failed', failure: r.failure })
   }, [ready, committed, method, beanName])
+
+  // 結果が出たら、見える位置へ寄せる。結果が替わったときだけ動く。待つ間に別のタブへ移っていたら動かさない。
+  useEffect(() => {
+    if (tab === 'invoke' && (result.kind === 'done' || result.kind === 'failed')) reveal(resultEl.current)
+  }, [result])
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     // エディタ内の Ctrl/Cmd+Enter はエディタ側で処理済み。
@@ -362,10 +369,13 @@ export function App() {
 
       <div className="layout">
         <main className="main">
-          <TargetForm target={target} />
-
           <section className="card">
             <TabList tabs={TABS} selected={tab} onSelect={setTab} idPrefix="op" />
+
+            {/* 入力の途中の内容や候補を保つため、「記録」のタブでは隠すだけでアンマウントしない。 */}
+            <div className="target-wrap" hidden={tab === 'record'}>
+              <TargetForm target={target} />
+            </div>
 
             <div role="tabpanel" id="op-panel-invoke" aria-labelledby="op-tab-invoke" hidden={tab !== 'invoke'}>
               <div className="editor-label">引数のスクリプト</div>
@@ -388,8 +398,10 @@ export function App() {
                   </span>
                 )}
               </div>
+              <div ref={resultEl}>
+                <ResultView result={result} />
+              </div>
               {SavePane}
-              <ResultView result={result} />
             </div>
 
             <div role="tabpanel" id="op-panel-stub" aria-labelledby="op-tab-stub" hidden={tab !== 'stub'}>

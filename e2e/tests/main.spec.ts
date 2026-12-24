@@ -94,6 +94,17 @@ for (const keyed of [false, true]) {
       await expect(result).toContainText('原因')
     })
 
+    test('画面: ノートパソコンの高さの画面でも、例外の原因までスクロールせずに見える', async ({ page }) => {
+      await page.setViewportSize({ width: 1360, height: 700 })
+      await page.goto(stack.consoleUrl)
+      await selectTarget(page, SAMPLE, 'toBeInvoked7(java.lang.String)')
+      await setScript(page, '引数のスクリプト', "['boom-message']")
+      await page.getByRole('button', { name: '実行' }).click()
+      const result = page.getByRole('region', { name: '結果' })
+      await expect(result.getByText('原因: boom-message')).toBeInViewport({ ratio: 1 })
+      await expect(result.getByText('java.lang.IllegalStateException')).toBeInViewport({ ratio: 1 })
+    })
+
     test('画面: 大きな long が精度を落とさず表示される', async ({ page }) => {
       await page.goto(stack.consoleUrl)
       await selectTarget(page, SAMPLE, 'toBeInvoked1(long,long)')

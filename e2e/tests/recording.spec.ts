@@ -31,8 +31,28 @@ test.describe('呼出しの記録と比較', () => {
     await stack?.stop()
   })
 
-  /** 記録を始め、同じ要求の1回目(成功)と2回目(例外のスタブで失敗)を記録して、画面で比べる。 */
-  async function compareFirstAndSecond(page: Page) {
+  const recording = async (enabled: boolean) => {
+    const r = await stack.demoFetch('/sidedoor/v1/recording', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    })
+    expect(r.status).toBe(200)
+  }
+
+  /** スタブがなく、記録も止まって空の状態にする。 */
+  async function reset() {
+    await recording(false)
+    await stack.demoFetch('/sidedoor/v1/records', { method: 'DELETE' })
+    await stack.clearStubs()
+  }
+
+  /**
+   * 記録を始め、同じ要求の1回目(成功)と2回目(例外のスタブで失敗)を記録して、画面で比べる。
+   *
+   * @param existing すでに残っている記録の件数
+   */
+  async function compareFirstAndSecond(page: Page, existing = 0) {
     await page.goto(stack.consoleUrl)
     await page.getByRole('tab', { name: '記録' }).click()
     await expect(page.getByText('記録していません')).toBeVisible()
@@ -50,13 +70,11 @@ test.describe('呼出しの記録と比較', () => {
     expect(put.status).toBe(200)
     expect((await stack.demoFetch(STUBBED1_URL)).status).toBe(500)
 
+    // 「再読込み」を押さなくても、記録中は一覧に現れる。
     const list = page.getByRole('region', { name: '記録の一覧' })
-    await expect(async () => {
-      await list.getByRole('button', { name: '再読込み' }).click()
-      await expect(list.getByRole('listitem')).toHaveCount(2, { timeout: 1000 })
-    }).toPass()
+    await expect(list.getByRole('listitem')).toHaveCount(existing + 2)
     await expect(list.getByRole('listitem').first()).toContainText('500')
-    await list.getByRole('listitem').last().getByRole('radio', { name: /^基準/ }).check()
+    await list.getByRole('listitem').nth(1).getByRole('radio', { name: /^基準/ }).check()
     await list.getByRole('listitem').first().getByRole('radio', { name: /^比較先/ }).check()
     await list.getByRole('button', { name: '比べる' }).click()
   }
@@ -76,13 +94,7 @@ test.describe('呼出しの記録と比較', () => {
   })
 
   test('基準と同じ結果のスタブを用意すると、スクリプトが入り、登録すると失敗していた要求が戻る', async ({ page }) => {
-    await stack.demoFetch('/sidedoor/v1/recording', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: false }),
-    })
-    await stack.demoFetch('/sidedoor/v1/records', { method: 'DELETE' })
-    await stack.clearStubs()
+    await reset()
     const first = await (await stack.demoFetch(STUBBED1_URL)).text()
     await compareFirstAndSecond(page)
 
@@ -102,17 +114,35 @@ test.describe('呼出しの記録と比較', () => {
     expect(await again.text()).toBe(first)
   })
 
+  test('ノートパソコンの高さの画面でも、記録がたまっていても、比べた結果がすぐ見える', async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 700 })
+    await reset()
+    await recording(true)
+    for (let i = 0; i < 30; i++) await stack.demoFetch(`${STUBBED1_URL}&n=${i}`)
+    await recording(false)
+    await compareFirstAndSecond(page, 30)
+
+    const candidate = page.getByRole('region', { name: 'スタブの候補' })
+    await expect(candidate.getByRole('heading', { name: 'スタブの候補' })).toBeInViewport({ ratio: 1 })
+    await expect(candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ })).toBeInViewport({ ratio: 1 })
+  })
+
+  test('「記録」のタブでは対象の欄を隠し、タブの位置は変わらない', async ({ page }) => {
+    await page.goto(stack.consoleUrl)
+    const tab = page.getByRole('tab', { name: '記録' })
+    const before = await tab.boundingBox()
+    await expect(page.getByLabel('クラス')).toBeVisible()
+    await tab.click()
+    await expect(page.getByLabel('クラス')).toBeHidden()
+    expect(await tab.boundingBox()).toEqual(before)
+    await page.getByRole('tab', { name: '呼出し' }).click()
+    await expect(page.getByLabel('クラス')).toBeVisible()
+  })
+
   test('対象アプリが記録しているのは、始めてから止めるまでの要求だけ', async () => {
-    const recording = (enabled: boolean) => stack.demoFetch('/sidedoor/v1/recording', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled }),
-    })
     const requests = async () => (await (await stack.demoFetch('/sidedoor/v1/records')).json()).records
       .map((r: { request: string }) => r.request)
-    await stack.clearStubs()
-    await recording(false)
-    await stack.demoFetch('/sidedoor/v1/records', { method: 'DELETE' })
+    await reset()
     await stack.demoFetch(`${STUBBED1_URL}&n=before`)
     await recording(true)
     await stack.demoFetch(`${STUBBED1_URL}&n=during`)
