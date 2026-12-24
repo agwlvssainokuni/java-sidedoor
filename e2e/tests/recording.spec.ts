@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { Page } from '@playwright/test'
 import { expect, test } from '../helpers/fixtures'
 import { startStack, type Stack } from '../helpers/stack'
 import { SAMPLE } from '../helpers/ui'
@@ -30,7 +31,8 @@ test.describe('呼出しの記録と比較', () => {
     await stack?.stop()
   })
 
-  test('同じ要求の1回目と2回目を比べ、候補のメソッドのスタブを用意する', async ({ page }) => {
+  /** 記録を始め、同じ要求の1回目(成功)と2回目(例外のスタブで失敗)を記録して、画面で比べる。 */
+  async function compareFirstAndSecond(page: Page) {
     await page.goto(stack.consoleUrl)
     await page.getByRole('tab', { name: '記録' }).click()
     await expect(page.getByText('記録していません')).toBeVisible()
@@ -57,6 +59,10 @@ test.describe('呼出しの記録と比較', () => {
     await list.getByRole('listitem').last().getByRole('radio', { name: /^基準/ }).check()
     await list.getByRole('listitem').first().getByRole('radio', { name: /^比較先/ }).check()
     await list.getByRole('button', { name: '比べる' }).click()
+  }
+
+  test('同じ要求の1回目と2回目を比べ、候補のメソッドのスタブを用意する', async ({ page }) => {
+    await compareFirstAndSecond(page)
 
     const candidate = page.getByRole('region', { name: 'スタブの候補' })
     await expect(candidate).toContainText('例外が違う')
@@ -67,6 +73,34 @@ test.describe('呼出しの記録と比較', () => {
     await expect(page.getByRole('tab', { name: 'スタブ' })).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByLabel('クラス')).toHaveValue(SAMPLE)
     await expect(page.getByLabel('メソッド')).toHaveValue(STUBBED1)
+  })
+
+  test('基準と同じ結果のスタブを用意すると、スクリプトが入り、登録すると失敗していた要求が戻る', async ({ page }) => {
+    await stack.demoFetch('/sidedoor/v1/recording', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: false }),
+    })
+    await stack.demoFetch('/sidedoor/v1/records', { method: 'DELETE' })
+    await stack.clearStubs()
+    const first = await (await stack.demoFetch(STUBBED1_URL)).text()
+    await stack.clearStubs()
+    await compareFirstAndSecond(page)
+
+    await page.getByRole('region', { name: 'スタブの候補' })
+      .getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
+    await expect(page.getByRole('tab', { name: 'スタブ' })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByLabel('メソッド')).toHaveValue(STUBBED1)
+    await expect(page.getByRole('textbox', { name: '戻り値のスクリプト' }))
+      .toHaveText(/^\/\/ 記録 #\d+ の toBeStubbed1\(Integer,Integer\) と同じ結果にする\s*7$/)
+    await expect(page.getByText('記録と同じ結果になることを確かめたスクリプトを入れました。')).toBeVisible()
+    expect((await stack.demoFetch(STUBBED1_URL)).status).toBe(500)
+
+    await page.getByRole('button', { name: '登録' }).click()
+    await expect(page.getByText('登録しました。')).toBeVisible()
+    const again = await stack.demoFetch(STUBBED1_URL)
+    expect(again.status).toBe(200)
+    expect(await again.text()).toBe(first)
   })
 
   test('対象アプリが記録しているのは、始めてから止めるまでの要求だけ', async () => {
