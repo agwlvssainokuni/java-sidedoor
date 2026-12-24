@@ -71,11 +71,11 @@ export function useRecording(active: boolean) {
   const detailCtl = useRef<AbortController | null>(null)
   const scriptCtl = useRef<AbortController | null>(null)
 
-  /** 待っているスクリプトの作成を捨てる。 */
-  const abortScript = useCallback(() => {
+  /** 待っているスクリプトの作成と、前の失敗の表示を捨てる。key は位置なので、中身が替わると別のボタンを指してしまう。 */
+  const resetScript = useCallback(() => {
     scriptCtl.current?.abort()
     scriptCtl.current = null
-    setScript((s) => (s.kind === 'loading' ? { kind: 'idle' } : s))
+    setScript({ kind: 'idle' })
   }, [])
 
   const reloadList = useCallback(async () => {
@@ -119,8 +119,8 @@ export function useRecording(active: boolean) {
 
   // 別のタブへ移ったら、待っているスクリプトの作成は捨てる。
   useEffect(() => {
-    if (!active) abortScript()
-  }, [active, abortScript])
+    if (!active) resetScript()
+  }, [active, resetScript])
 
   useEffect(
     () => () => {
@@ -174,7 +174,7 @@ export function useRecording(active: boolean) {
         listCtl.current?.abort()
         compareCtl.current?.abort()
         detailCtl.current?.abort()
-        abortScript()
+        resetScript()
         setRecords([])
         setListFailure(null)
         setBaseId(null)
@@ -207,7 +207,7 @@ export function useRecording(active: boolean) {
   const compare = async () => {
     if (!canCompare || comparison.kind === 'running') return
     compareCtl.current?.abort()
-    abortScript()
+    resetScript()
     const c = new AbortController()
     compareCtl.current = c
     setComparison({ kind: 'running' })
@@ -221,7 +221,7 @@ export function useRecording(active: boolean) {
   /** 内容を開く。開いている記録をもう一度選べば閉じる。 */
   const toggleDetail = async (id: number) => {
     detailCtl.current?.abort()
-    abortScript()
+    resetScript()
     if (detail.kind !== 'idle' && openId(detail) === id) {
       setDetail({ kind: 'idle' })
       return

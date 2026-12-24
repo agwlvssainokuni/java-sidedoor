@@ -35,13 +35,9 @@ interface Props {
 
 /** 記録から作ったスクリプトを入れたあとに、スタブのタブへ示す文言。notes はスクリプトの先頭のコメントにもあるので、並べない。 */
 function scriptMessage(s: RecordScript): OpMessage {
-  return {
-    kind: 'ok',
-    text:
-      s.notes.length === 0
-        ? '記録と同じ結果になることを確かめたスクリプトです。「登録」を押すと効きます。'
-        : '記録と違う点があります。スクリプトの先頭のコメントを確かめて、直してから登録してください。',
-  }
+  return s.notes.length === 0
+    ? { kind: 'ok', text: '記録と同じ結果になることを確かめたスクリプトを入れました。「登録」を押すと効きます。' }
+    : { kind: 'warn', text: '作ったスクリプトには注意があります。先頭のコメントを確かめ、必要なら直してから登録してください。' }
 }
 
 function RecordItem({

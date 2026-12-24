@@ -703,8 +703,7 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
     await waitFor(() => expect(screen.getByLabelText('メソッド')).toHaveValue(FIND))
     expect(stubEditorText()).toBe(SCRIPT_OK.script)
     expect(screen.getByRole('tab', { name: 'スタブ' })).toHaveFocus()
-    expect(msgOf()).toHaveTextContent('確かめたスクリプト')
-    expect(msgOf()).toHaveTextContent('「登録」を押すと効きます')
+    expect(msgOf()).toHaveTextContent('確かめたスクリプトを入れました。「登録」を押すと効きます')
     await settle()
     expect(count('PUT', '/stub')).toBe(0)
   })
@@ -714,9 +713,22 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
     const user = userEvent.setup()
     await toResult(user)
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
-    await waitFor(() => expect(msgOf()).toHaveTextContent('先頭のコメントを確かめて'))
+    await waitFor(() => expect(msgOf()).toHaveTextContent('先頭のコメントを確かめ'))
+    expect(msgOf().querySelector('.notice')).toHaveClass('warn')
     expect(msgOf()).not.toHaveTextContent('orders')
     expect(msgOf()).not.toHaveTextContent('確かめたスクリプト')
+  })
+
+  it('同じ対象に取消しのスタブを用意すると、前のスクリプトについての案内は消える', async () => {
+    recordScript = () => json(200, { ...SCRIPT_OK, className: SVC, method: REGISTER })
+    const user = userEvent.setup()
+    await toResult(user)
+    await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
+    await waitFor(() => expect(msgOf()).toHaveTextContent('確かめたスクリプト'))
+    await user.click(screen.getByRole('tab', { name: '記録' }))
+    await user.click(inRec().getByRole('button', { name: /^取消しのスタブを用意/ }))
+    expect(stubEditorText()).toContain('setRollbackOnly')
+    expect(msgOf()).toBeEmptyDOMElement()
   })
 
   it('outsideCalls の候補では目立たせない。CALL と知らない種類、基準のない違いには出さない', async () => {
@@ -799,6 +811,12 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
     expect(screen.getByRole('tab', { name: '記録' })).toHaveAttribute('aria-selected', 'true')
     const items = within(inRec().getByRole('list', { name: '違いの一覧' })).getAllByRole('listitem')
     expect(within(items[0]!).queryByText(/InputStream/)).not.toBeInTheDocument()
+
+    // 比べ直した結果の同じ位置に、前の失敗を残さない。
+    await user.click(inRec().getByRole('button', { name: '比べる' }))
+    await waitFor(() => expect(count('GET', '/comparison')).toBe(2))
+    expect(await candidate().findByRole('button', { name: new RegExp(`^${FROM_BASE}`) })).toBeInTheDocument()
+    expect(inRec().queryByText(/InputStream/)).not.toBeInTheDocument()
   })
 
   it('古い対象アプリ(PATH_NOT_FOUND)では、core を新しくする必要があると示す', async () => {
