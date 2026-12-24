@@ -58,6 +58,7 @@
 | 409 | `BEAN_AMBIGUOUS` | 型に合う Bean が複数あり、`@Primary` などでも1つに決まらない |
 | 409 | `METHOD_AMBIGUOUS` | 該当するメソッドが複数ある |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | `Content-Type` が `application/json` でない |
+| 422 | `SCRIPT_UNAVAILABLE` | 記録した呼出しの結果から、スクリプトを作れない |
 | 422 | `SCRIPT_ERROR` | スクリプトの構文エラー、評価中のエラー |
 | 422 | `ARGUMENT_MISMATCH` | 引数の過不足、引数型への変換の失敗 |
 | 500 | `INTERNAL_ERROR` | 想定外の例外(`exception` を必ず付ける) |
@@ -234,3 +235,19 @@
 | `PRESENCE` | 戻り値が null・空・0・false かどうかが違う |
 | `VALUE` | 戻り値の要約が違う(採番や時刻のように、原因ではない違いも含む) |
 | `CALL` | 呼び出したメソッドが違う。ここから後は比べない。片方の呼出しが先に終わっていれば、その側を省略する |
+
+`GET /record-script?id=&call=`: 記録(`id`)の中の呼出し(`calls` の `index`)と同じ結果になる、スタブのスクリプトを作る。登録はしない。対象アプリのクラスのオブジェクトを試しに組み立てて、記録と同じになるかを確かめる。
+
+```json
+{ "className": "a.b.CustomerRepository", "method": "findByName(java.lang.String)",
+  "script": "// 記録 #12 の findByName(String) と同じ結果を返す\n// 注意: orders は含めていません(PersistentBag)\n({id: 1, name: \"bob\"})",
+  "notes": [ "orders は含めていません(PersistentBag)" ] }
+```
+
+| 項目 | 内容 |
+| :--- | :--- |
+| `className`、`method` | スタブを登録する対象。呼出しの `className`、`method` と同じ |
+| `script` | そのまま登録できるスクリプト。`notes` と同じ内容を、先頭のコメントに含む |
+| `notes` | 記録と同じにならない点と、そのままでは使えない理由。空なら、同じ結果になることを確かめてある |
+
+記録か呼出しがなければ `RECORD_NOT_FOUND`、結果の写しがなければ(大きすぎる、`InputStream` のように組み立てられないなど)理由とともに `SCRIPT_UNAVAILABLE`。
