@@ -69,7 +69,7 @@ public final class MethodResolver {
                 }
                 if (method.isBridge()) {
                     // 呼び先と引数型が同じ bridge は、public でないクラスのメソッドの公開か、戻り値の型の違いを埋めるもの。
-                    if (!MethodSelection.hasSameParameterTypes(method, MethodSelection.bridged(method, declaring))) {
+                    if (!MethodSelection.hasSameParameterTypes(method, MethodSelection.bridged(method))) {
                         declared.add(method);
                     }
                     continue;
@@ -96,7 +96,8 @@ public final class MethodResolver {
         return nearer.getOrDefault(erasedSignature(method), List.of()).stream()
                 .anyMatch(each -> overrides(each, method, type))
                 || nearer.getOrDefault(resolvedSignature(method, type), List.of()).stream()
-                        .anyMatch(each -> !each.isBridge() && overrides(each, method, type));
+                        .anyMatch(each -> !each.isBridge() && overrides(each, method, type)
+                                && MethodSelection.hasOverridingTypeParameters(each, method));
     }
 
     /**

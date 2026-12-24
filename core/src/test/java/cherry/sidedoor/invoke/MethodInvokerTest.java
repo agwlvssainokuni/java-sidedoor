@@ -46,7 +46,9 @@ import cherry.sidedoor.ErrorCode;
 import cherry.sidedoor.SidedoorException;
 import cherry.sidedoor.resolve.BeanResolver;
 import cherry.sidedoor.resolve.ClassResolver;
+import cherry.sidedoor.resolve.sub.NarrowParent;
 import cherry.sidedoor.resolve.sub.PackagePrivateParent;
+import cherry.sidedoor.resolve.sub.WideningParent;
 import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ValueConverter;
 
@@ -202,8 +204,39 @@ class MethodInvokerTest {
     static class DescribedChild extends PackagePrivateParent implements Described {
     }
 
+    static class WidenedChild extends WideningParent {
+    }
+
+    static class FinalEcho<T> {
+
+        public final String echo(T value) {
+            return "final:" + value;
+        }
+    }
+
+    interface DefaultEcho {
+
+        default String echo(Long value) {
+            return "default:" + value;
+        }
+    }
+
+    /** インタフェースのメソッドを通した呼出しは、{@code echo(Long)} の bridge で横取りできる。 */
+    static class FinalEchoChild extends FinalEcho<Long> implements DefaultEcho {
+    }
+
     @Configuration
     static class Config {
+
+        @Bean
+        WidenedChild cglibWidened() {
+            return new WidenedChild();
+        }
+
+        @Bean
+        FinalEchoChild cglibFinal() {
+            return new FinalEchoChild();
+        }
 
         @Bean
         DescribedChild plainDescribed() {
@@ -518,6 +551,18 @@ class MethodInvokerTest {
         // Java のコードから見えるのはインタフェースのメソッドだが、JVM は親のメソッドを選ぶので、呼び出せない。
         assertThat(invoke(DescribedChild.class, "describe", beanName, "'x'").thrown())
                 .isInstanceOf(IllegalAccessError.class);
+    }
+
+    @Test
+    void 親の公開していないメソッドでもサブクラスで公開していればアスペクトが効く() {
+        assertThat(invoke(NarrowParent.class, "find", "cglibWidened", "1").value()).isEqualTo("widening:1");
+        assertThat(INTERCEPTED).containsExactly("find");
+    }
+
+    @Test
+    void finalのメソッドもインタフェースを通せばアスペクトが効く() {
+        assertThat(invoke(DefaultEcho.class, "echo", "cglibFinal", "1").value()).isEqualTo("final:1");
+        assertThat(INTERCEPTED).containsExactly("echo");
     }
 
     @Test

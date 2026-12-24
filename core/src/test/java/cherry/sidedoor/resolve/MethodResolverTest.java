@@ -36,6 +36,7 @@ import cherry.sidedoor.ErrorCode;
 import cherry.sidedoor.SidedoorException;
 import cherry.sidedoor.resolve.sub.PackagePrivateParent;
 import cherry.sidedoor.resolve.sub.PublicChild;
+import cherry.sidedoor.resolve.sub.PublicConverter;
 import cherry.sidedoor.resolve.sub.PublicIntNumber;
 
 class MethodResolverTest {
@@ -358,6 +359,46 @@ class MethodResolverTest {
         }
     }
 
+    static class GenericSaver<T> {
+
+        public String save(T value) {
+            return "T";
+        }
+    }
+
+    /** 型引数を持つメソッドは、持たないメソッドをオーバーライドしない。 */
+    static class SaverWithTypeParameter extends GenericSaver<Integer> {
+
+        public <S extends Integer> String save(S value) {
+            return "S";
+        }
+    }
+
+    interface Pairs<K, V> {
+
+        String pair(K key, V value);
+    }
+
+    static class GenericPairs<K> {
+
+        public String pair(K key, Integer value) {
+            return "Integer";
+        }
+    }
+
+    interface StringPairs extends Pairs<String, Integer> {
+
+        @Override
+        String pair(String key, Integer value);
+    }
+
+    static class IntPairs extends GenericPairs<String> implements StringPairs {
+
+        public String pair(String key, int value) {
+            return "int";
+        }
+    }
+
     interface Tagged<T> {
     }
 
@@ -371,6 +412,17 @@ class MethodResolverTest {
         }
 
         void tag(List<MissingTag> tags) {
+        }
+    }
+
+    /** 同じ名前と引数の数のメソッドが2つある。 */
+    static class TaggedPickers implements Picker<String>, Tagged<MissingTag> {
+
+        @Override
+        public void pick(String value) {
+        }
+
+        public void pick(Integer value) {
         }
     }
 
@@ -474,9 +526,19 @@ class MethodResolverTest {
             assertThat(candidates(type)).containsExactly("number(int)", "number(java.lang.Integer)");
         }
 
+        assertThat(candidates(IntPairs.class))
+                .containsExactly("pair(java.lang.Object,java.lang.Integer)", "pair(java.lang.String,int)");
+
         assertThat(MethodResolver.resolve(BoxedByGenericParent.class, "number(Integer)").getDeclaringClass())
                 .isEqualTo(GenericNumber.class);
         assertThat(MethodResolver.resolve(PublicIntNumber.class, "number(Integer)").isBridge()).isFalse();
+    }
+
+    @Test
+    void 実際の型が同じになる別のメソッドがあっても継承したメソッドは候補になる() {
+        assertThat(candidates(PublicConverter.class)).contains("convert(java.lang.Integer)");
+        assertThat(candidates(SaverWithTypeParameter.class))
+                .containsExactly("save(java.lang.Integer)", "save(java.lang.Object)");
     }
 
     @Test
@@ -501,6 +563,10 @@ class MethodResolverTest {
         assertThatExceptionOfType(TypeNotPresentException.class).isThrownBy(type::getGenericInterfaces);
         assertThat(candidates(type)).containsExactly("pick(java.lang.String)", "tag(java.util.List)");
         assertThat(actual(type, "tag")).isNull();
+
+        // bridge の呼び先が分からないので、インタフェースのメソッドも残る。
+        assertThat(candidates(new MissingTagClassLoader().loadClass(TaggedPickers.class.getName())))
+                .containsExactly("pick(java.lang.Integer)", "pick(java.lang.Object)", "pick(java.lang.String)");
     }
 
     @Test

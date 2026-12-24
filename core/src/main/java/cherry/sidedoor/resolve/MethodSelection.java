@@ -22,11 +22,12 @@ import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Stream;
 
-import org.jspecify.annotations.Nullable;
 import org.springframework.core.BridgeMethodResolver;
 import org.springframework.core.MethodClassKey;
 import org.springframework.core.ResolvableType;
@@ -36,8 +37,8 @@ import org.springframework.util.ConcurrentReferenceHashMap;
 /** 呼び出したときに、クラスで実際に動くメソッド。 */
 public final class MethodSelection {
 
-    /** 調べるのに時間がかかるので、残しておく。 */
-    private static final Map<MethodClassKey, Method> BRIDGED = new ConcurrentReferenceHashMap<>();
+    /** 横取りのたびに、スタブの数だけ調べるので、残しておく。 */
+    private static final Map<MethodClassKey, Method> SPECIFIC = new ConcurrentReferenceHashMap<>();
 
     private MethodSelection() {
     }
@@ -56,37 +57,87 @@ public final class MethodSelection {
         if (!ClassUtils.getUserClass(declaring).isAssignableFrom(userClass) && !Proxy.isProxyClass(declaring)) {
             return method;
         }
-        Method specific = ClassUtils.getMostSpecificMethod(method, userClass);
-        return specific.isBridge() ? bridged(specific, userClass) : specific;
+        return SPECIFIC.computeIfAbsent(new MethodClassKey(method, userClass), key -> select(method, userClass));
     }
 
-    /** 指定されたクラスでの、bridge の呼び先を返す。 */
-    static Method bridged(Method bridge, Class<?> type) {
-        return BRIDGED.computeIfAbsent(new MethodClassKey(bridge, type), key -> {
-            Method bridged = findBridged(bridge, type);
-            return bridged != null ? bridged : BridgeMethodResolver.getMostSpecificMethod(bridge, type);
+    private static Method select(Method method, Class<?> type) {
+        Method selected = overriding(method, type);
+        if (Modifier.isPublic(selected.getModifiers())) {
+            selected = ClassUtils.getMostSpecificMethod(selected, type);
+        }
+        if (!selected.isBridge()) {
+            return selected;
+        }
+        Method target = bridged(selected);
+        // 同じクラスのメソッドを呼ぶ bridge なら、サブクラスがオーバーライドしたものが動く。親のメソッドを呼ぶ bridge は、
+        // super の呼出しと同じで、ほかのものは動かない。
+        return target.getDeclaringClass() == selected.getDeclaringClass() && !hasSameParameterTypes(target, selected)
+                ? select(target, type) : target;
+    }
+
+    /**
+     * public でないメソッドを、親からサブクラスの順にたどり、最も近いオーバーライドを返す。途中で公開されていれば、別のパッケージの
+     * クラスにも及ぶ。
+     */
+    private static Method overriding(Method method, Class<?> type) {
+        int modifiers = method.getModifiers();
+        if (Modifier.isPublic(modifiers) || Modifier.isPrivate(modifiers) || Modifier.isStatic(modifiers)) {
+            return method;
+        }
+        List<Class<?>> subclasses = new ArrayList<>();
+        for (Class<?> c = type; c != null && c != method.getDeclaringClass(); c = c.getSuperclass()) {
+            subclasses.add(c);
+        }
+        Method current = method;
+        for (Class<?> subclass : subclasses.reversed()) {
+            if (isVisible(current, subclass)) {
+                current = Stream.of(subclass.getDeclaredMethods())
+                        .filter(each -> each.getName().equals(method.getName()) && hasSameParameterTypes(each, method)
+                                && isOverridable(each))
+                        .min(Comparator.comparing(Method::isBridge)).orElse(current);
+            }
+        }
+        return current;
+    }
+
+    /** bridge の呼び先を返す。分からなければ、bridge そのものを返す。 */
+    static Method bridged(Method bridge) {
+        return findBridged(bridge).orElseGet(() -> {
+            try {
+                return BridgeMethodResolver.findBridgedMethod(bridge);
+            } catch (LinkageError | TypeNotPresentException | MalformedParameterizedTypeException e) {
+                return bridge;
+            }
         });
     }
 
-    /** bridge がオーバーライドするメソッドと、指定されたクラスでの引数型が同じもののうち、最も近いもの。 */
-    private static @Nullable Method findBridged(Method bridge, Class<?> type) {
+    /** bridge がオーバーライドするメソッドと、bridge を宣言したクラスでの引数型が同じもののうち、最も近いもの。 */
+    private static Optional<Method> findBridged(Method bridge) {
+        Class<?> type = bridge.getDeclaringClass();
+        // 1つのクラスに複数あれば、本体があるもの、次に、bridge と引数型が同じものを優先する。
+        Comparator<Method> order = Comparator.comparing((Method each) -> Modifier.isAbstract(each.getModifiers()))
+                .thenComparing(each -> !hasSameParameterTypes(each, bridge));
         List<Method> members = TypeHierarchy.of(type).stream()
-                .flatMap(each -> Stream.of(each.getDeclaredMethods()))
-                .filter(each -> !each.isBridge() && !each.isSynthetic() && each.getName().equals(bridge.getName())
-                        && each.getParameterCount() == bridge.getParameterCount()
-                        && !Modifier.isStatic(each.getModifiers()) && isVisible(each, type))
+                .flatMap(each -> Stream.of(each.getDeclaredMethods())
+                        .filter(method -> !method.isBridge() && !method.isSynthetic()
+                                && method.getName().equals(bridge.getName())
+                                && method.getParameterCount() == bridge.getParameterCount()
+                                && isOverridable(method) && isVisible(method, type))
+                        .sorted(order))
                 .toList();
-        List<Class<?>> parameterTypes = List.of(bridge.getParameterTypes());
         try {
-            return members.stream().filter(each -> List.of(each.getParameterTypes()).equals(parameterTypes)).findFirst()
-                    .map(overridden -> resolveParameterTypes(overridden, type))
-                    .flatMap(actual -> members.stream()
-                            .filter(each -> resolveParameterTypes(each, type).equals(actual)).findFirst())
+            return members.stream().filter(each -> hasSameParameterTypes(each, bridge)).findFirst()
+                    .flatMap(overridden -> {
+                        List<Class<?>> parameterTypes = resolveParameterTypes(overridden, type);
+                        return members.stream()
+                                .filter(each -> hasOverridingTypeParameters(each, overridden)
+                                        && resolveParameterTypes(each, type).equals(parameterTypes))
+                                .findFirst();
+                    })
                     .filter(each -> each.getReturnType() != bridge.getReturnType()
-                            || !hasSameParameterTypes(each, bridge) || isExposing(bridge, each))
-                    .orElse(null);
+                            || !hasSameParameterTypes(each, bridge) || isExposing(bridge, each));
         } catch (LinkageError | TypeNotPresentException | MalformedParameterizedTypeException e) {
-            return null;
+            return Optional.empty();
         }
     }
 
@@ -102,6 +153,12 @@ public final class MethodSelection {
 
     static boolean hasSameParameterTypes(Method a, Method b) {
         return Arrays.equals(a.getParameterTypes(), b.getParameterTypes());
+    }
+
+    /** 型引数の数が、オーバーライドできる組合せか。型引数を持つメソッドは、持たないメソッドをオーバーライドしない。 */
+    static boolean hasOverridingTypeParameters(Method overriding, Method overridden) {
+        int count = overriding.getTypeParameters().length;
+        return count == 0 || count == overridden.getTypeParameters().length;
     }
 
     /** 引数型を、指定されたクラスで型変数を解決した型にしたもの。解決できない引数は、消去した型のままとする。 */
@@ -122,6 +179,10 @@ public final class MethodSelection {
             resolved.add(resolvedType == null ? erased[i] : resolvedType);
         }
         return resolved;
+    }
+
+    private static boolean isOverridable(Method method) {
+        return !Modifier.isPrivate(method.getModifiers()) && !Modifier.isStatic(method.getModifiers());
     }
 
     /** クラスで宣言しているか、継承して見えるメソッドか。別のパッケージの、公開していないメソッドは見えない。 */

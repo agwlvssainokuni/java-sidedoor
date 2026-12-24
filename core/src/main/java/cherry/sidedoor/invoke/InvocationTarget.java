@@ -45,10 +45,12 @@ record InvocationTarget(Method method, @Nullable Object object) {
         }
         if (AopUtils.isCglibProxy(bean)) {
             // CGLIB のプロキシのクラスは、横取りできるメソッドをすべてオーバーライドしている。総称型の親のメソッドは、
-            // 引数型が異なることがあるため、実装クラスでのメソッドにそろえて比べる。
+            // 引数型が異なることがあるため、実装クラスでのメソッドにそろえて比べる。実装が final でも、引数型の違う bridge を
+            // 横取りできることがあるので、元のメソッドでも比べる。
             Method specific = MethodSelection.specific(method, bean.getClass());
-            boolean intercepted = MethodSelection.isVisible(method, bean.getClass())
-                    && Stream.of(bean.getClass().getDeclaredMethods()).anyMatch(each -> isSameSignature(each, specific));
+            boolean intercepted = MethodSelection.isVisible(specific, bean.getClass())
+                    && Stream.of(bean.getClass().getDeclaredMethods())
+                            .anyMatch(each -> isSameSignature(each, specific) || isSameSignature(each, method));
             return new InvocationTarget(method, intercepted ? bean : unwrap(bean));
         }
         if (AopUtils.isJdkDynamicProxy(bean)) {
