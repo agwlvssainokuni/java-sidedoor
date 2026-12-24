@@ -19,9 +19,12 @@ package cherry.sidedoor.resolve;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
@@ -355,6 +358,48 @@ class MethodResolverTest {
         }
     }
 
+    interface Tagged<T> {
+    }
+
+    static class MissingTag {
+    }
+
+    static class TaggedPicker implements Picker<String>, Tagged<MissingTag> {
+
+        @Override
+        public void pick(String value) {
+        }
+    }
+
+    /** {@link TaggedPicker} は読み込めるが、{@link MissingTag} は見つからないクラスローダー。 */
+    static class MissingTagClassLoader extends ClassLoader {
+
+        MissingTagClassLoader() {
+            super(MissingTagClassLoader.class.getClassLoader());
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (name.equals(MissingTag.class.getName())) {
+                throw new ClassNotFoundException(name);
+            }
+            // public でないクラスは、同じクラスローダーのクラスからしか使えないので、まとめて読み直す。
+            if (!name.startsWith(MethodResolverTest.class.getName())) {
+                return super.loadClass(name, resolve);
+            }
+            Class<?> loaded = findLoadedClass(name);
+            if (loaded != null) {
+                return loaded;
+            }
+            try (InputStream in = getResourceAsStream(name.replace('.', '/') + ".class")) {
+                byte[] bytes = Objects.requireNonNull(in).readAllBytes();
+                return defineClass(name, bytes, 0, bytes.length);
+            } catch (IOException e) {
+                throw new ClassNotFoundException(name, e);
+            }
+        }
+    }
+
     private static List<String> candidates(Class<?> type) {
         return MethodResolver.candidates(type).stream().map(MethodNotation::canonical).toList();
     }
@@ -445,6 +490,13 @@ class MethodResolverTest {
         assertThat(candidates(DescribingChild.class)).containsExactly("describe(java.lang.String)", "onlyInParent()");
         assertThat(MethodResolver.resolve(DescribingChild.class, "describe").getDeclaringClass())
                 .isEqualTo(DescribingChild.class);
+    }
+
+    @Test
+    void 型引数のクラスがクラスパスになくても候補を挙げる() throws Exception {
+        Class<?> type = new MissingTagClassLoader().loadClass(TaggedPicker.class.getName());
+        assertThatExceptionOfType(TypeNotPresentException.class).isThrownBy(type::getGenericInterfaces);
+        assertThat(candidates(type)).containsExactly("pick(java.lang.String)");
     }
 
     @Test

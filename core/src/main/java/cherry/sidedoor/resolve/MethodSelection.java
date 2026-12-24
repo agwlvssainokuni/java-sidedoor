@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.core.BridgeMethodResolver;
 import org.springframework.core.MethodClassKey;
 import org.springframework.util.ClassUtils;
@@ -57,24 +58,32 @@ public final class MethodSelection {
 
     /** 指定されたクラスでの、bridge の呼び先を返す。 */
     static Method bridged(Method bridge, Class<?> type) {
-        return BRIDGED.computeIfAbsent(new MethodClassKey(bridge, type), key -> findBridged(bridge, type));
+        return BRIDGED.computeIfAbsent(new MethodClassKey(bridge, type), key -> {
+            Method bridged = findBridged(bridge, type);
+            return bridged != null ? bridged : BridgeMethodResolver.getMostSpecificMethod(bridge, type);
+        });
     }
 
     /** bridge がオーバーライドするメソッドと、指定されたクラスでの引数型が同じもののうち、最も近いもの。 */
-    private static Method findBridged(Method bridge, Class<?> type) {
+    private static @Nullable Method findBridged(Method bridge, Class<?> type) {
         List<Method> members = TypeHierarchy.of(type).stream()
                 .flatMap(each -> Stream.of(each.getDeclaredMethods()))
                 .filter(each -> !each.isSynthetic() && each.getName().equals(bridge.getName())
                         && each.getParameterCount() == bridge.getParameterCount() && isMember(each, type))
                 .toList();
         List<Class<?>> parameterTypes = List.of(bridge.getParameterTypes());
-        return members.stream().filter(each -> List.of(each.getParameterTypes()).equals(parameterTypes)).findFirst()
-                .map(overridden -> MethodResolver.resolvedParameterTypes(overridden, type))
-                .flatMap(actual -> members.stream()
-                        .filter(each -> MethodResolver.resolvedParameterTypes(each, type).equals(actual)).findFirst())
-                // 本体のないインタフェースのメソッドは、呼び先ではない。Java 以外のコンパイラが作った bridge である。
-                .filter(each -> !each.getDeclaringClass().isInterface() || each.isDefault())
-                .orElseGet(() -> BridgeMethodResolver.getMostSpecificMethod(bridge, type));
+        try {
+            return members.stream().filter(each -> List.of(each.getParameterTypes()).equals(parameterTypes)).findFirst()
+                    .map(overridden -> MethodResolver.resolvedParameterTypes(overridden, type))
+                    .flatMap(actual -> members.stream()
+                            .filter(each -> MethodResolver.resolvedParameterTypes(each, type).equals(actual)).findFirst())
+                    // 本体のないインタフェースのメソッドは、呼び先ではない。Java 以外のコンパイラが作った bridge である。
+                    .filter(each -> !each.getDeclaringClass().isInterface() || each.isDefault())
+                    .orElse(null);
+        } catch (LinkageError | TypeNotPresentException e) {
+            // 型引数のクラスがクラスパスにないと、型変数を解決できない。
+            return null;
+        }
     }
 
     /** クラスから見えるインスタンスメソッドか。別のパッケージの、公開していないメソッドは見えない。 */
