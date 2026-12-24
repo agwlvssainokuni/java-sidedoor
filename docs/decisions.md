@@ -82,7 +82,7 @@
 
 | ID | 論点 | 決定 | 理由 |
 | :---: | :--- | :--- | :--- |
-| T-TEC-1 | 対象アプリの基盤 | Spring Boot 4.1 系、Java 25 以上 | |
+| T-TEC-1 | 対象アプリの基盤 | Spring Boot 4.2 系、Java 25 以上。2026-12-25 に 4.1 系から上げた | 最新の系列に合わせる。4.1.4 のアプリでも、組込みのテストがすべて通ることを確かめた |
 | T-TEC-2 | スクリプト | GraalVM JavaScript を Polyglot API で使い、全アクセスを許可する | 構文検査やエラー位置を扱える。任意のメソッドを呼べる道具なのでサンドボックスは意味を持たない |
 | T-TEC-3 | 結果の直列化 | ライブラリ専用に設定した Jackson 3 | 対象アプリの JSON 設定に左右されない |
 | T-TEC-4 | Web コンソール | Spring Boot + Spring Security。中継は JDK の `HttpClient` による小さな実装。画面は React + TypeScript + Vite と自前の CSS | 中継の対象が1つなので、ゲートウェイ製品は要らない |
