@@ -66,7 +66,7 @@ final class SummaryWriter {
         if (text.length() <= MAX_LENGTH && !stopped) {
             return text.toString();
         }
-        return cut(text, MAX_LENGTH) + ELLIPSIS;
+        return cut(text, Math.min(text.length(), MAX_LENGTH)) + ELLIPSIS;
     }
 
     /** これ以上書いても切られるか。 */

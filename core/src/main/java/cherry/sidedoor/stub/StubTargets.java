@@ -23,6 +23,8 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
+import org.springframework.util.ClassUtils;
+
 import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.resolve.BeanResolver;
 import cherry.sidedoor.resolve.MethodNotation;
@@ -41,14 +43,18 @@ final class StubTargets {
     /** 利用者が定義したクラスを優先する。Bean の一覧に現れる名前と同じになる。 */
     private static CallTarget find(Invocation invocation) {
         Class<?> userClass = BeanResolver.userClass(invocation.targetClass());
-        List<Class<?>> types = invocation.types().stream()
-                .filter(type -> !Proxy.isProxyClass(type) && !type.isHidden()).toList();
+        List<Class<?>> types = invocation.types().stream().filter(type -> !isGenerated(type)).toList();
         return Stream.concat(Stream.of(userClass), types.stream())
                 .flatMap(type -> MethodResolver.candidates(type).stream()
                         .filter(method -> invocation.accepts(type, method))
                         .map(method -> target(type, method)))
                 .findFirst()
                 .orElseGet(() -> target(userClass, invocation.method()));
+    }
+
+    /** 実行時に作られ、再起動すると名前が変わりうるクラスか。 */
+    private static boolean isGenerated(Class<?> type) {
+        return Proxy.isProxyClass(type) || type.isHidden() || ClassUtils.getUserClass(type) != type;
     }
 
     private static CallTarget target(Class<?> type, Method method) {

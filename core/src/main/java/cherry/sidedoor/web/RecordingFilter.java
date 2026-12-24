@@ -73,8 +73,7 @@ public class RecordingFilter implements Filter {
             chain.doFilter(request, response);
             failed = false;
         } catch (Throwable e) {
-            recording.fail(e instanceof ServletException wrapper && wrapper.getRootCause() != null
-                    ? wrapper.getRootCause() : e);
+            recording.fail(unwrap(e));
             throw e;
         } finally {
             finish(recording, request, (HttpServletResponse) response, failed);
@@ -98,6 +97,16 @@ public class RecordingFilter implements Filter {
         } catch (Throwable e) {
             LOG.warn("呼出しの記録を始められません", e);
             return null;
+        }
+    }
+
+    /** Spring MVC などが包んだ、元の例外。包まれていないか、取り出せなければ、そのままとする。 */
+    private static Throwable unwrap(Throwable e) {
+        try {
+            return e instanceof ServletException wrapper && wrapper.getRootCause() != null ? wrapper.getRootCause()
+                    : e;
+        } catch (Throwable failure) {
+            return e;
         }
     }
 
