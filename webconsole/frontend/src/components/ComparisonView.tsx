@@ -18,9 +18,12 @@ import { kindLabel, shortName, stubTarget } from '../recording'
 import type { Comparison, Difference } from '../types'
 import { Button } from './Button'
 import { SideView } from './RecordCalls'
+import { ScriptButton } from './ScriptButton'
+import type { ScriptOps } from './ScriptButton'
 
 interface Props {
   comparison: Comparison
+  script: ScriptOps
   onPrepare: (className: string, method: string) => void
   onPrepareRollback: (className: string, method: string) => void
 }
@@ -35,7 +38,25 @@ function PrepareButton({ diff, onPrepare }: { diff: Difference; onPrepare: Props
   )
 }
 
-function DiffBody({ diff, onPrepare }: { diff: Difference; onPrepare: Props['onPrepare'] }) {
+/** 基準と同じ結果にそろえれば解決しうる違い。呼び出したメソッド自体が違う CALL と、知らない種類は含めない。 */
+const ALIGNABLE = new Set(['EXCEPTION', 'PRESENCE', 'VALUE'])
+
+function DiffBody({
+  diff,
+  onPrepare,
+  script,
+  baseId,
+  scriptKey,
+  primary,
+}: {
+  diff: Difference
+  onPrepare: Props['onPrepare']
+  script: ScriptOps
+  baseId: number
+  scriptKey: string
+  primary?: boolean
+}) {
+  const base = ALIGNABLE.has(diff.kind) ? diff.base : undefined
   return (
     <>
       <div className="diff-sides">
@@ -43,6 +64,17 @@ function DiffBody({ diff, onPrepare }: { diff: Difference; onPrepare: Props['onP
         <SideView title="比較先(2回目)" side={diff.target} />
       </div>
       <div className="actions bar">
+        {base && (
+          <ScriptButton
+            ops={script}
+            scriptKey={scriptKey}
+            id={baseId}
+            call={base.index}
+            label="基準と同じ結果のスタブを用意"
+            name={shortName(base.className, base.method ?? '')}
+            primary={primary}
+          />
+        )}
         <PrepareButton diff={diff} onPrepare={onPrepare} />
       </div>
     </>
@@ -60,7 +92,7 @@ function DiffTitle({ diff }: { diff: Difference }) {
 }
 
 /** 比較の結果。候補を最初に示す。記録した呼出しの外で失敗したときは、候補より先に、取消しのスタブを示す。 */
-export function ComparisonView({ comparison, onPrepare, onPrepareRollback }: Props) {
+export function ComparisonView({ comparison, script, onPrepare, onPrepareRollback }: Props) {
   const { differences, suggested, outsideCalls, rollbackPoints } = comparison
   const candidate = suggested !== undefined ? differences[suggested] : undefined
   const candidateSection = candidate && (
@@ -69,11 +101,21 @@ export function ComparisonView({ comparison, onPrepare, onPrepareRollback }: Pro
       <p className="candidate-title">
         <DiffTitle diff={candidate} />
       </p>
-      <DiffBody diff={candidate} onPrepare={onPrepare} />
+      <DiffBody
+        diff={candidate}
+        onPrepare={onPrepare}
+        script={script}
+        baseId={comparison.base}
+        scriptKey="candidate"
+        primary={!outsideCalls}
+      />
       <p className="hint">
         {outsideCalls
           ? '採番や時刻の違いのように、原因ではないことが多くあります。'
           : '最も見込みのある違いです。原因と断定するものではありません。'}
+      </p>
+      <p className="hint">
+        「基準と同じ結果のスタブを用意」は、基準の結果を返すスクリプトを作ります。「スタブを用意」は、対象を選ぶだけで、スクリプトは変えません。
       </p>
     </section>
   )
@@ -131,7 +173,7 @@ export function ComparisonView({ comparison, onPrepare, onPrepareRollback }: Pro
                 <DiffTitle diff={d} />
                 {i === suggested && <span className="badge ok">候補</span>}
               </div>
-              <DiffBody diff={d} onPrepare={onPrepare} />
+              <DiffBody diff={d} onPrepare={onPrepare} script={script} baseId={comparison.base} scriptKey={`diff-${i}`} />
             </li>
           ))}
         </ol>

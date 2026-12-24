@@ -1,0 +1,125 @@
+/*
+ * Copyright 2026 agwlvssainokuni
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package cherry.sidedoor.record;
+
+import java.util.List;
+import java.util.Map;
+
+import org.jspecify.annotations.Nullable;
+
+/**
+ * 値の写し。同じ値を後から組み立てるために使う。元の値への参照は持たない。
+ *
+ * <p>写せない部分は {@link Omitted} とする。これが現れるのは、全体か、{@link Fields} の項目だけである。並びの要素などを写せないときは、
+ * 黙って要素を減らさないよう、並びの全体を写せないものとする。
+ */
+public sealed interface ValueSnapshot {
+
+    /** 値を、大きさの上限を設けずに写す。例外を投げない。 */
+    static ValueSnapshot of(@Nullable Object value) {
+        return new SnapshotReader(Integer.MAX_VALUE).read(value);
+    }
+
+    /** 例外の、メッセージのほかの内容を写す。例外を投げない。 */
+    static ValueSnapshot ofThrown(Throwable thrown) {
+        return new SnapshotReader(Integer.MAX_VALUE).readThrown(thrown);
+    }
+
+    /** 人が読むための、種類の名前。 */
+    String kind();
+
+    /** null。 */
+    record Null() implements ValueSnapshot {
+
+        @Override
+        public String kind() {
+            return "null";
+        }
+    }
+
+    /**
+     * 標準の、1つの値を表すもの(数値、文字列、日時など)と列挙型。
+     *
+     * @param text 値を正確に表す文字列。列挙型は定数の名前、{@code Date} と {@code Timestamp} は {@code Instant} の表記。
+     *     {@code java.sql} の日付と時刻は、日付だけ・時刻だけで表せなければミリ秒
+     */
+    record Scalar(Class<?> type, String text) implements ValueSnapshot {
+
+        @Override
+        public String kind() {
+            return TypeNames.of(type);
+        }
+    }
+
+    /**
+     * {@code Optional}、{@code OptionalInt} など。
+     *
+     * @param content 空なら null
+     */
+    record OptionalValue(Class<?> type, @Nullable ValueSnapshot content) implements ValueSnapshot {
+
+        @Override
+        public String kind() {
+            return TypeNames.of(type);
+        }
+    }
+
+    /**
+     * コレクションと配列。
+     *
+     * @param kind {@code List}、{@code Set}、{@code SequencedSet}(順のある集合)、{@code Collection}、または配列の型の名前
+     */
+    record Items(String kind, List<ValueSnapshot> items) implements ValueSnapshot {
+    }
+
+    /** マップ。 */
+    record Entries(List<Entry> entries) implements ValueSnapshot {
+
+        @Override
+        public String kind() {
+            return "Map";
+        }
+    }
+
+    record Entry(ValueSnapshot key, ValueSnapshot value) {
+    }
+
+    /** アプリやフレームワークのクラスのオブジェクトと、その項目。 */
+    record Fields(Class<?> type, Map<String, ValueSnapshot> values) implements ValueSnapshot {
+
+        @Override
+        public String kind() {
+            return TypeNames.of(type);
+        }
+    }
+
+    /** 写せないもの。 */
+    record Omitted(String reason) implements ValueSnapshot {
+
+        static final String CIRCULAR = "循環した参照";
+
+        /** 外側の値への参照なので写さなかったか。どちらもそうなら、同じつながり方をしている。 */
+        public boolean isCircular() {
+            return reason.equals(CIRCULAR);
+        }
+
+        @Override
+        public String kind() {
+            return reason;
+        }
+    }
+}

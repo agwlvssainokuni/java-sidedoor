@@ -42,7 +42,7 @@ final class SummaryWriter {
     /** 要素を並べる、コレクションの入れ子の深さ。これより内側は件数だけを示す。 */
     private static final int MAX_NESTING = 2;
 
-    private static final String ELLIPSIS = "…";
+    static final String ELLIPSIS = "…";
 
     private final StringBuilder text = new StringBuilder();
 
@@ -184,7 +184,7 @@ final class SummaryWriter {
     }
 
     /** 何も設定していない項目の値か。 */
-    private static boolean isDefault(Field field, @Nullable Object value) {
+    static boolean isDefault(Field field, @Nullable Object value) {
         return value == null || (field.getType().isPrimitive() && JdkValues.isAbsent(value));
     }
 

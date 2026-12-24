@@ -196,16 +196,17 @@ class RecordComparisonTest {
     }
 
     private static CallRecord call(int index, CallTarget target, boolean startsTransaction) {
-        return new CallRecord(index, 0, index, target, List.of(), null, null, "tx", startsTransaction, false);
+        return new CallRecord(index, 0, index, target, List.of(), List.of(), null, null, null, "tx", startsTransaction, false);
     }
 
     @Test
     void 基準の記録でトランザクションを始めたメソッドを重複なく返す() {
         RequestRecord template = record(200);
         RequestRecord base = new RequestRecord(1, template.startedAt(), "POST /", 200, null, false,
-                List.of(call(0, REGISTER, true), call(1, FIND, false), call(2, NOTIFY, true), call(3, REGISTER, true)));
+                List.of(call(0, REGISTER, true), call(1, FIND, false), call(2, NOTIFY, true), call(3, REGISTER, true)),
+                0);
         RequestRecord target = new RequestRecord(2, template.startedAt(), "POST /", 200, null, false,
-                List.of(call(0, SAVE, true)));
+                List.of(call(0, SAVE, true)), 0);
         assertThat(RecordComparison.of(base, target).rollbackPoints()).containsExactly(REGISTER, NOTIFY);
     }
 }

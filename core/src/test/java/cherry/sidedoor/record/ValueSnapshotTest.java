@@ -1,0 +1,268 @@
+/*
+ * Copyright 2026 agwlvssainokuni
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package cherry.sidedoor.record;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.sql.SQLException;
+import java.time.format.DateTimeParseException;
+import java.util.AbstractList;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import cherry.sidedoor.record.ValueSnapshot.Fields;
+import cherry.sidedoor.record.ValueSnapshot.Items;
+import cherry.sidedoor.record.ValueSnapshot.Null;
+import cherry.sidedoor.record.ValueSnapshot.Omitted;
+import cherry.sidedoor.record.ValueSnapshot.Scalar;
+
+/** 戻り値の写し。アプリやフレームワークのクラスのメソッドは、1つも呼ばない。 */
+@SuppressWarnings("UnusedVariable") // 項目は写しだけが読む。
+class ValueSnapshotTest {
+
+    /** どのメソッドを呼んでも失敗する、アプリのクラス。 */
+    static class Node {
+
+        private final String name;
+
+        private final @Nullable Object content;
+
+        private @Nullable Node next;
+
+        Node(String name, @Nullable Object content) {
+            this.name = name;
+            this.content = content;
+        }
+
+        public String getName() {
+            throw new AssertionError("getter が呼ばれました");
+        }
+
+        @Override
+        public String toString() {
+            throw new AssertionError("toString が呼ばれました");
+        }
+
+        @Override
+        public boolean equals(@Nullable Object other) {
+            throw new AssertionError("equals が呼ばれました");
+        }
+
+        @Override
+        public int hashCode() {
+            throw new AssertionError("hashCode が呼ばれました");
+        }
+    }
+
+    /** 遅延読込みのコレクションの代わり。 */
+    static class LazyList extends AbstractList<String> {
+
+        @Override
+        public String get(int index) {
+            throw new AssertionError("get が呼ばれました");
+        }
+
+        @Override
+        public int size() {
+            throw new AssertionError("size が呼ばれました");
+        }
+    }
+
+    private static Map<String, ValueSnapshot> fields(Object value) {
+        assertThat(ValueSnapshot.of(value)).isInstanceOf(Fields.class);
+        return ((Fields) ValueSnapshot.of(value)).values();
+    }
+
+    @Test
+    void オブジェクトは項目を直に読んで写し後から変わっても影響されない() {
+        List<Integer> numbers = new ArrayList<>(List.of(1, 2));
+        ValueSnapshot snapshot = ValueSnapshot.of(new Node("a", numbers));
+        numbers.add(3);
+        assertThat(snapshot).isInstanceOfSatisfying(Fields.class, fields -> {
+            assertThat(fields.type()).isEqualTo(Node.class);
+            assertThat(fields.values()).containsExactly(Map.entry("name", new Scalar(String.class, "a")),
+                    Map.entry("content", new Items("List",
+                            List.of(new Scalar(Integer.class, "1"), new Scalar(Integer.class, "2")))),
+                    Map.entry("next", new Null()));
+        });
+    }
+
+    static Stream<Arguments> unreadable() {
+        return Stream.of(
+                Arguments.of(new LazyList(), "LazyList"),
+                Arguments.of(Collections.unmodifiableList(new LazyList()), "UnmodifiableList"),
+                Arguments.of(new ByteArrayInputStream(new byte[0]), "ByteArrayInputStream"),
+                Arguments.of((Runnable) () -> {
+                }, "Runnable(ラムダ式)"),
+                Arguments.of("a".repeat(10_001), "String(10001文字)"),
+                Arguments.of(new byte[1_001], "byte[](1001件)"),
+                Arguments.of(IntStream.range(0, 1_001).boxed().toList(), "List(1001件)"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("unreadable")
+    void 写せないものは項目ならその項目だけ並びの中なら並びの全体を写さない(Object value, String reason) {
+        Omitted omitted = new Omitted(reason);
+        assertThat(ValueSnapshot.of(value)).isEqualTo(omitted);
+        assertThat(fields(new Node("a", value))).containsEntry("name", new Scalar(String.class, "a"))
+                .containsEntry("content", omitted);
+        assertThat(ValueSnapshot.of(List.of(1, value))).isEqualTo(omitted);
+        assertThat(ValueSnapshot.of(Optional.of(value))).isEqualTo(omitted);
+        assertThat(ValueSnapshot.of(Map.of("key", value))).isEqualTo(omitted);
+        assertThat(fields(new Node("a", new Object[] { value }))).containsEntry("content", omitted);
+    }
+
+    @Test
+    void 循環した参照と深すぎる入れ子はその項目を写さない() {
+        Node node = new Node("a", null);
+        node.next = node;
+        assertThat(fields(node)).containsEntry("next", new Omitted("循環した参照"));
+
+        Node inner = new Node("inner", null);
+        ValueSnapshot twice = ValueSnapshot.of(List.of(inner, inner));
+        assertThat(twice).isInstanceOfSatisfying(Items.class, items -> assertThat(items.items()).hasSize(2));
+
+        Object deep = 1;
+        for (int i = 0; i < 11; i++) {
+            deep = List.of(deep);
+        }
+        assertThat(ValueSnapshot.of(deep)).isEqualTo(new Omitted("入れ子が深すぎます"));
+    }
+
+    static class Base {
+
+        private final String name;
+
+        Base(String name) {
+            this.name = name;
+        }
+    }
+
+    static class Derived extends Base {
+
+        private final String name = "子";
+
+        Derived() {
+            super("親");
+        }
+    }
+
+    static class AppDate extends java.util.Date {
+
+        private static final long serialVersionUID = 1L;
+    }
+
+    @Test
+    void 読めない値や同じ名前の項目があることを黙って落とさない() {
+        assertThat(fields(new Derived())).containsExactly(Map.entry("name", new Scalar(String.class, "子")),
+                Map.entry("(親クラスの)name", new Omitted("同じ名前の項目があります")));
+        assertThat(ValueSnapshot.of(new AppDate())).isEqualTo(new Omitted("AppDate"));
+        assertThat(ValueSnapshot.of(Locale.of("no", "NO", "NY"))).isEqualTo(new Omitted("Locale"));
+    }
+
+    @Test
+    void 大きすぎる項目があってもほかの項目は写す() {
+        List<Integer> half = IntStream.range(0, 600).boxed().toList();
+        Node node = new Node("a", List.of(half, half));
+        assertThat(new SnapshotReader(2_000).read(node)).isInstanceOfSatisfying(Fields.class,
+                fields -> assertThat(fields.values()).containsEntry("content", new Omitted("大きすぎます"))
+                        .containsEntry("name", new Scalar(String.class, "a")).containsEntry("next", new Null()));
+        // 写さない項目を調べる手間も抑える。
+        assertThat(new SnapshotReader(2_000).read(Stream.generate(() -> node).limit(30).toList()))
+                .isEqualTo(new Omitted("大きすぎます"));
+    }
+
+    @Test
+    void 例外はメッセージのほかの内容を写す() {
+        assertThat(ValueSnapshot.ofThrown(new SQLException("だめ", "23505", 1062, new IOException())))
+                .isInstanceOfSatisfying(Fields.class, fields -> assertThat(fields.values()).containsOnly(
+                        Map.entry("cause", new Scalar(IOException.class, "")),
+                        Map.entry("SQLState", new Scalar(String.class, "23505")),
+                        Map.entry("errorCode", new Scalar(Integer.class, "1062"))));
+        assertThat(ValueSnapshot.ofThrown(new DateTimeParseException("だめ", "x", 1))).isInstanceOfSatisfying(
+                Fields.class, fields -> assertThat(fields.values()).containsOnly(Map.entry("cause", new Null()),
+                        Map.entry("parsedString", new Omitted("String")), Map.entry("errorIndex", new Omitted("int"))));
+    }
+
+    @Test
+    void 上限を超える値は全体を写さない() {
+        List<Node> nodes = Stream.generate(() -> new Node("a", null)).limit(10).toList();
+        assertThat(new SnapshotReader(41).read(nodes)).isInstanceOf(Items.class);
+        assertThat(new SnapshotReader(40).read(nodes)).isEqualTo(new Omitted("大きすぎます"));
+        assertThat(new SnapshotReader(4).read("a".repeat(127))).isInstanceOf(Scalar.class);
+        assertThat(new SnapshotReader(4).read("a".repeat(128))).isEqualTo(new Omitted("大きすぎます"));
+    }
+
+    @Test
+    void リクエストの全体でも上限があり呼出しの記録は続ける() {
+        CallRecorder recorder = new CallRecorder();
+        RequestRecording recording = recorder.start("GET /");
+        List<Integer> numbers = IntStream.range(0, 999).boxed().toList();
+        for (int i = 0; i < 21; i++) {
+            CallRecording call = recording.start(new CallTarget("a.B", "c()"), "a.B.c", false, false, new Object[0]);
+            assertThat(call).isNotNull();
+            call.returned(i == 20 ? 1 : numbers);
+        }
+        recorder.finish(recording, 200);
+        List<CallRecord> calls = recorder.records().getFirst().calls();
+        assertThat(calls.get(19).snapshot()).isInstanceOf(Items.class);
+        assertThat(calls.get(20).snapshot()).isEqualTo(new Omitted("大きすぎます"));
+        assertThat(calls.get(20).result()).isEqualTo(new ValueSummary("1", false));
+    }
+
+    @Test
+    void 引数は1つの値だけを写し戻り値がなければ結果を写さない() {
+        CallRecorder recorder = new CallRecorder();
+        RequestRecording recording = recorder.start("GET /");
+        CallRecording call = recording.start(new CallTarget("a.B", "c()"), "a.B.c", true, false,
+                new @Nullable Object[] { 1L, null, new ArrayList<>(), new Node("a", null), "a".repeat(10_001) });
+        assertThat(call).isNotNull();
+        call.returned(null);
+        recorder.finish(recording, 200);
+        CallRecord record = recorder.records().getFirst().calls().getFirst();
+        assertThat(record.argumentValues()).containsExactly(new Scalar(Long.class, "1"), new Null(),
+                new Omitted("ArrayList"), new Omitted("Node"), new Omitted("String(10001文字)"));
+        assertThat(record.snapshot()).isNull();
+    }
+
+    @Test
+    void どんな値でも例外を投げない() {
+        Map<Object, Object> self = new HashMap<>();
+        self.put("self", self);
+        assertThat(ValueSnapshot.of(self)).isEqualTo(new Omitted("循環した参照"));
+        List<Integer> changing = new ArrayList<>(List.of(1)) {
+
+            private static final long serialVersionUID = 1L;
+        };
+        assertThat(ValueSnapshot.of(changing)).isInstanceOf(Omitted.class);
+    }
+}

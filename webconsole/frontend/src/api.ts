@@ -22,6 +22,7 @@ import type {
   InvokeResponse,
   MethodInfo,
   RecordDetail,
+  RecordScript,
   RecordSummary,
   StubInfo,
 } from './types'
@@ -174,4 +175,8 @@ export function fetchRecord(id: number, signal?: AbortSignal) {
 
 export function fetchComparison(base: number, target: number, signal?: AbortSignal) {
   return request<Comparison>('/comparison' + query({ base: String(base), target: String(target) }), { signal })
+}
+
+export function fetchRecordScript(id: number, call: number, signal?: AbortSignal) {
+  return request<RecordScript>('/record-script' + query({ id: String(id), call: String(call) }), { signal })
 }

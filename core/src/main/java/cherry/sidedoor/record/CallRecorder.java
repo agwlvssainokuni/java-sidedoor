@@ -17,6 +17,7 @@
 package cherry.sidedoor.record;
 
 import java.util.List;
+import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -30,6 +31,9 @@ import org.jspecify.annotations.Nullable;
 public class CallRecorder {
 
     private static final int MAX_RECORDS = 100;
+
+    /** すべての記録を合わせた、値の写しの大きさの上限。 */
+    private static final long MAX_SNAPSHOTS = 500_000;
 
     private volatile boolean enabled;
 
@@ -104,7 +108,9 @@ public class CallRecorder {
                 return;
             }
             if (!first) {
-                records.replace(record.id(), record);
+                if (records.replace(record.id(), record) != null) {
+                    dropOldSnapshots();
+                }
                 return;
             }
             lastId = record.id();
@@ -113,6 +119,19 @@ public class CallRecorder {
             if (records.size() > MAX_RECORDS) {
                 records.pollFirstEntry();
             }
+            dropOldSnapshots();
+        }
+    }
+
+    /** 上限を超えた分だけ、古い記録から写しを消す。記録そのものは残す。 */
+    private void dropOldSnapshots() {
+        long excess = records.values().stream().mapToLong(RequestRecord::snapshotSize).sum() - MAX_SNAPSHOTS;
+        for (Map.Entry<Long, RequestRecord> entry : records.entrySet()) {
+            if (excess <= 0) {
+                return;
+            }
+            excess -= entry.getValue().snapshotSize();
+            entry.setValue(entry.getValue().withoutSnapshots());
         }
     }
 

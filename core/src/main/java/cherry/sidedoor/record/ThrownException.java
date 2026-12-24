@@ -23,7 +23,12 @@ public record ThrownException(String type, @Nullable String message) {
 
     private static final int MAX_MESSAGE = 1000;
 
-    static ThrownException of(Throwable e) {
+    /** メッセージが長すぎて、途中で切ってあるか。 */
+    public boolean isMessageCut() {
+        return message != null && message.length() >= MAX_MESSAGE && message.endsWith(SummaryWriter.ELLIPSIS);
+    }
+
+    public static ThrownException of(Throwable e) {
         return new ThrownException(e.getClass().getName(), message(e));
     }
 

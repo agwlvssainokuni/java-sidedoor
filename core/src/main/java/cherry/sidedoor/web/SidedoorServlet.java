@@ -39,6 +39,7 @@ import cherry.sidedoor.AuditLog;
 import cherry.sidedoor.ErrorCode;
 import cherry.sidedoor.SidedoorException;
 import cherry.sidedoor.invoke.MethodInvoker;
+import cherry.sidedoor.record.CallRecord;
 import cherry.sidedoor.record.CallRecorder;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.resolve.BeanCandidate;
@@ -48,6 +49,7 @@ import cherry.sidedoor.resolve.MethodNotation;
 import cherry.sidedoor.resolve.MethodResolver;
 import cherry.sidedoor.stub.Stub;
 import cherry.sidedoor.stub.StubRegistry;
+import cherry.sidedoor.stub.StubScriptGenerator;
 import cherry.sidedoor.web.RecordViews.ComparisonView;
 import cherry.sidedoor.web.RecordViews.RecordView;
 import cherry.sidedoor.web.RecordViews.RecordingView;
@@ -82,6 +84,8 @@ public class SidedoorServlet extends HttpServlet {
 
     private final transient CallRecorder recorder;
 
+    private final transient StubScriptGenerator scriptGenerator;
+
     private final transient RequestGuard guard;
 
     private final transient ApiJson json;
@@ -96,6 +100,7 @@ public class SidedoorServlet extends HttpServlet {
             "/v1/recording", Map.of("GET", this::getRecording, "PUT", this::putRecording),
             "/v1/records", Map.of("GET", this::listRecords, "DELETE", this::clearRecords),
             "/v1/record", Map.of("GET", this::getRecord),
+            "/v1/record-script", Map.of("GET", this::writeScript),
             "/v1/comparison", Map.of("GET", this::compareRecords));
 
     record StubView(String className, String method, String script) {
@@ -124,12 +129,14 @@ public class SidedoorServlet extends HttpServlet {
     }
 
     public SidedoorServlet(ClassResolver classResolver, BeanResolver beanResolver, MethodInvoker methodInvoker,
-            StubRegistry stubRegistry, CallRecorder recorder, RequestGuard guard, ApiJson json) {
+            StubRegistry stubRegistry, CallRecorder recorder, StubScriptGenerator scriptGenerator, RequestGuard guard,
+            ApiJson json) {
         this.classResolver = classResolver;
         this.beanResolver = beanResolver;
         this.methodInvoker = methodInvoker;
         this.stubRegistry = stubRegistry;
         this.recorder = recorder;
+        this.scriptGenerator = scriptGenerator;
         this.guard = guard;
         this.json = json;
     }
@@ -263,6 +270,15 @@ public class SidedoorServlet extends HttpServlet {
 
     private Object getRecord(HttpServletRequest request) {
         return RecordView.detail(record(requiredId(request, "id")));
+    }
+
+    private Object writeScript(HttpServletRequest request) {
+        RequestRecord record = record(requiredId(request, "id"));
+        long index = requiredId(request, "call");
+        CallRecord call = record.calls().stream().filter(each -> each.index() == index).findFirst()
+                .orElseThrow(() -> new SidedoorException(ErrorCode.RECORD_NOT_FOUND,
+                        "記録 %d に呼出しがありません: %d".formatted(record.id(), index)));
+        return scriptGenerator.generate(record, call);
     }
 
     private Object compareRecords(HttpServletRequest request) {

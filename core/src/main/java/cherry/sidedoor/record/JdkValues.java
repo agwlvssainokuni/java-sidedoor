@@ -24,8 +24,19 @@ import java.net.URI;
 import java.net.URL;
 import java.nio.charset.Charset;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.MonthDay;
 import java.time.OffsetDateTime;
+import java.time.OffsetTime;
+import java.time.Period;
+import java.time.Year;
+import java.time.YearMonth;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.temporal.TemporalAccessor;
 import java.time.temporal.TemporalAmount;
 import java.util.ArrayDeque;
@@ -72,6 +83,8 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
+
+import cherry.sidedoor.record.ValueSnapshot.Scalar;
 
 /**
  * JDK の標準のクラスの値を調べる。
@@ -186,6 +199,53 @@ final class JdkValues {
         // java.sql の日付・時刻・日時の文字列は、それぞれの型に合う形になっている。
         return copy.getClass() == Date.class
                 ? OffsetDateTime.ofInstant(copy.toInstant(), ZoneId.systemDefault()).toString() : copy.toString();
+    }
+
+    /**
+     * 1つの値を表すもののうち、文字列から同じ値を組み立て直せるもの。{@link #text} と違い、文字列も含む。
+     *
+     * @return 当てはまらなければ null
+     */
+    static @Nullable Scalar scalar(Object value) {
+        if (value instanceof Enum<?> constant) {
+            return new Scalar(constant.getDeclaringClass(), constant.name());
+        }
+        if (!isJdk(value.getClass())) {
+            return null;
+        }
+        // 実装のクラスは公開されていない。
+        if (value instanceof ZoneId zone) {
+            return new Scalar(ZoneId.class, zone.getId());
+        }
+        String text = switch (value) {
+            case String _, Character _, Boolean _, Byte _, Short _, Integer _, Long _, Float _, Double _, UUID _,
+                    URI _, LocalDate _, LocalTime _, LocalDateTime _, OffsetDateTime _, OffsetTime _,
+                    ZonedDateTime _, Instant _, Year _, YearMonth _, MonthDay _, Duration _, Period _ ->
+                value.toString();
+            case BigDecimal number when !isLarge(number.unscaledValue()) -> number.toString();
+            case BigInteger number when !isLarge(number) -> number.toString();
+            case Currency currency -> currency.getCurrencyCode();
+            case Locale locale when Locale.forLanguageTag(locale.toLanguageTag()).equals(locale) ->
+                locale.toLanguageTag();
+            case Date date -> dateText(date);
+            default -> null;
+        };
+        return text == null ? null : new Scalar(value.getClass(), text);
+    }
+
+    /** {@code java.sql} の日付と時刻は、時点に変換できない。日付に時刻が付いているときなどは、ミリ秒で表す。 */
+    @SuppressWarnings("JavaUtilDate") // 対象アプリが使う値を写すため。
+    private static String dateText(Date date) {
+        Date copy = (Date) date.clone();
+        Date shown = switch (copy.getClass().getName()) {
+            case "java.sql.Date" -> java.sql.Date.valueOf(copy.toString());
+            case "java.sql.Time" -> java.sql.Time.valueOf(copy.toString());
+            default -> null;
+        };
+        if (shown == null) {
+            return copy.toInstant().toString();
+        }
+        return shown.getTime() == copy.getTime() ? copy.toString() : Long.toString(copy.getTime());
     }
 
     private static boolean isLarge(BigInteger number) {

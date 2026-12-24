@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
 
@@ -147,6 +148,30 @@ class CallRecorderTest {
         RequestRecord record = recorder.records().getFirst();
         assertThat(record.status()).isEqualTo(500);
         assertThat(record.exception()).isEqualTo(new ThrownException("java.lang.IllegalStateException", "first"));
+    }
+
+    @Test
+    void 値の写しが増えすぎると古い記録から写しだけを消す() {
+        CallRecorder recorder = new CallRecorder();
+        List<Integer> numbers = IntStream.range(0, 999).boxed().toList();
+        for (int i = 0; i < 26; i++) {
+            RequestRecording recording = recorder.start("GET /" + i);
+            for (int j = 0; j < 20; j++) {
+                CallRecording call = recording.start(new CallTarget("a.B", "c(int)"), "a.B.c", false, false,
+                        new Object[0]);
+                assertThat(call).isNotNull();
+                call.returned(numbers);
+            }
+            recorder.finish(recording, 200);
+        }
+        List<RequestRecord> records = recorder.records();
+        assertThat(records).hasSize(26);
+        assertThat(records.getLast().calls()).allSatisfy(call -> {
+            assertThat(call.snapshot()).isInstanceOf(ValueSnapshot.Omitted.class);
+            assertThat(call.result()).isEqualTo(ValueSummary.of(numbers));
+        });
+        assertThat(records.get(24).calls())
+                .allSatisfy(call -> assertThat(call.snapshot()).isInstanceOf(ValueSnapshot.Items.class));
     }
 
     @Test
