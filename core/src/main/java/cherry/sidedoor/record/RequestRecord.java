@@ -29,7 +29,14 @@ import org.jspecify.annotations.Nullable;
  * @param exception コンテナまで届いた例外。なければ null
  * @param truncated 呼出しが多すぎて、途中から記録しなかったか
  * @param calls 呼び出した順の呼出し
+ * @param snapshotSize 呼出しに付けた、値の写しの大きさ
  */
 public record RequestRecord(long id, OffsetDateTime startedAt, String request, int status,
-        @Nullable ThrownException exception, boolean truncated, List<CallRecord> calls) {
+        @Nullable ThrownException exception, boolean truncated, List<CallRecord> calls, int snapshotSize) {
+
+    /** 値の写しを消したもの。 */
+    RequestRecord withoutSnapshots() {
+        return new RequestRecord(id, startedAt, request, status, exception, truncated,
+                calls.stream().map(CallRecord::withoutSnapshots).toList(), 0);
+    }
 }

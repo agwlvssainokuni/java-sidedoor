@@ -28,14 +28,22 @@ import org.jspecify.annotations.Nullable;
  * @param finishOrder リクエストの中での、終わった順
  * @param argumentValues 引数の写し。標準の1つの値と null のほかは、写さない
  * @param result 戻り値。戻り値のないメソッドと、例外を投げた呼出しでは null
- * @param resultValue 戻り値の写し。{@code result} がなければ null
+ * @param snapshot 戻り値の写し。例外を投げた呼出しでは、例外の、メッセージのほかの内容の写し。どちらもなければ null
  * @param exception 投げた例外。正常に戻ったときは null
  * @param transaction 呼出しの時点で動いていたトランザクションの名前。なければ null
  * @param startsTransaction そのトランザクションを始めたメソッドの呼出しか
  * @param stubbed スタブが動いたか
  */
 public record CallRecord(int index, int depth, int finishOrder, CallTarget target, List<String> arguments,
-        List<ValueSnapshot> argumentValues, @Nullable ValueSummary result, @Nullable ValueSnapshot resultValue,
+        List<ValueSnapshot> argumentValues, @Nullable ValueSummary result, @Nullable ValueSnapshot snapshot,
         @Nullable ThrownException exception, @Nullable String transaction, boolean startsTransaction,
         boolean stubbed) {
+
+    /** 写しを消したもの。 */
+    CallRecord withoutSnapshots() {
+        ValueSnapshot omitted = new ValueSnapshot.Omitted("古い記録なので、写しを消しました");
+        return new CallRecord(index, depth, finishOrder, target, arguments,
+                argumentValues.stream().map(_ -> omitted).toList(), result, snapshot == null ? null : omitted,
+                exception, transaction, startsTransaction, stubbed);
+    }
 }

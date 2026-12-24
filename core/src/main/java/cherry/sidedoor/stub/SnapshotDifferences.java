@@ -50,8 +50,24 @@ final class SnapshotDifferences {
         return List.copyOf(differences.notes);
     }
 
+    /** 同じとみなせるか。写せない部分どうしは、中身が同じとは限らないので、同じとはみなさない。 */
+    private static boolean isSame(ValueSnapshot recorded, ValueSnapshot made) {
+        return recorded.equals(made) && !hasUnknown(recorded);
+    }
+
+    private static boolean hasUnknown(ValueSnapshot value) {
+        return switch (value) {
+            case Omitted omitted -> !omitted.isCircular();
+            case OptionalValue(var _, var content) -> content != null && hasUnknown(content);
+            case Items(var _, var items) -> items.stream().anyMatch(SnapshotDifferences::hasUnknown);
+            case Entries(var entries) -> entries.stream().anyMatch(entry -> hasUnknown(entry.value()));
+            case Fields(var _, var values) -> values.values().stream().anyMatch(SnapshotDifferences::hasUnknown);
+            default -> false;
+        };
+    }
+
     private void compare(String path, ValueSnapshot recorded, ValueSnapshot made) {
-        if (recorded.equals(made)) {
+        if (isSame(recorded, made)) {
             return;
         }
         switch (recorded) {
@@ -61,8 +77,15 @@ final class SnapshotDifferences {
             case OptionalValue(var type, var content) when made instanceof OptionalValue other
                     && other.type() == type && content != null && other.content() != null ->
                 compare(path, content, other.content());
-            case Items(var kind, var items) when made instanceof Items other && other.kind().equals(kind) ->
-                compareItems(path, items, other.items(), kind.equals("Set"));
+            case Items(var kind, var items) when made instanceof Items other && other.kind().equals(kind)
+                    && !isSet(kind) ->
+                compareItems(path, items, other.items());
+            case Items(var kind, var items) when made instanceof Items other && isSet(kind) && isSet(other.kind()) ->
+                compareSets(path, items, other.items(), kind.equals("SequencedSet"));
+            // どちらでもないコレクションを返せるのは、宣言の型が Collection などのときなので、List でもよい。
+            case Items(var kind, var items) when made instanceof Items other && kind.equals("Collection")
+                    && other.kind().equals("List") ->
+                compareItems(path, items, other.items());
             case Entries(var entries) when made instanceof Entries other ->
                 compareEntries(path, entries, other.entries());
             case Fields fields when made instanceof Fields other -> compareFields(path, fields, other);
@@ -70,26 +93,31 @@ final class SnapshotDifferences {
         }
     }
 
-    private void compareItems(String path, List<ValueSnapshot> recorded, List<ValueSnapshot> made,
-            boolean unordered) {
+    private static boolean isSet(String kind) {
+        return kind.equals("Set") || kind.equals("SequencedSet");
+    }
+
+    private void compareItems(String path, List<ValueSnapshot> recorded, List<ValueSnapshot> made) {
         if (recorded.size() != made.size()) {
             note(path, "の件数が違います(%d → %d)".formatted(recorded.size(), made.size()));
             return;
         }
-        List<ValueSnapshot> left = recorded;
-        List<ValueSnapshot> right = made;
-        if (unordered) {
-            left = without(recorded, made);
-            right = without(made, recorded);
-        }
-        for (int i = 0; i < Math.min(left.size(), right.size()); i++) {
-            compare(path + "[]", left.get(i), right.get(i));
+        for (int i = 0; i < recorded.size(); i++) {
+            compare(path + "[]", recorded.get(i), made.get(i));
         }
     }
 
+    private void compareSets(String path, List<ValueSnapshot> recorded, List<ValueSnapshot> made, boolean ordered) {
+        compareItems(path, without(recorded, made), without(made, recorded));
+        if (ordered && !recorded.equals(made) && Set.copyOf(recorded).equals(Set.copyOf(made))) {
+            note(path, "の順が違います");
+        }
+    }
+
+    /** ほかの側に、同じとみなせるものがない要素。 */
     private static List<ValueSnapshot> without(List<ValueSnapshot> items, List<ValueSnapshot> others) {
         Set<ValueSnapshot> set = Set.copyOf(others);
-        return items.stream().filter(item -> !set.contains(item)).toList();
+        return items.stream().filter(item -> hasUnknown(item) || !set.contains(item)).toList();
     }
 
     private void compareEntries(String path, List<Entry> recorded, List<Entry> made) {
@@ -115,7 +143,7 @@ final class SnapshotDifferences {
         for (Map.Entry<String, ValueSnapshot> field : recorded.values().entrySet()) {
             String name = path.isEmpty() ? field.getKey() : path + "." + field.getKey();
             ValueSnapshot other = made.values().get(field.getKey());
-            if (other == null || field.getValue().equals(other)) {
+            if (other == null || isSame(field.getValue(), other)) {
                 continue;
             }
             if (writer.excludes(recorded.type(), field.getKey())) {

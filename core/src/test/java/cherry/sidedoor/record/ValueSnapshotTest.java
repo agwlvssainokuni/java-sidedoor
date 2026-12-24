@@ -19,11 +19,15 @@ package cherry.sidedoor.record;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.sql.SQLException;
+import java.time.format.DateTimeParseException;
 import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.IntStream;
@@ -154,6 +158,61 @@ class ValueSnapshotTest {
         assertThat(ValueSnapshot.of(deep)).isEqualTo(new Omitted("入れ子が深すぎます"));
     }
 
+    static class Base {
+
+        private final String name;
+
+        Base(String name) {
+            this.name = name;
+        }
+    }
+
+    static class Derived extends Base {
+
+        private final String name = "子";
+
+        Derived() {
+            super("親");
+        }
+    }
+
+    static class AppDate extends java.util.Date {
+
+        private static final long serialVersionUID = 1L;
+    }
+
+    @Test
+    void 読めない値や同じ名前の項目があることを黙って落とさない() {
+        assertThat(fields(new Derived())).containsExactly(Map.entry("name", new Scalar(String.class, "子")),
+                Map.entry("(親クラスの)name", new Omitted("同じ名前の項目があります")));
+        assertThat(ValueSnapshot.of(new AppDate())).isEqualTo(new Omitted("AppDate"));
+        assertThat(ValueSnapshot.of(Locale.of("no", "NO", "NY"))).isEqualTo(new Omitted("Locale"));
+    }
+
+    @Test
+    void 大きすぎる項目があってもほかの項目は写す() {
+        List<Integer> half = IntStream.range(0, 600).boxed().toList();
+        Node node = new Node("a", List.of(half, half));
+        assertThat(new SnapshotReader(2_000).read(node)).isInstanceOfSatisfying(Fields.class,
+                fields -> assertThat(fields.values()).containsEntry("content", new Omitted("大きすぎます"))
+                        .containsEntry("name", new Scalar(String.class, "a")).containsEntry("next", new Null()));
+        // 写さない項目を調べる手間も抑える。
+        assertThat(new SnapshotReader(2_000).read(Stream.generate(() -> node).limit(30).toList()))
+                .isEqualTo(new Omitted("大きすぎます"));
+    }
+
+    @Test
+    void 例外はメッセージのほかの内容を写す() {
+        assertThat(ValueSnapshot.ofThrown(new SQLException("だめ", "23505", 1062, new IOException())))
+                .isInstanceOfSatisfying(Fields.class, fields -> assertThat(fields.values()).containsOnly(
+                        Map.entry("cause", new Scalar(IOException.class, "")),
+                        Map.entry("SQLState", new Scalar(String.class, "23505")),
+                        Map.entry("errorCode", new Scalar(Integer.class, "1062"))));
+        assertThat(ValueSnapshot.ofThrown(new DateTimeParseException("だめ", "x", 1))).isInstanceOfSatisfying(
+                Fields.class, fields -> assertThat(fields.values()).containsOnly(Map.entry("cause", new Null()),
+                        Map.entry("parsedString", new Omitted("String")), Map.entry("errorIndex", new Omitted("int"))));
+    }
+
     @Test
     void 上限を超える値は全体を写さない() {
         List<Node> nodes = Stream.generate(() -> new Node("a", null)).limit(10).toList();
@@ -175,8 +234,8 @@ class ValueSnapshotTest {
         }
         recorder.finish(recording, 200);
         List<CallRecord> calls = recorder.records().getFirst().calls();
-        assertThat(calls.get(19).resultValue()).isInstanceOf(Items.class);
-        assertThat(calls.get(20).resultValue()).isEqualTo(new Omitted("大きすぎます"));
+        assertThat(calls.get(19).snapshot()).isInstanceOf(Items.class);
+        assertThat(calls.get(20).snapshot()).isEqualTo(new Omitted("大きすぎます"));
         assertThat(calls.get(20).result()).isEqualTo(new ValueSummary("1", false));
     }
 
@@ -192,7 +251,7 @@ class ValueSnapshotTest {
         CallRecord record = recorder.records().getFirst().calls().getFirst();
         assertThat(record.argumentValues()).containsExactly(new Scalar(Long.class, "1"), new Null(),
                 new Omitted("ArrayList"), new Omitted("Node"), new Omitted("String(10001文字)"));
-        assertThat(record.resultValue()).isNull();
+        assertThat(record.snapshot()).isNull();
     }
 
     @Test

@@ -34,6 +34,11 @@ public sealed interface ValueSnapshot {
         return new SnapshotReader(Integer.MAX_VALUE).read(value);
     }
 
+    /** 例外の、メッセージのほかの内容を写す。例外を投げない。 */
+    static ValueSnapshot ofThrown(Throwable thrown) {
+        return new SnapshotReader(Integer.MAX_VALUE).readThrown(thrown);
+    }
+
     /** 人が読むための、種類の名前。 */
     String kind();
 
@@ -49,7 +54,8 @@ public sealed interface ValueSnapshot {
     /**
      * 標準の、1つの値を表すもの(数値、文字列、日時など)と列挙型。
      *
-     * @param text 値を正確に表す文字列。列挙型は定数の名前、{@code Date} と {@code Timestamp} は {@code Instant} の表記
+     * @param text 値を正確に表す文字列。列挙型は定数の名前、{@code Date} と {@code Timestamp} は {@code Instant} の表記。
+     *     {@code java.sql} の日付と時刻は、日付だけ・時刻だけで表せなければミリ秒
      */
     record Scalar(Class<?> type, String text) implements ValueSnapshot {
 
@@ -75,7 +81,7 @@ public sealed interface ValueSnapshot {
     /**
      * コレクションと配列。
      *
-     * @param kind {@code List}、{@code Set}、{@code Collection}、または配列の型の名前
+     * @param kind {@code List}、{@code Set}、{@code SequencedSet}(順のある集合)、{@code Collection}、または配列の型の名前
      */
     record Items(String kind, List<ValueSnapshot> items) implements ValueSnapshot {
     }
@@ -103,6 +109,13 @@ public sealed interface ValueSnapshot {
 
     /** 写せないもの。 */
     record Omitted(String reason) implements ValueSnapshot {
+
+        static final String CIRCULAR = "循環した参照";
+
+        /** 外側の値への参照なので写さなかったか。どちらもそうなら、同じつながり方をしている。 */
+        public boolean isCircular() {
+            return reason.equals(CIRCULAR);
+        }
 
         @Override
         public String kind() {

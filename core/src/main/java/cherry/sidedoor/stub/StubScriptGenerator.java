@@ -25,7 +25,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -42,6 +41,7 @@ import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.record.ThrownException;
 import cherry.sidedoor.record.ValueSnapshot;
 import cherry.sidedoor.record.ValueSnapshot.Omitted;
+import cherry.sidedoor.record.ValueSnapshot.Scalar;
 import cherry.sidedoor.resolve.ClassResolver;
 import cherry.sidedoor.resolve.MethodNotation;
 import cherry.sidedoor.resolve.MethodResolver;
@@ -79,11 +79,20 @@ public class StubScriptGenerator {
         this.valueConverter = valueConverter;
     }
 
-    /** 呼出しの結果。戻り値のないメソッドが正常に戻ったときは、どちらも null。 */
-    private record Outcome(@Nullable ValueSnapshot value, @Nullable ThrownException exception) {
+    /**
+     * 呼出しの結果。戻り値のないメソッドが正常に戻ったときは、どちらも null。
+     *
+     * @param snapshot {@code exception} があれば、その例外のメッセージのほかの内容。なければ戻り値
+     */
+    private record Outcome(@Nullable ValueSnapshot snapshot, @Nullable ThrownException exception) {
 
         static Outcome of(CallRecord call) {
-            return new Outcome(call.resultValue(), call.exception());
+            return new Outcome(call.snapshot(), call.exception());
+        }
+
+        /** 写せなかったので、同じ結果にできない理由。同じ結果にできるなら null。 */
+        @Nullable String unavailable() {
+            return exception == null && snapshot instanceof Omitted(var reason) ? reason : null;
         }
     }
 
@@ -120,7 +129,8 @@ public class StubScriptGenerator {
      * @param call {@code record} の中の呼出し
      */
     public StubScript generate(RequestRecord record, CallRecord call) {
-        if (call.resultValue() instanceof Omitted(var reason)) {
+        String reason = Outcome.of(call).unavailable();
+        if (reason != null) {
             throw new SidedoorException(ErrorCode.SCRIPT_UNAVAILABLE,
                     "この呼出しの結果からは、スクリプトを作れません: " + reason);
         }
@@ -130,6 +140,9 @@ public class StubScriptGenerator {
         MethodParameter returnType = new MethodParameter(method, -1).withContainingClass(type);
 
         Set<String> notes = new LinkedHashSet<>();
+        if (record.truncated()) {
+            notes.add("呼出しが多すぎて途中から記録していないので、後の呼出しとは結果が違うかもしれません");
+        }
         List<CallRecord> calls = record.calls().stream().filter(each -> each.target().equals(call.target())).toList();
         String body;
         if (calls.stream().map(Outcome::of).distinct().count() == 1) {
@@ -152,6 +165,7 @@ public class StubScriptGenerator {
                     .formatted(calls.size()));
             return write(Outcome.of(requested), returnType, 0, notes).script();
         }
+        noteUnreliable(calls, positions, notes);
         Function<CallRecord, List<ValueSnapshot>> key = call -> positions.stream().map(call.argumentValues()::get)
                 .toList();
         Map<List<ValueSnapshot>, Outcome> outcomes = new LinkedHashMap<>();
@@ -170,7 +184,8 @@ public class StubScriptGenerator {
         List<String> lines = new ArrayList<>();
         lines.add("const recorded = () => {");
         outcomes.entrySet().stream().limit(MAX_BRANCHES).forEach(entry -> {
-            if (entry.getValue().value() instanceof Omitted(var reason)) {
+            String reason = entry.getValue().unavailable();
+            if (reason != null) {
                 notes.add("結果を写せなかった呼出しがあります(%s)。その引数では、元の処理を行います".formatted(reason));
                 return;
             }
@@ -186,6 +201,20 @@ public class StubScriptGenerator {
         return String.join("\n", lines);
     }
 
+    /** 引数で正しく分けられないことがあれば、注意に加える。 */
+    private static void noteUnreliable(List<CallRecord> calls, List<Integer> positions, Set<String> notes) {
+        for (int i = 0; i < calls.getFirst().argumentValues().size(); i++) {
+            int position = i;
+            List<ValueSnapshot> values = calls.stream().map(call -> call.argumentValues().get(position)).toList();
+            if (values.stream().anyMatch(Omitted.class::isInstance)) {
+                notes.add("arg%d は、写せない値なので、条件に含めていません".formatted(i));
+            } else if (positions.contains(i) && values.stream().filter(Scalar.class::isInstance)
+                    .map(value -> ((Scalar) value).type()).distinct().count() > 1) {
+                notes.add("arg%d の型が呼出しによって違うので、正しく分けられないことがあります".formatted(i));
+            }
+        }
+    }
+
     /** どの呼出しでも写せていて、呼出しによって値の違う引数の位置。 */
     private static List<Integer> distinguishing(List<CallRecord> calls) {
         return IntStream.range(0, calls.getFirst().argumentValues().size())
@@ -198,12 +227,12 @@ public class StubScriptGenerator {
 
     private Code write(Outcome outcome, MethodParameter returnType, int indent, Collection<String> notes) {
         ThrownException exception = outcome.exception();
-        ValueSnapshot value = outcome.value();
+        ValueSnapshot snapshot = outcome.snapshot();
         Code code;
         if (exception != null) {
-            code = throwing(exception);
-        } else if (value != null) {
-            code = returning(value, returnType, indent);
+            code = throwing(exception, snapshot);
+        } else if (snapshot != null) {
+            code = returning(snapshot, returnType, indent);
         } else {
             code = new Code("undefined", false, false, List.of());
         }
@@ -231,11 +260,11 @@ public class StubScriptGenerator {
                 Object made = valueConverter.convert(scriptEvaluator.evaluate("(" + code + ")").value(), returnType);
                 return new Code(code, false, false,
                         SnapshotDifferences.of(value, ValueSnapshot.of(made), writer));
-            } catch (RuntimeException | LinkageError e) {
+            } catch (Throwable e) { // 対象アプリのコンストラクタや setter は、何を投げるか分からない。
                 // setter も getter もない項目などは、除けば作れる。
                 Property unknown = unknownProperty(e);
                 if (unknown == null || !excluded.add(unknown)) {
-                    return new Code(code, false, true, List.of("このままでは戻り値にできません: " + e.getMessage()));
+                    return new Code(code, false, true, List.of("このままでは戻り値にできません: " + describe(e)));
                 }
             }
         }
@@ -250,12 +279,21 @@ public class StubScriptGenerator {
         return null;
     }
 
+    private static String describe(Throwable e) {
+        try {
+            String message = e.getMessage();
+            return message == null ? e.getClass().getName() : message;
+        } catch (RuntimeException failure) {
+            return e.getClass().getName();
+        }
+    }
+
     /** よくあるコンストラクタを順に試す。 */
-    private Code throwing(ThrownException exception) {
+    private Code throwing(ThrownException exception, @Nullable ValueSnapshot contents) {
         String message = exception.message() == null ? "" : ScriptWriter.quote(exception.message());
         List<Code> codes = new ArrayList<>();
         for (String arguments : message.isEmpty() ? List.of("", "null") : List.of(message, message + ", null", "")) {
-            Code code = throwing(exception, arguments);
+            Code code = throwing(exception, contents, arguments);
             if (code.isExact()) {
                 return code;
             }
@@ -264,7 +302,7 @@ public class StubScriptGenerator {
         return codes.stream().reduce(StubScriptGenerator::better).orElseThrow();
     }
 
-    private Code throwing(ThrownException exception, String arguments) {
+    private Code throwing(ThrownException exception, @Nullable ValueSnapshot contents, String arguments) {
         String code = "throw new (Java.type(%s))(%s)".formatted(ScriptWriter.quote(exception.type()), arguments);
         String problem;
         try {
@@ -273,13 +311,28 @@ public class StubScriptGenerator {
         } catch (ScriptException e) {
             Throwable thrown = e.hostException();
             if (thrown != null && thrown.getClass().getName().equals(exception.type())) {
-                boolean same = !exception.isMessageCut() && Objects.equals(thrown.getMessage(),
-                        exception.message());
-                return new Code(code, true, false, same ? List.of() : List.of("例外のメッセージが違います"));
+                return new Code(code, true, false, differences(exception, contents, thrown));
             }
-            problem = String.valueOf(e.getMessage());
+            problem = describe(e);
+        } catch (Throwable e) { // 対象アプリの例外は、メッセージを得るだけで失敗することがある。
+            problem = describe(e);
         }
         return new Code(code, true, true, List.of("このままでは同じ例外を投げられません: " + problem));
+    }
+
+    private static List<String> differences(ThrownException exception, @Nullable ValueSnapshot contents,
+            Throwable made) {
+        List<String> notes = new ArrayList<>();
+        if (exception.isMessageCut() || !exception.equals(ThrownException.of(made))) {
+            notes.add("例外のメッセージが違います");
+        }
+        if (contents instanceof Omitted(var reason)) {
+            notes.add("例外の、メッセージのほかの内容は確かめていません(" + reason + ")");
+        } else if (contents != null) {
+            SnapshotDifferences.of(contents, ValueSnapshot.ofThrown(made), new ScriptWriter(false, Set.of()))
+                    .forEach(note -> notes.add("例外の " + note));
+        }
+        return notes;
     }
 
     private static List<String> limit(Set<String> notes) {

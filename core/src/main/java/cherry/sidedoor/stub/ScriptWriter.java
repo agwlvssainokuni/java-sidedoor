@@ -69,6 +69,8 @@ record ScriptWriter(boolean explicit, Set<Property> excluded) {
 
     private static final Pattern DIGITS = Pattern.compile("[0-9]+");
 
+    private static final Pattern MILLISECONDS = Pattern.compile("-?[0-9]+");
+
     private static final BigInteger MAX_SAFE_INTEGER = BigInteger.valueOf((1L << 53) - 1);
 
     /** 数値や真偽値として、そのまま書けるもの。 */
@@ -171,9 +173,11 @@ record ScriptWriter(boolean explicit, Set<Property> excluded) {
             return "new (" + javaType + ")(" + text + ")";
         }
         if (isDate(type)) {
-            return type.getName().equals("java.sql.Date") || type.getName().equals("java.sql.Time")
-                    ? javaType + ".valueOf(" + text + ")"
-                    : javaType + ".from(" + expression(new Scalar(Instant.class, scalar.text())) + ")";
+            if (!type.getName().equals("java.sql.Date") && !type.getName().equals("java.sql.Time")) {
+                return javaType + ".from(" + expression(new Scalar(Instant.class, scalar.text())) + ")";
+            }
+            return MILLISECONDS.matcher(scalar.text()).matches() ? "new (" + javaType + ")(" + scalar.text() + ")"
+                    : javaType + ".valueOf(" + text + ")";
         }
         String factory = FACTORIES.get(type);
         return factory == null ? text : javaType + "." + factory + "(" + text + ")";
@@ -189,8 +193,12 @@ record ScriptWriter(boolean explicit, Set<Property> excluded) {
         if (type == String.class || type == Character.class) {
             return variable + " === " + quote(text);
         }
+        // === では、NaN が自身と等しくならず、0.0 と -0.0 が等しくなる。
+        if (type == Double.class) {
+            return "Object.is(" + variable + ", " + text + ")";
+        }
         if (type == Float.class) {
-            return variable + " === Math.fround(" + text + ")";
+            return "Object.is(" + variable + ", Math.fround(" + text + "))";
         }
         if (LITERALS.contains(type) || (type == Long.class && isSafeInteger(text))) {
             return variable + " === " + text;

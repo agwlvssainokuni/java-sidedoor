@@ -111,6 +111,10 @@ public final class RequestRecording {
         return snapshot(reader -> reader.read(value));
     }
 
+    synchronized ValueSnapshot snapshotThrown(Throwable thrown) {
+        return snapshot(reader -> reader.readThrown(thrown));
+    }
+
     private ValueSnapshot snapshot(Function<SnapshotReader, ValueSnapshot> read) {
         SnapshotReader reader = new SnapshotReader(Math.min(MAX_SNAPSHOT, MAX_SNAPSHOTS - snapshotSize));
         ValueSnapshot snapshot = read.apply(reader);
@@ -120,11 +124,11 @@ public final class RequestRecording {
         return snapshot;
     }
 
-    synchronized void finish(CallRecording call, @Nullable ValueSummary result, @Nullable ValueSnapshot resultValue,
+    synchronized void finish(CallRecording call, @Nullable ValueSummary result, @Nullable ValueSnapshot snapshot,
             @Nullable ThrownException thrown) {
         // 内側の呼出しの終わりを残せなかったことがあっても、ここで元の深さに戻る。
         innermost = call.parent();
-        call.finish(finishedCount++, result, resultValue, thrown);
+        call.finish(finishedCount++, result, snapshot, thrown);
     }
 
     /** リクエストの処理から投げられた例外を残す。最初のものだけを残す。 */
@@ -142,6 +146,7 @@ public final class RequestRecording {
     synchronized RequestRecord toRecord(long id, int status) {
         List<CallRecording> finished = calls.stream().filter(CallRecording::isFinished).toList();
         return new RequestRecord(id, startedAt, request, exception == null ? status : INTERNAL_SERVER_ERROR, exception,
-                truncated, IntStream.range(0, finished.size()).mapToObj(i -> finished.get(i).toRecord(i)).toList());
+                truncated, IntStream.range(0, finished.size()).mapToObj(i -> finished.get(i).toRecord(i)).toList(),
+                snapshotSize);
     }
 }

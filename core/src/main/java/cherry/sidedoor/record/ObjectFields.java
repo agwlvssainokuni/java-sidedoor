@@ -32,14 +32,17 @@ import org.jspecify.annotations.Nullable;
  */
 record ObjectFields(List<Field> fields, @Nullable Field interceptor) {
 
-    private static final String INTERCEPTOR = "$$_hibernate_attributeInterceptor";
+    /** Hibernate のバイトコード拡張で加えられた項目の名前の、始めの部分。 */
+    private static final String ADDED = "$$_hibernate_";
+
+    private static final String INTERCEPTOR = ADDED + "attributeInterceptor";
 
     private static final ClassValue<ObjectFields> CACHE = new ClassValue<>() {
         @Override
         protected ObjectFields computeValue(Class<?> type) {
             List<Field> all = new ArrayList<>();
             collect(type, all);
-            return new ObjectFields(all.stream().filter(field -> field.getName().indexOf('$') < 0).toList(),
+            return new ObjectFields(all.stream().filter(field -> !field.getName().startsWith(ADDED)).toList(),
                     all.stream().filter(field -> field.getName().equals(INTERCEPTOR)).findFirst().orElse(null));
         }
     };

@@ -28,7 +28,7 @@ public record ThrownException(String type, @Nullable String message) {
         return message != null && message.length() >= MAX_MESSAGE && message.endsWith(SummaryWriter.ELLIPSIS);
     }
 
-    static ThrownException of(Throwable e) {
+    public static ThrownException of(Throwable e) {
         return new ThrownException(e.getClass().getName(), message(e));
     }
 

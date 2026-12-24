@@ -25,6 +25,7 @@ import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.net.URI;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -38,13 +39,18 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Currency;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -68,6 +74,7 @@ import org.springframework.util.ReflectionUtils;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import cherry.sidedoor.ErrorCode;
 import cherry.sidedoor.SidedoorException;
@@ -194,6 +201,82 @@ public class StubScriptGeneratorTest {
         }
     }
 
+    /** 組み立てた側にも、写せない項目の初期値がある。 */
+    public static class Cart {
+
+        private String owner = "";
+
+        private List<String> items = Collections.unmodifiableList(new ArrayList<>());
+
+        public String getOwner() {
+            return owner;
+        }
+    }
+
+    public record Tags(Set<String> tags) {
+    }
+
+    public static class Fragile {
+
+        private final String name;
+
+        @JsonCreator
+        public Fragile(@JsonProperty("name") String name) {
+            if (name.length() > 3) {
+                throw new AssertionError("長い");
+            }
+            this.name = name;
+        }
+
+        Fragile(String name, boolean unchecked) {
+            this.name = name;
+        }
+
+        public String getName() {
+            return name;
+        }
+    }
+
+    public static class StatusException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        private final @Nullable Integer status;
+
+        public StatusException(String message) {
+            super(message);
+            this.status = null;
+        }
+
+        StatusException(String message, int status) {
+            super(message, new IllegalStateException());
+            this.status = status;
+        }
+
+        @Nullable Integer getStatus() {
+            return status;
+        }
+    }
+
+    /** 状態がないと、メッセージを得るだけで失敗する。 */
+    public static class FragileException extends StatusException {
+
+        private static final long serialVersionUID = 1L;
+
+        public FragileException(String message) {
+            super(message);
+        }
+
+        FragileException(String message, int status) {
+            super(message, status);
+        }
+
+        @Override
+        public String getMessage() {
+            return Objects.requireNonNull(getStatus()) + super.getMessage();
+        }
+    }
+
     public static class CodeException extends RuntimeException {
 
         private static final long serialVersionUID = 1L;
@@ -226,6 +309,9 @@ public class StubScriptGeneratorTest {
     interface Finder<T> {
 
         Optional<T> find(String key);
+    }
+
+    interface CustomerFinder extends Finder<Customer> {
     }
 
     /** 戻り値の型の例。スタブが効かなければ、どれも失敗する。 */
@@ -329,6 +415,14 @@ public class StubScriptGeneratorTest {
 
         Holder holder() { return original(); }
 
+        Collection<String> collection() { return original(); }
+
+        Tags tags() { return original(); }
+
+        Optional<Cart> cart() { return original(); }
+
+        Fragile fragile() { return original(); }
+
         Comparable<?> comparable() { return original(); }
 
         void nothing() { original(); }
@@ -350,7 +444,7 @@ public class StubScriptGeneratorTest {
             this.stubs = stubs;
         }
 
-        @Around("execution(* cherry.sidedoor.stub.StubScriptGeneratorTest.Samples.*(..))")
+        @Around("execution(* cherry.sidedoor.stub.StubScriptGeneratorTest.*.*(..))")
         public Object around(ProceedingJoinPoint pjp) throws Throwable {
             return stubs.around(pjp);
         }
@@ -483,6 +577,8 @@ public class StubScriptGeneratorTest {
                                 + "Java.type(\"java.time.Instant\").parse(\"2026-01-02T03:04:05.000000006Z\"))"),
                 Arguments.of("sqlDate", java.sql.Date.valueOf("2026-01-02"),
                         "Java.type(\"java.sql.Date\").valueOf(\"2026-01-02\")"),
+                Arguments.of("sqlDate", new java.sql.Date(1_700_000_012_345L),
+                        "new (Java.type(\"java.sql.Date\"))(1700000012345)"),
                 Arguments.of("sqlTime", java.sql.Time.valueOf("01:02:03"),
                         "Java.type(\"java.sql.Time\").valueOf(\"01:02:03\")"),
                 Arguments.of("uuid", new UUID(1, 2), "\"00000000-0000-0001-0000-000000000002\""),
@@ -500,6 +596,8 @@ public class StubScriptGeneratorTest {
                 Arguments.of("longs", new ArrayList<>(Arrays.asList(1L, null)), "[1, null]"),
                 Arguments.of("longs", List.of(), "[]"),
                 Arguments.of("strings", new LinkedHashSet<>(List.of("b", "a")), "[\"b\", \"a\"]"),
+                Arguments.of("collection", new ArrayList<>(List.of("a")), "[\"a\"]"),
+                Arguments.of("tags", new Tags(new HashSet<>(Set.of("a", "b"))), "({tags: [\"a\", \"b\"]})"),
                 Arguments.of("ints", new int[] { 1, 2 }, "[1, 2]"),
                 Arguments.of("bytes", new byte[] { 1, -2 }, "[1, -2]"),
                 Arguments.of("arrays", new String[][] { { "a" }, {} }, "[[\"a\"], []]"),
@@ -562,6 +660,17 @@ public class StubScriptGeneratorTest {
         }).toList()).notes()).containsExactly("[].orders は含めていません(Head)");
     }
 
+    @Test
+    void 写せない項目と集合の順の違いを注意に示す() {
+        Cart cart = new Cart();
+        cart.items = Collections.unmodifiableList(List.of("りんご"));
+        assertThat(generate("cart", Optional.of(cart)).notes())
+                .containsExactly("items は含めていません(UnmodifiableRandomAccessList)");
+        assertThat(generate("tags", new Tags(new LinkedHashSet<>(List.of("b", "a")))).notes())
+                .containsExactly("tags の順が違います");
+        assertThat(generate("collection", new HashMap<>(Map.of(1, "a")).values()).notes()).isEmpty();
+    }
+
     /** 何も注意せずに違う型の値を返すことのないようにする。 */
     @Test
     void 宣言の型からは分からない型は違うことを示す() {
@@ -578,6 +687,8 @@ public class StubScriptGeneratorTest {
         assertThat(body(script)).isEqualTo("({value: \"a\\u2028b\\nTrap\"})");
         assertThat(script.notes()).singleElement().asString().startsWith("このままでは戻り値にできません: ")
                 .contains("a b Trap");
+        assertThat(generate("fragile", new Fragile("long", true)).notes()).singleElement().asString()
+                .startsWith("このままでは戻り値にできません: ").contains("長い");
     }
 
     @Test
@@ -595,6 +706,7 @@ public class StubScriptGeneratorTest {
                 Arguments.of(new IllegalStateException("だめ\n\"です\""),
                         prefix + "java.lang.IllegalStateException\"))(\"だめ\\n\\\"です\\\"\")", null),
                 Arguments.of(new IllegalStateException(), prefix + "java.lang.IllegalStateException\"))()", null),
+                Arguments.of(new NullPointerException("空"), prefix + "java.lang.NullPointerException\"))(\"空\")", null),
                 Arguments.of(new FixedException(), prefix + FixedException.class.getName() + "\"))()", null),
                 Arguments.of(new IllegalStateException("長".repeat(1001)),
                         prefix + "java.lang.IllegalStateException\"))(\"" + "長".repeat(1000) + "…\")",
@@ -615,6 +727,18 @@ public class StubScriptGeneratorTest {
         }
         assertThat(script.notes()).isEmpty();
         assertThat(catchThrowable(() -> invoke("string"))).hasSameClassAs(thrown).hasMessage(thrown.getMessage());
+    }
+
+    @Test
+    void 例外のメッセージのほかの内容が違えば注意を示す() {
+        start("string").threw(new SQLException("だめ", "23505", 1062));
+        assertThat(generate(0).notes()).containsExactly("例外の SQLState の型が違います(String → null)",
+                "例外の errorCode の値が違います");
+        start("string").threw(new StatusException("だめ", 409));
+        assertThat(generate(0).notes()).containsExactly("例外の status の型が違います(Integer → null)",
+                "例外の cause の型が違います(IllegalStateException → null)");
+        start("string").threw(new FragileException("だめ", 409));
+        assertThat(generate(0).notes()).singleElement().asString().startsWith("このままでは同じ例外を投げられません: ");
     }
 
     private static final String TRAP = "Java.type(\"" + Trap.class.getName() + "\").spring()";
@@ -667,14 +791,14 @@ public class StubScriptGeneratorTest {
     @Test
     void 結果が違えば引数で分けて記録にない引数では元の処理を行う() {
         start("lookup", "a", "x").returned("1");
-        start("lookup", 2, "x").returned("2");
+        start("lookup", "2", "x").returned("2");
         start("lookup", null, "x").returned(null);
         start("lookup", "e", "x").threw(new IllegalStateException("だめ"));
         StubScript script = generate(1);
         assertThat(script.notes()).isEmpty();
         assertThat(body(script)).isEqualTo("""
                 const recorded = () => {
-                  if (arg0 === 2) return "2"
+                  if (arg0 === "2") return "2"
                   if (arg0 === "a") return "1"
                   if (arg0 === null) return null
                   if (arg0 === "e") throw new (Java.type("java.lang.IllegalStateException"))("だめ")
@@ -682,7 +806,7 @@ public class StubScriptGeneratorTest {
                 }
                 recorded()""");
         assertThat(invoke("lookup", "a", "z")).isEqualTo("1");
-        assertThat(invoke("lookup", 2, "x")).isEqualTo("2");
+        assertThat(invoke("lookup", "2", "x")).isEqualTo("2");
         assertThat(invoke("lookup", null, "x")).isNull();
         assertThat(catchThrowable(() -> invoke("lookup", "e", "x"))).hasMessage("だめ");
         assertThat(invoke("lookup", "c", "x")).isEqualTo("元の処理: c");
@@ -692,7 +816,9 @@ public class StubScriptGeneratorTest {
         return Stream.of("a", 'a', true, (byte) 1, 1, 1L << 53, Long.MAX_VALUE, 1.5, 0.1f, new BigDecimal("1.50"),
                 new BigInteger("123456789012345678901"), Status.ACTIVE, Rank.GOLD, LocalDate.of(2026, 1, 2),
                 ZoneId.of("Asia/Tokyo"), new UUID(1, 2), Locale.JAPAN, new Date(1),
-                Timestamp.from(Instant.parse("2026-01-02T03:04:05.000000006Z")));
+                Timestamp.from(Instant.parse("2026-01-02T03:04:05.000000006Z")), java.sql.Date.valueOf("2026-01-02"),
+                new java.sql.Date(1_700_000_012_345L), java.sql.Time.valueOf("01:02:03"), Double.NaN, Float.NaN, -0.0,
+                0.0);
     }
 
     @ParameterizedTest
@@ -723,6 +849,20 @@ public class StubScriptGeneratorTest {
         assertThat(body(script)).isEqualTo("\"2\"");
         assertThat(script.notes()).singleElement().asString().contains("2 回呼ばれ", "引数では区別できません");
 
+        start("lookup", 0.0, "x").returned("1");
+        start("lookup", -0.0, "x").returned("2");
+        assertThat(generate(0).notes()).isEmpty();
+        assertThat(invoke("lookup", -0.0, "x")).isEqualTo("2");
+
+        start("lookup", List.of(1), "x").returned("1");
+        start("lookup", List.of(2), "y").returned("2");
+        assertThat(generate(0).notes()).containsExactly("arg0 は、写せない値なので、条件に含めていません");
+
+        start("lookup", 1, "x").returned("1");
+        start("lookup", 1L, "x").returned("2");
+        assertThat(generate(1).notes()).containsExactly("arg0 の型が呼出しによって違うので、正しく分けられないことがあります");
+        assertThat(invoke("lookup", 1L, "x")).isEqualTo("2");
+
         start("lookup", "a", "x").returned("1");
         start("lookup", "a", "x").returned("2");
         start("lookup", "b", "x").returned("3");
@@ -745,5 +885,29 @@ public class StubScriptGeneratorTest {
         assertThat(script.notes()).singleElement().asString().startsWith("引数の組が 60 あるので、50 だけを書いています");
         assertThat(invoke("lookup", 59, "x")).isEqualTo("r59");
         assertThat(invoke("lookup", 58, "x")).isEqualTo("元の処理: 58");
+
+        for (int i = 0; i < 1000; i++) {
+            start("lookup", i, "x").returned("1");
+        }
+        assertThat(recording.start(new CallTarget("a.B", "c()"), "", false, false, new Object[0])).isNull();
+        script = generate(0);
+        assertThat(body(script)).isEqualTo("\"1\"");
+        assertThat(script.notes()).singleElement().asString().startsWith("呼出しが多すぎて途中から記録していない");
+    }
+
+    /** ラムダ式のクラスのメソッドには、総称型の情報がない。 */
+    @Test
+    void ラムダ式のBeanでも宣言の型の値を返す() {
+        CustomerFinder target = _ -> Samples.original();
+        AspectJProxyFactory factory = new AspectJProxyFactory(target);
+        factory.addAspect(new StubAspect(new StubInterception(registry, scriptEvaluator, valueConverter)));
+        CustomerFinder finder = factory.getProxy();
+
+        CallRecording call = recording.start(new CallTarget(CustomerFinder.class.getName(), "find(java.lang.String)"),
+                "", false, false, new Object[] { "a" });
+        assertThat(call).isNotNull();
+        call.returned(Optional.of(bob()));
+        assertThat(generate(0).notes()).isEmpty();
+        assertThat(finder.find("a").map(Customer::getName)).contains("bob");
     }
 }

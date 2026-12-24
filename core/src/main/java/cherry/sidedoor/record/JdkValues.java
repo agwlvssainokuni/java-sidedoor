@@ -225,21 +225,27 @@ final class JdkValues {
             case BigDecimal number when !isLarge(number.unscaledValue()) -> number.toString();
             case BigInteger number when !isLarge(number) -> number.toString();
             case Currency currency -> currency.getCurrencyCode();
-            case Locale locale -> locale.toLanguageTag();
-            case Date date -> instantText(date);
+            case Locale locale when Locale.forLanguageTag(locale.toLanguageTag()).equals(locale) ->
+                locale.toLanguageTag();
+            case Date date -> dateText(date);
             default -> null;
         };
         return text == null ? null : new Scalar(value.getClass(), text);
     }
 
-    /** {@code java.sql.Date} と {@code java.sql.Time} は、時点に変換できない。 */
+    /** {@code java.sql} の日付と時刻は、時点に変換できない。日付に時刻が付いているときなどは、ミリ秒で表す。 */
     @SuppressWarnings("JavaUtilDate") // 対象アプリが使う値を写すため。
-    private static String instantText(Date date) {
+    private static String dateText(Date date) {
         Date copy = (Date) date.clone();
-        return switch (copy.getClass().getName()) {
-            case "java.sql.Date", "java.sql.Time" -> copy.toString();
-            default -> copy.toInstant().toString();
+        Date shown = switch (copy.getClass().getName()) {
+            case "java.sql.Date" -> java.sql.Date.valueOf(copy.toString());
+            case "java.sql.Time" -> java.sql.Time.valueOf(copy.toString());
+            default -> null;
         };
+        if (shown == null) {
+            return copy.toInstant().toString();
+        }
+        return shown.getTime() == copy.getTime() ? copy.toString() : Long.toString(copy.getTime());
     }
 
     private static boolean isLarge(BigInteger number) {

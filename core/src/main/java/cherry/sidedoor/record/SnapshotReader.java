@@ -18,6 +18,8 @@ package cherry.sidedoor.record;
 
 import java.lang.reflect.Array;
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -29,6 +31,7 @@ import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
+import java.util.SequencedSet;
 import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
@@ -51,12 +54,21 @@ final class SnapshotReader {
 
     private static final int MAX_DEPTH = 10;
 
+    /** 1つの項目の大きさの上限。ロガーのように、多くのものにつながる項目のために、全体を写せなくならないようにする。 */
+    private static final int MAX_FIELD = 1_000;
+
+    /** 上限の何倍まで調べるか。写さないことにした項目を調べる手間も、これで抑える。 */
+    private static final int MAX_EFFORT = 10;
+
     /** この文字数ごとに、値1つ分の大きさと数える。 */
     private static final int CHARACTERS_PER_VALUE = 32;
 
-    private final int limit;
+    private int limit;
 
     private int size;
+
+    /** あと、いくつの値を調べてよいか。 */
+    private long effort;
 
     /** 写している途中の、外側の値。循環を見つけるために使う。 */
     private final Set<Object> ancestors = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -64,6 +76,7 @@ final class SnapshotReader {
     /** @param limit 含む値の数の上限。長い文字列は、長さに応じて数える */
     SnapshotReader(int limit) {
         this.limit = limit;
+        this.effort = (long) limit * MAX_EFFORT;
     }
 
     /** 写せない値に当たった。最も近い項目か、なければ全体を、写せないものとする。 */
@@ -80,7 +93,7 @@ final class SnapshotReader {
         }
     }
 
-    /** 上限を超えた。残りの項目も写せないので、全体を写せないものとする。 */
+    /** 上限を超えた。1つの項目の上限でなければ、残りの項目も写せないので、全体を写せないものとする。 */
     private static final class TooLargeException extends UnreadableException {
 
         private static final long serialVersionUID = 1L;
@@ -116,6 +129,43 @@ final class SnapshotReader {
         });
     }
 
+    /**
+     * 例外の、メッセージのほかの内容を写す。例外を投げない。
+     *
+     * @return 項目の名前には、JDK のクラスが持つものも含む。{@code cause} の値は、原因の例外の型だけを表す
+     */
+    ValueSnapshot readThrown(Throwable thrown) {
+        return guard(thrown, () -> {
+            Class<?> type = thrown.getClass();
+            Map<String, ValueSnapshot> values = new LinkedHashMap<>(fields(thrown).values());
+            Throwable cause = thrown.getCause();
+            values.putIfAbsent("cause", cause == null ? new Null() : new Scalar(cause.getClass(), ""));
+            for (Class<?> parent = type; parent != Throwable.class; parent = parent.getSuperclass()) {
+                if (JdkValues.isJdk(parent)) {
+                    addJdkFields(thrown, parent, values);
+                }
+            }
+            return new Fields(type, values);
+        });
+    }
+
+    /** JDK の例外の項目は、直に読めない。よく使われる {@link SQLException} だけは、メソッドで得る。 */
+    private void addJdkFields(Throwable thrown, Class<?> type, Map<String, ValueSnapshot> values)
+            throws IllegalAccessException {
+        if (type.getName().equals("java.sql.SQLException")) {
+            SQLException exception = (SQLException) thrown;
+            values.put("SQLState", value(exception.getSQLState()));
+            values.put("errorCode", value(exception.getErrorCode()));
+            return;
+        }
+        for (Field field : type.getDeclaredFields()) {
+            // transient の項目は、JDK が内部で使うもの。
+            if (!Modifier.isStatic(field.getModifiers()) && !Modifier.isTransient(field.getModifiers())) {
+                values.put(field.getName(), new Omitted(TypeNames.of(field.getType())));
+            }
+        }
+    }
+
     private static ValueSnapshot guard(@Nullable Object value, Reading reading) {
         try {
             return reading.read();
@@ -137,7 +187,8 @@ final class SnapshotReader {
 
     private void spend(int amount) {
         size += amount;
-        if (size > limit) {
+        effort -= amount;
+        if (size > limit || effort < 0) {
             throw new TooLargeException();
         }
     }
@@ -156,7 +207,7 @@ final class SnapshotReader {
             throw new UnreadableException("入れ子が深すぎます");
         }
         if (!ancestors.add(value)) {
-            throw new UnreadableException("循環した参照");
+            throw new UnreadableException(Omitted.CIRCULAR);
         }
         try {
             return composite(value);
@@ -196,7 +247,12 @@ final class SnapshotReader {
         }
         if (JdkValues.isCollection(value)) {
             Collection<?> collection = (Collection<?>) value;
-            String kind = value instanceof List ? "List" : value instanceof Set ? "Set" : "Collection";
+            String kind = switch (value) {
+                case List<?> _ -> "List";
+                case SequencedSet<?> _ -> "SequencedSet";
+                case Set<?> _ -> "Set";
+                default -> "Collection";
+            };
             checkCount(kind, collection.size());
             List<ValueSnapshot> items = new ArrayList<>(collection.size());
             for (Object item : collection) {
@@ -225,7 +281,21 @@ final class SnapshotReader {
         if (value instanceof Collection || value instanceof Map || JdkValues.isJdk(type) || TypeNames.isOpaque(type)) {
             throw new UnreadableException(TypeNames.of(type));
         }
+        // 親から継承した値を読めない。
+        if (extendsJdk(type)) {
+            throw new UnreadableException(TypeNames.of(type));
+        }
         return fields(value);
+    }
+
+    private static boolean extendsJdk(Class<?> type) {
+        for (Class<?> parent = type; parent != Object.class && parent != Record.class; parent = parent
+                .getSuperclass()) {
+            if (JdkValues.isJdk(parent)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 大きな並びは、読み始める前に断る。 */
@@ -240,7 +310,10 @@ final class SnapshotReader {
         boolean mayBeUnloaded = objectFields.mayBeUnloaded(value);
         Map<String, ValueSnapshot> values = new LinkedHashMap<>();
         for (Field field : objectFields.fields()) {
-            values.put(field.getName(), field(value, field, mayBeUnloaded));
+            ValueSnapshot hidden = values.put(field.getName(), field(value, field, mayBeUnloaded));
+            if (hidden != null) {
+                values.put("(親クラスの)" + field.getName(), new Omitted("同じ名前の項目があります"));
+            }
         }
         return new Fields(value.getClass(), values);
     }
@@ -251,17 +324,25 @@ final class SnapshotReader {
         if (mayBeUnloaded && SummaryWriter.isDefault(field, value)) {
             return new Omitted("読み込んでいない可能性があります");
         }
-        int before = size;
+        int sizeBefore = size;
+        int limitBefore = limit;
+        limit = Math.min(limit, size + MAX_FIELD);
         try {
             return value(value);
         } catch (TooLargeException e) {
-            throw e;
+            if (limit == limitBefore || effort < 0) {
+                throw e;
+            }
+            size = sizeBefore;
+            return e.omitted();
         } catch (UnreadableException e) {
-            size = before;
+            size = sizeBefore;
             return e.omitted();
         } catch (RuntimeException | LinkageError e) {
-            size = before;
+            size = sizeBefore;
             return failed(value, e);
+        } finally {
+            limit = limitBefore;
         }
     }
 }

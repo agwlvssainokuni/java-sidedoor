@@ -49,7 +49,7 @@ public final class CallRecording {
 
     private @Nullable ValueSummary result;
 
-    private @Nullable ValueSnapshot resultValue;
+    private @Nullable ValueSnapshot snapshot;
 
     private @Nullable ThrownException exception;
 
@@ -84,17 +84,17 @@ public final class CallRecording {
     /** 例外を投げた。 */
     public void threw(Throwable thrown) {
         try {
-            recording.finish(this, null, null, ThrownException.of(thrown));
+            recording.finish(this, null, recording.snapshotThrown(thrown), ThrownException.of(thrown));
         } catch (Throwable e) {
             // 記録に残らないだけで、元の処理は続ける。
         }
     }
 
-    void finish(int finishOrder, @Nullable ValueSummary result, @Nullable ValueSnapshot resultValue,
+    void finish(int finishOrder, @Nullable ValueSummary result, @Nullable ValueSnapshot snapshot,
             @Nullable ThrownException exception) {
         this.finishOrder = finishOrder;
         this.result = result;
-        this.resultValue = resultValue;
+        this.snapshot = snapshot;
         this.exception = exception;
     }
 
@@ -111,7 +111,7 @@ public final class CallRecording {
     }
 
     CallRecord toRecord(int index) {
-        return new CallRecord(index, depth, finishOrder, target, arguments, argumentValues, result, resultValue,
+        return new CallRecord(index, depth, finishOrder, target, arguments, argumentValues, result, snapshot,
                 exception, transaction, startsTransaction, stubbed);
     }
 }

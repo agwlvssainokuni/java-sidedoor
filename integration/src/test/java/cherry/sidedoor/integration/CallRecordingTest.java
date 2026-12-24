@@ -271,8 +271,10 @@ class CallRecordingTest {
         void 例外の記録から作ったスクリプトは初めての名前でも同じ型の例外になる() {
             JsonNode comparison = compareTwice("/api/customers/bob/jdbc", null);
             JsonNode script = recordScript(records(2).getFirst(), comparison.at("/differences/0/target"));
-            assertThat(script.get("notes")).isEmpty();
+            assertThat(script.get("notes").valueStream().map(JsonNode::stringValue)).containsExactly(
+                    "例外の cause の型が違います(JdbcSQLIntegrityConstraintViolationException → null)");
             assertThat(script.get("script").stringValue()).matches("(?s)// 記録 #\\d+ の insert\\(String,LocalDate\\) と同じ結果にする\\n"
+                    + "// 注意: [^\\n]*\\n"
                     + "throw new \\(Java\\.type\\(\"org\\.springframework\\.dao\\.DuplicateKeyException\"\\)\\)\\(\".*\"\\)");
 
             putStub(script, script.get("script").stringValue());
