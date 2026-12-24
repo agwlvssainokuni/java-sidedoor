@@ -27,9 +27,10 @@ dependencies {
     implementation(libs.graal.polyglot)
     runtimeOnly(libs.graal.js)
 
-    // Web と AspectJ は対象アプリが持つ前提とし、必須にしない。
+    // Web、AspectJ、トランザクションの部品は対象アプリが持つ前提とし、必須にしない。
     compileOnly("org.springframework.boot:spring-boot-starter-web")
     compileOnly("org.springframework.boot:spring-boot-starter-aspectj")
+    compileOnly("org.springframework:spring-tx")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.boot:spring-boot-starter-web")

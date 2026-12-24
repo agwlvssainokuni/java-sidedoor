@@ -57,6 +57,11 @@ final class SummaryWriter {
         return writer.finish();
     }
 
+    /** 長い文字列を、切ったことが分かるように切る。 */
+    static String limit(String value, int length) {
+        return value.length() <= length ? value : cut(value, length) + ELLIPSIS;
+    }
+
     private String finish() {
         if (text.length() <= MAX_LENGTH && !stopped) {
             return text.toString();

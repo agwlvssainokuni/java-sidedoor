@@ -1,0 +1,369 @@
+/*
+ * Copyright 2026 agwlvssainokuni
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package cherry.sidedoor.web;
+
+import static cherry.sidedoor.web.ApiClient.query;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.stream.IntStream;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.test.web.server.LocalServerPort;
+
+import cherry.sidedoor.web.ApiClient.Response;
+import cherry.sidedoor.web.RecordedApplication.Endpoints;
+import cherry.sidedoor.web.RecordedApplication.Gate;
+import cherry.sidedoor.web.RecordedApplication.ItemService;
+import cherry.sidedoor.web.RecordedApplication.Items;
+import tools.jackson.databind.JsonNode;
+
+/** 対象アプリへのリクエストごとの、呼出しの記録。 */
+@SpringBootTest(classes = RecordedApplication.class, webEnvironment = WebEnvironment.RANDOM_PORT, properties = "server.servlet.context-path=/ctx")
+@ExtendWith(OutputCaptureExtension.class)
+class RecordingApiTest {
+
+    private static final String SERVICE = ItemService.class.getName();
+
+    private static final String ITEMS = Items.class.getName();
+
+    @LocalServerPort
+    private int port;
+
+    private ApiClient client;
+
+    private ApiClient app;
+
+    @BeforeEach
+    void setUp() {
+        client = new ApiClient(port, "/ctx/sidedoor/v1");
+        app = new ApiClient(port, "/ctx");
+        client.delete("/stubs");
+        enable(false);
+        client.delete("/records");
+    }
+
+    private void enable(boolean enabled) {
+        assertThat(client.put("/recording", "{\"enabled\": " + enabled + "}").body())
+                .isEqualTo("{\"enabled\":" + enabled + "}");
+    }
+
+    /** 記録は、クライアントが応答を受け取った少し後に終わることがあるので、そろうまで待つ。 */
+    private List<JsonNode> records(int count) {
+        Instant deadline = Instant.now().plus(Duration.ofSeconds(10));
+        while (true) {
+            List<JsonNode> records = list();
+            if (records.size() >= count || Instant.now().isAfter(deadline)) {
+                assertThat(records).hasSize(count);
+                return records;
+            }
+            Thread.onSpinWait();
+        }
+    }
+
+    private List<JsonNode> list() {
+        Response response = client.get("/records");
+        assertThat(response.status()).as(response.body()).isEqualTo(200);
+        return List.copyOf(response.json().get("records").valueStream().toList());
+    }
+
+    private JsonNode detail(JsonNode record) {
+        Response response = client.get("/record?id=" + record.get("id").longValue());
+        assertThat(response.status()).as(response.body()).isEqualTo(200);
+        return response.json();
+    }
+
+    /** 1つだけ要求を送り、その記録を得る。 */
+    private JsonNode recorded(String path) {
+        enable(true);
+        app.get(path);
+        return detail(records(1).getFirst());
+    }
+
+    private static List<String> methods(JsonNode record) {
+        return record.get("calls").valueStream()
+                .map(call -> call.get("method").stringValue() + call.get("arguments")).toList();
+    }
+
+    private static void assertError(Response response, int status, String code) {
+        assertThat(response.status()).as(response.body()).isEqualTo(status);
+        assertThat(response.text("/code")).isEqualTo(code);
+    }
+
+    @Test
+    void 既定では記録せず何も残らない() {
+        assertThat(client.get("/recording").body()).isEqualTo("{\"enabled\":false}");
+        assertThat(app.get("/items/1").body()).isEqualTo("item1");
+        // 記録しているリクエストが後に続けば、前のリクエストの処理も終わっている。
+        enable(true);
+        app.get("/items/2");
+        assertThat(records(1).getFirst().get("request").stringValue()).isEqualTo("GET /ctx/items/2");
+    }
+
+    @Test
+    void 記録の一覧と内容を返す() {
+        enable(true);
+        Instant before = Instant.now();
+        assertThat(app.get("/items/1?a=b%20c&d=").body()).isEqualTo("item1");
+        JsonNode record = records(1).getFirst();
+        long id = record.get("id").longValue();
+        String startedAt = record.get("startedAt").stringValue();
+        assertThat(OffsetDateTime.parse(startedAt).toInstant()).isBetween(before.minusMillis(1), Instant.now());
+        assertThat(startedAt).matches("\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}(Z|[+-]\\d\\d:\\d\\d)");
+
+        String summary = "\"id\":%d,\"startedAt\":\"%s\",\"request\":\"GET /ctx/items/1?a=b%%20c&d=\",\"status\":200,\"callCount\":2"
+                .formatted(id, startedAt);
+        assertThat(client.get("/records").body()).isEqualTo("{\"records\":[{" + summary + "}]}");
+        assertThat(client.get("/record?id=" + id).body()).isEqualTo("{" + summary + ",\"calls\":["
+                + "{\"index\":0,\"depth\":0,\"className\":\"" + SERVICE + "\",\"method\":\"load(int)\","
+                + "\"arguments\":[\"1\"],\"outcome\":\"RETURNED\",\"result\":\"\\\"item1\\\"\"},"
+                + "{\"index\":1,\"depth\":1,\"className\":\"" + ITEMS + "\",\"method\":\"find(int)\","
+                + "\"arguments\":[\"1\"],\"outcome\":\"RETURNED\",\"result\":\"Optional[\\\"item1\\\"]\"}]}");
+    }
+
+    @Test
+    void 戻り値がなければresultを省きスタブが動けばstubbedを付ける() {
+        client.put(query("/stub", "className", SERVICE, "method", "nothing()"), "{\"script\": \"1\"}");
+        JsonNode call = recorded("/void").at("/calls/0");
+        assertThat(call.propertyNames()).containsExactly("index", "depth", "className", "method", "arguments",
+                "outcome", "stubbed");
+        assertThat(call.get("stubbed").booleanValue()).isTrue();
+        assertThat(call.get("arguments")).isEmpty();
+    }
+
+    @Test
+    void 新しい順に返し止めても残り消せばなくなる() {
+        enable(true);
+        app.get("/items/1");
+        app.get("/items/2");
+        app.get("/items/3");
+        assertThat(records(3)).extracting(record -> record.get("request").stringValue()).doesNotHaveDuplicates();
+        assertThat(list()).extracting(record -> record.get("id").longValue())
+                .isSortedAccordingTo((a, b) -> Long.compare(b, a));
+        enable(false);
+        app.get("/items/4");
+        assertThat(list()).hasSize(3);
+        assertThat(client.get("/recording").body()).isEqualTo("{\"enabled\":false}");
+        assertThat(client.delete("/records").body()).isEqualTo("{\"removed\":3}");
+        assertThat(client.delete("/records").body()).isEqualTo("{\"removed\":0}");
+        assertThat(client.get("/records").body()).isEqualTo("{\"records\":[]}");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "{}", "{\"enabled\": null}", "{\"enabled\": \"true\"}", "{\"enabled\": 1}", "[]", "" })
+    void enabledは必須の真偽値である(String body) {
+        assertError(client.put("/recording", body), 400, "INVALID_REQUEST");
+        assertThat(client.get("/recording").body()).isEqualTo("{\"enabled\":false}");
+    }
+
+    @Test
+    void 記録の指定の誤り() {
+        assertError(client.get("/record?id=999999"), 404, "RECORD_NOT_FOUND");
+        for (String path : List.of("/record", "/record?id=", "/record?id=x", "/record?id=1.5",
+                "/record?id=99999999999999999999")) {
+            assertError(client.get(path), 400, "INVALID_REQUEST");
+        }
+        assertError(client.post("/records", "{}"), 405, "HTTP_METHOD_NOT_ALLOWED");
+        assertError(client.send("PUT", "/recording", "text/plain", "{\"enabled\": true}"), 415,
+                "UNSUPPORTED_MEDIA_TYPE");
+    }
+
+    @Test
+    void APIへの要求と呼出しのないリクエストは残さない() {
+        enable(true);
+        assertThat(client.post("/invocations", ApiClient.json(
+                Map.of("className", SERVICE, "method", "load", "script", "[1]"))).text("/value"))
+                .isEqualTo("item1");
+        app.get("/none");
+        app.get("/items/1");
+        assertThat(records(1).getFirst().get("request").stringValue()).isEqualTo("GET /ctx/items/1");
+    }
+
+    @Test
+    void 本文のパラメータを読むアプリの処理に影響しない() {
+        enable(true);
+        assertThat(app.send("POST", "/items?x=1", "application/x-www-form-urlencoded", "id=5").body())
+                .isEqualTo("item5");
+        // 本文の内容は残さない。
+        assertThat(records(1).getFirst().get("request").stringValue()).isEqualTo("POST /ctx/items?x=1");
+    }
+
+    /** エラー画面がステータスを 501 に変えても、例外が届いたことが分かるよう 500 とする。 */
+    @Test
+    void 例外がコンテナまで届けば500とし例外を残す() {
+        enable(true);
+        assertThat(app.get("/items/0").status()).isEqualTo(501);
+        // エラー画面への転送の後で、もう一度記録される。
+        JsonNode record = awaitCalls(3);
+        assertThat(record.get("status").intValue()).isEqualTo(500);
+        assertThat(record.get("exception").toString())
+                .isEqualTo("{\"type\":\"java.lang.IllegalStateException\",\"message\":\"ありません: 0\"}");
+        assertThat(methods(record)).containsExactly("load(int)[\"0\"]", "find(int)[\"0\"]", "describe(int)[\"500\"]");
+        JsonNode call = record.at("/calls/0");
+        assertThat(call.propertyNames()).containsExactly("index", "depth", "className", "method", "arguments",
+                "outcome", "exception");
+        assertThat(call.get("outcome").stringValue()).isEqualTo("THREW");
+        assertThat(call.get("exception")).isEqualTo(record.get("exception"));
+        assertThat(record.propertyNames()).containsExactly("id", "startedAt", "request", "status", "exception",
+                "callCount", "calls");
+    }
+
+    /** 記録が1つあり、その呼出しが指定した件数になるまで待つ。 */
+    private JsonNode awaitCalls(int count) {
+        Instant deadline = Instant.now().plus(Duration.ofSeconds(10));
+        while (true) {
+            JsonNode record = records(1).getFirst();
+            if (record.get("callCount").intValue() >= count || Instant.now().isAfter(deadline)) {
+                JsonNode detail = detail(record);
+                assertThat(detail.get("calls")).as(detail.toString()).hasSize(count);
+                return detail;
+            }
+            Thread.onSpinWait();
+        }
+    }
+
+    @Test
+    void sendErrorではエラー画面が決めた最終的なステータスを残す() {
+        enable(true);
+        assertThat(app.get("/send-error").status()).isEqualTo(410);
+        JsonNode record = awaitCalls(3);
+        assertThat(methods(record).getLast()).isEqualTo("describe(int)[\"409\"]");
+        assertThat(record.get("status").intValue()).isEqualTo(410);
+        assertThat(record.has("exception")).isFalse();
+    }
+
+    @Test
+    void 認証などのフィルタが返した応答と呼出しも残す() {
+        JsonNode record = recorded("/denied");
+        assertThat(record.get("status").intValue()).isEqualTo(403);
+        assertThat(methods(record)).containsExactly("describe(int)[\"403\"]");
+    }
+
+    @Test
+    void 非同期の処理では終わったときのステータスを残し別のスレッドの呼出しは残さない() {
+        enable(true);
+        assertThat(app.get("/callable?id=2").body()).isEqualTo("item2");
+        JsonNode record = detail(records(1).getFirst());
+        assertThat(record.get("status").intValue()).isEqualTo(200);
+        assertThat(methods(record)).containsExactly("load(int)[\"1\"]", "find(int)[\"1\"]");
+    }
+
+    @Test
+    void 非同期の処理で投げられた例外も残す() {
+        enable(true);
+        assertThat(app.get("/callable?id=0").status()).isEqualTo(501);
+        JsonNode record = awaitCalls(3);
+        assertThat(record.get("status").intValue()).isEqualTo(500);
+        assertThat(record.at("/exception/message").stringValue()).isEqualTo("ありません: 0");
+        assertThat(methods(record)).containsExactly("load(int)[\"1\"]", "find(int)[\"1\"]", "describe(int)[\"500\"]");
+    }
+
+    @Test
+    void 別のスレッドで応答を終えるリクエストも残す() {
+        enable(true);
+        assertThat(app.get("/async-complete").status()).isEqualTo(202);
+        assertThat(records(1).getFirst().get("status").intValue()).isEqualTo(202);
+    }
+
+    @Test
+    void 記録の途中で止めても消しても処理中のリクエストは終わりまで記録する(@Autowired Endpoints endpoints)
+            throws Exception {
+        endpoints.gate = new Gate();
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            enable(true);
+            Future<Response> running = executor.submit(() -> app.get("/gate"));
+            endpoints.gate.entered.await();
+            assertThat(list()).as("終わっていないリクエスト").isEmpty();
+            enable(false);
+            client.delete("/records");
+            endpoints.gate.opened.countDown();
+            assertThat(running.get().body()).isEqualTo("item2");
+        }
+        assertThat(methods(detail(records(1).getFirst()))).hasSize(4);
+    }
+
+    @Test
+    void 途中から始めたときは処理中のリクエストを記録しない(@Autowired Endpoints endpoints) throws Exception {
+        endpoints.gate = new Gate();
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            Future<Response> running = executor.submit(() -> app.get("/gate"));
+            endpoints.gate.entered.await();
+            enable(true);
+            endpoints.gate.opened.countDown();
+            assertThat(running.get().body()).isEqualTo("item2");
+        }
+        app.get("/items/1");
+        assertThat(records(1).getFirst().get("request").stringValue()).isEqualTo("GET /ctx/items/1");
+    }
+
+    @Test
+    void 呼出しが多すぎれば1000件まで残しtruncatedを付ける() {
+        enable(true);
+        app.get("/many?count=1000");
+        assertThat(records(1).getFirst().has("truncated")).isFalse();
+        client.delete("/records");
+        app.get("/many?count=1001");
+        JsonNode record = detail(records(1).getFirst());
+        assertThat(record.get("truncated").booleanValue()).isTrue();
+        assertThat(record.get("callCount").intValue()).isEqualTo(1000);
+        assertThat(record.get("calls")).hasSize(1000);
+    }
+
+    @Test
+    void 並行するリクエストを混ぜずに記録する() throws Exception {
+        enable(true);
+        try (ExecutorService executor = Executors.newFixedThreadPool(8)) {
+            List<Future<Response>> futures = new ArrayList<>();
+            IntStream.rangeClosed(1, 40).forEach(i -> futures.add(executor.submit(() -> app.get("/items/" + i))));
+            for (Future<Response> future : futures) {
+                assertThat(future.get().status()).isEqualTo(200);
+            }
+        }
+        for (JsonNode record : records(40)) {
+            String id = record.get("request").stringValue().replaceAll(".*/", "");
+            assertThat(methods(detail(record))).containsExactly("load(int)[\"" + id + "\"]",
+                    "find(int)[\"" + id + "\"]");
+        }
+    }
+
+    @Test
+    void 記録の開始と停止と消去を監査ログに残す(CapturedOutput output) {
+        enable(true);
+        enable(false);
+        client.delete("/records");
+        assertThat(output).contains("RECORD_START class=- method=- result=OK from=127.0.0.1",
+                "RECORD_STOP class=- method=- result=OK from=127.0.0.1",
+                "RECORD_CLEAR class=- method=- result=removed:0 from=127.0.0.1");
+    }
+}

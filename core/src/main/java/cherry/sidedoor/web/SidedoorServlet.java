@@ -39,6 +39,8 @@ import cherry.sidedoor.AuditLog;
 import cherry.sidedoor.ErrorCode;
 import cherry.sidedoor.SidedoorException;
 import cherry.sidedoor.invoke.MethodInvoker;
+import cherry.sidedoor.record.CallRecorder;
+import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.resolve.BeanCandidate;
 import cherry.sidedoor.resolve.BeanResolver;
 import cherry.sidedoor.resolve.ClassResolver;
@@ -46,6 +48,9 @@ import cherry.sidedoor.resolve.MethodNotation;
 import cherry.sidedoor.resolve.MethodResolver;
 import cherry.sidedoor.stub.Stub;
 import cherry.sidedoor.stub.StubRegistry;
+import cherry.sidedoor.web.RecordViews.RecordView;
+import cherry.sidedoor.web.RecordViews.RecordingView;
+import cherry.sidedoor.web.RecordViews.RecordsView;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -74,6 +79,8 @@ public class SidedoorServlet extends HttpServlet {
 
     private final transient StubRegistry stubRegistry;
 
+    private final transient CallRecorder recorder;
+
     private final transient RequestGuard guard;
 
     private final transient ApiJson json;
@@ -84,7 +91,10 @@ public class SidedoorServlet extends HttpServlet {
             "/v1/stubs", Map.of("GET", this::listStubs, "DELETE", this::clearStubs),
             "/v1/stub", Map.of("GET", this::getStub, "PUT", this::putStub, "DELETE", this::removeStub),
             "/v1/beans", Map.of("GET", this::listBeans),
-            "/v1/methods", Map.of("GET", this::listMethods));
+            "/v1/methods", Map.of("GET", this::listMethods),
+            "/v1/recording", Map.of("GET", this::getRecording, "PUT", this::putRecording),
+            "/v1/records", Map.of("GET", this::listRecords, "DELETE", this::clearRecords),
+            "/v1/record", Map.of("GET", this::getRecord));
 
     record StubView(String className, String method, String script) {
 
@@ -112,11 +122,12 @@ public class SidedoorServlet extends HttpServlet {
     }
 
     public SidedoorServlet(ClassResolver classResolver, BeanResolver beanResolver, MethodInvoker methodInvoker,
-            StubRegistry stubRegistry, RequestGuard guard, ApiJson json) {
+            StubRegistry stubRegistry, CallRecorder recorder, RequestGuard guard, ApiJson json) {
         this.classResolver = classResolver;
         this.beanResolver = beanResolver;
         this.methodInvoker = methodInvoker;
         this.stubRegistry = stubRegistry;
+        this.recorder = recorder;
         this.guard = guard;
         this.json = json;
     }
@@ -222,6 +233,50 @@ public class SidedoorServlet extends HttpServlet {
                         method.getReturnType().getTypeName(), method.getDeclaringClass().getName(),
                         MethodNotation.actual(method, type)))
                 .toList());
+    }
+
+    private Object getRecording(HttpServletRequest request) {
+        return new RecordingView(recorder.isEnabled());
+    }
+
+    private Object putRecording(HttpServletRequest request) throws Exception {
+        JsonNode enabled = json.read(request).get("enabled");
+        if (enabled == null || !enabled.isBoolean()) {
+            throw new SidedoorException(ErrorCode.INVALID_REQUEST, "enabled は必須です。真偽値としてください");
+        }
+        return audited(request, enabled.booleanValue() ? "RECORD_START" : "RECORD_STOP", null, null, null, () -> {
+            recorder.setEnabled(enabled.booleanValue());
+            return new RecordingView(enabled.booleanValue());
+        }, view -> "OK");
+    }
+
+    private Object listRecords(HttpServletRequest request) {
+        return RecordsView.of(recorder.records());
+    }
+
+    private Object clearRecords(HttpServletRequest request) throws Exception {
+        return audited(request, "RECORD_CLEAR", null, null, null, () -> new RemovedView(recorder.clear()),
+                view -> "removed:" + view.removed());
+    }
+
+    private Object getRecord(HttpServletRequest request) {
+        return RecordView.detail(record(request, "id"));
+    }
+
+    /** 番号を指定したパラメータから、記録を得る。 */
+    private RequestRecord record(HttpServletRequest request, String name) {
+        String value = requiredParameter(request, name);
+        long id;
+        try {
+            id = Long.parseLong(value.strip());
+        } catch (NumberFormatException e) {
+            throw new SidedoorException(ErrorCode.INVALID_REQUEST, name + " は整数としてください");
+        }
+        RequestRecord record = recorder.find(id);
+        if (record == null) {
+            throw new SidedoorException(ErrorCode.RECORD_NOT_FOUND, "記録がありません: " + id);
+        }
+        return record;
     }
 
     private static @Nullable String text(JsonNode body, String name) {

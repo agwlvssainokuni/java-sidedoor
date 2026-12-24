@@ -1,0 +1,39 @@
+/*
+ * Copyright 2026 agwlvssainokuni
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package cherry.sidedoor.record;
+
+import org.jspecify.annotations.Nullable;
+
+/** 投げられた例外の、型とメッセージ。 */
+public record ThrownException(String type, @Nullable String message) {
+
+    private static final int MAX_MESSAGE = 1000;
+
+    static ThrownException of(Throwable e) {
+        return new ThrownException(e.getClass().getName(), message(e));
+    }
+
+    /** 例外のメッセージだけは、アプリのクラスのメソッドを呼んで得る。得られなければ、その理由にする。 */
+    private static @Nullable String message(Throwable e) {
+        try {
+            String message = e.getMessage();
+            return message == null ? null : SummaryWriter.limit(message, MAX_MESSAGE);
+        } catch (Throwable failure) {
+            return "(メッセージを取得できません: " + failure.getClass().getName() + ")";
+        }
+    }
+}
