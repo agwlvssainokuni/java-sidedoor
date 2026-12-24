@@ -24,6 +24,8 @@ import org.jspecify.annotations.Nullable;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 import cherry.sidedoor.record.CallRecord;
+import cherry.sidedoor.record.CallTarget;
+import cherry.sidedoor.record.RecordComparison;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.record.ThrownException;
 import cherry.sidedoor.web.InvocationView.Outcome;
@@ -87,8 +89,31 @@ final class RecordViews {
         }
     }
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record ComparisonView(long base, long target, List<DifferenceView> differences, @Nullable Integer suggested,
+            @Nullable Boolean outsideCalls, List<CallTarget> rollbackPoints) {
+
+        static ComparisonView of(RequestRecord base, RequestRecord target) {
+            RecordComparison comparison = RecordComparison.of(base, target);
+            return new ComparisonView(base.id(), target.id(),
+                    comparison.differences().stream().map(DifferenceView::of).toList(), comparison.suggested(),
+                    trueOrNull(comparison.outsideCalls()), comparison.rollbackPoints());
+        }
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record DifferenceView(RecordComparison.Kind kind, @Nullable CallView base, @Nullable CallView target) {
+
+        static DifferenceView of(RecordComparison.Difference difference) {
+            CallRecord base = difference.base();
+            CallRecord target = difference.target();
+            return new DifferenceView(difference.kind(), base == null ? null : CallView.of(base),
+                    target == null ? null : CallView.of(target));
+        }
+    }
+
     /** 当てはまるときだけ出力する項目の値。 */
-    static @Nullable Boolean trueOrNull(boolean value) {
+    private static @Nullable Boolean trueOrNull(boolean value) {
         return value ? true : null;
     }
 }

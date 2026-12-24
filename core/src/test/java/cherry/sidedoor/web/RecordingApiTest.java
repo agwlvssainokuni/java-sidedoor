@@ -357,6 +357,63 @@ class RecordingApiTest {
         }
     }
 
+    /** 指定した要求を順に送り、最初と最後の記録を比べる。 */
+    private Response compare(String base, String target) {
+        enable(true);
+        app.get(base);
+        long baseId = records(1).getFirst().get("id").longValue();
+        app.get(target);
+        return client.get("/comparison?base=" + baseId + "&target=" + records(2).getFirst().get("id").longValue());
+    }
+
+    @Test
+    void 二つの記録を比べる() {
+        Response response = compare("/items/1", "/items/2");
+        assertThat(response.status()).isEqualTo(200);
+        List<JsonNode> records = list();
+        long base = records.getLast().get("id").longValue();
+        String call = "{\"index\":%d,\"depth\":%d,\"className\":\"%s\",\"method\":\"%s\",\"arguments\":[\"%d\"],\"outcome\":\"RETURNED\",\"result\":\"%s\"}";
+        assertThat(response.body()).isEqualTo("{\"base\":" + base + ",\"target\":" + (base + 1) + ",\"differences\":["
+                + "{\"kind\":\"VALUE\",\"base\":"
+                + call.formatted(1, 1, ITEMS, "find(int)", 1, "Optional[\\\"item1\\\"]") + ",\"target\":"
+                + call.formatted(1, 1, ITEMS, "find(int)", 2, "Optional[\\\"item2\\\"]") + "},"
+                + "{\"kind\":\"VALUE\",\"base\":"
+                + call.formatted(0, 0, SERVICE, "load(int)", 1, "\\\"item1\\\"") + ",\"target\":"
+                + call.formatted(0, 0, SERVICE, "load(int)", 2, "\\\"item2\\\"") + "}],"
+                + "\"suggested\":0,\"rollbackPoints\":[]}");
+    }
+
+    @Test
+    void 比べた候補の名前でスタブを登録すれば失敗しなくなる() {
+        JsonNode comparison = compare("/items/1", "/items/0").json();
+        assertThat(comparison.get("differences")).extracting(difference -> difference.get("kind").stringValue())
+                .startsWith("PRESENCE", "EXCEPTION");
+        JsonNode suggested = comparison.get("differences").get(comparison.get("suggested").intValue());
+        assertThat(suggested.at("/target/method").stringValue()).isEqualTo("find(int)");
+        client.put(query("/stub", "className", suggested.at("/target/className").stringValue(), "method",
+                suggested.at("/target/method").stringValue()), "{\"script\": \"'stub'\"}");
+        assertThat(app.get("/items/0").body()).isEqualTo("stub");
+    }
+
+    @Test
+    void 違いがなければsuggestedを省き記録の外の失敗ならoutsideCallsを付ける() {
+        JsonNode same = compare("/items/1", "/items/1").json();
+        assertThat(same.propertyNames()).containsExactly("base", "target", "differences", "rollbackPoints");
+        client.delete("/records");
+        // どちらも void のメソッドを1度呼び、片方だけが別の理由で失敗する。
+        JsonNode outside = compare("/void", "/void-then-teapot").json();
+        assertThat(outside.get("differences")).isEmpty();
+        assertThat(outside.get("outsideCalls").booleanValue()).isTrue();
+    }
+
+    @Test
+    void 比べる記録の指定の誤り() {
+        assertError(client.get("/comparison"), 400, "INVALID_REQUEST");
+        assertError(client.get("/comparison?base=1"), 400, "INVALID_REQUEST");
+        assertError(client.get("/comparison?base=x&target=1"), 400, "INVALID_REQUEST");
+        assertError(client.get("/comparison?base=999999&target=999999"), 404, "RECORD_NOT_FOUND");
+    }
+
     @Test
     void 記録の開始と停止と消去を監査ログに残す(CapturedOutput output) {
         enable(true);

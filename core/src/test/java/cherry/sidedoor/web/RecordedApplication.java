@@ -174,6 +174,12 @@ class RecordedApplication {
             service.nothing();
         }
 
+        @GetMapping("/void-then-teapot")
+        void teapot(HttpServletResponse response) {
+            service.nothing();
+            response.setStatus(418);
+        }
+
         @GetMapping("/send-error")
         void sendError(HttpServletResponse response) throws IOException {
             service.load(1);

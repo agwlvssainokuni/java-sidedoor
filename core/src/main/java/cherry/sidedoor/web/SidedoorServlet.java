@@ -48,6 +48,7 @@ import cherry.sidedoor.resolve.MethodNotation;
 import cherry.sidedoor.resolve.MethodResolver;
 import cherry.sidedoor.stub.Stub;
 import cherry.sidedoor.stub.StubRegistry;
+import cherry.sidedoor.web.RecordViews.ComparisonView;
 import cherry.sidedoor.web.RecordViews.RecordView;
 import cherry.sidedoor.web.RecordViews.RecordingView;
 import cherry.sidedoor.web.RecordViews.RecordsView;
@@ -94,7 +95,8 @@ public class SidedoorServlet extends HttpServlet {
             "/v1/methods", Map.of("GET", this::listMethods),
             "/v1/recording", Map.of("GET", this::getRecording, "PUT", this::putRecording),
             "/v1/records", Map.of("GET", this::listRecords, "DELETE", this::clearRecords),
-            "/v1/record", Map.of("GET", this::getRecord));
+            "/v1/record", Map.of("GET", this::getRecord),
+            "/v1/comparison", Map.of("GET", this::compareRecords));
 
     record StubView(String className, String method, String script) {
 
@@ -260,23 +262,29 @@ public class SidedoorServlet extends HttpServlet {
     }
 
     private Object getRecord(HttpServletRequest request) {
-        return RecordView.detail(record(request, "id"));
+        return RecordView.detail(record(requiredId(request, "id")));
     }
 
-    /** 番号を指定したパラメータから、記録を得る。 */
-    private RequestRecord record(HttpServletRequest request, String name) {
-        String value = requiredParameter(request, name);
-        long id;
-        try {
-            id = Long.parseLong(value.strip());
-        } catch (NumberFormatException e) {
-            throw new SidedoorException(ErrorCode.INVALID_REQUEST, name + " は整数としてください");
-        }
+    private Object compareRecords(HttpServletRequest request) {
+        long base = requiredId(request, "base");
+        long target = requiredId(request, "target");
+        return ComparisonView.of(record(base), record(target));
+    }
+
+    private RequestRecord record(long id) {
         RequestRecord record = recorder.find(id);
         if (record == null) {
             throw new SidedoorException(ErrorCode.RECORD_NOT_FOUND, "記録がありません: " + id);
         }
         return record;
+    }
+
+    private static long requiredId(HttpServletRequest request, String name) {
+        try {
+            return Long.parseLong(requiredParameter(request, name).strip());
+        } catch (NumberFormatException e) {
+            throw new SidedoorException(ErrorCode.INVALID_REQUEST, name + " は整数としてください");
+        }
     }
 
     private static @Nullable String text(JsonNode body, String name) {
