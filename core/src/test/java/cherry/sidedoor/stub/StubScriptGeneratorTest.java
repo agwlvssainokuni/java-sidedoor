@@ -1,0 +1,749 @@
+/*
+ * Copyright 2026 agwlvssainokuni
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package cherry.sidedoor.stub;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.mockito.Mockito.mock;
+
+import java.lang.reflect.Method;
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.net.URI;
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.Period;
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Currency;
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
+
+import org.aspectj.lang.ProceedingJoinPoint;
+import org.aspectj.lang.annotation.Around;
+import org.aspectj.lang.annotation.Aspect;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
+import org.springframework.context.ApplicationContext;
+import org.springframework.util.ReflectionUtils;
+
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
+import cherry.sidedoor.ErrorCode;
+import cherry.sidedoor.SidedoorException;
+import cherry.sidedoor.record.CallRecorder;
+import cherry.sidedoor.record.CallRecording;
+import cherry.sidedoor.record.CallTarget;
+import cherry.sidedoor.record.RequestRecord;
+import cherry.sidedoor.record.RequestRecording;
+import cherry.sidedoor.resolve.ClassResolver;
+import cherry.sidedoor.resolve.MethodNotation;
+import cherry.sidedoor.script.ScriptEvaluator;
+import cherry.sidedoor.script.ValueConverter;
+
+/** 記録した呼出しから作ったスクリプト。実際に登録して、同じ結果になることを確かめる。 */
+// 項目は写しだけが読む。古い日付の型は、値の例として使う。
+@SuppressWarnings({ "UnusedVariable", "JavaUtilDate" })
+public class StubScriptGeneratorTest {
+
+    public enum Status {
+        ACTIVE, CLOSED
+    }
+
+    /** Jackson は、項目に書かれた文字列を、定数の名前ではなく {@code toString()} と照らす。 */
+    public enum Rank {
+        GOLD {
+            @Override
+            public String toString() {
+                return "金";
+            }
+        }
+    }
+
+    public record Money(BigDecimal amount, Currency currency) {
+    }
+
+    public record Paged<T>(List<T> content, long total) {
+    }
+
+    public record Holder(Object value) {
+    }
+
+    /** よくあるエンティティの形。setter はなく、版の項目には getter もない。 */
+    public static class Customer {
+
+        private @Nullable Long id;
+
+        private @Nullable String name;
+
+        private @Nullable LocalDate since;
+
+        private @Nullable Status status;
+
+        private List<Object> orders = new ArrayList<>();
+
+        protected Customer() {
+        }
+
+        Customer(@Nullable Long id, @Nullable String name, @Nullable LocalDate since, @Nullable Status status) {
+            this.id = id;
+            this.name = name;
+            this.since = since;
+            this.status = status;
+        }
+
+        public @Nullable Long getId() {
+            return id;
+        }
+
+        public @Nullable String getName() {
+            return name;
+        }
+
+        public @Nullable LocalDate getSince() {
+            return since;
+        }
+
+        public @Nullable Status getStatus() {
+            return status;
+        }
+
+        public List<Object> getOrders() {
+            return orders;
+        }
+    }
+
+    public static class Versioned extends Customer {
+
+        private int version;
+
+        @JsonIgnore
+        private @Nullable String secret;
+
+        protected Versioned() {
+        }
+
+        Versioned(Long id, int version, @Nullable String secret) {
+            super(id, "bob", null, null);
+            this.version = version;
+            this.secret = secret;
+        }
+
+        public @Nullable String getSecret() {
+            return secret;
+        }
+    }
+
+    /** 受け取った値をメッセージに入れて断る。 */
+    public static class Picky {
+
+        private final String value;
+
+        Picky(String value, boolean unchecked) {
+            this.value = value;
+        }
+
+        @JsonCreator
+        @SuppressWarnings("DoNotCallSuggester") // Jackson が呼ぶ。
+        static Picky of(Map<String, Object> values) {
+            throw new IllegalArgumentException("断ります: " + values);
+        }
+
+        public String getValue() {
+            return value;
+        }
+    }
+
+    public static class CodeException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        public CodeException(int code) {
+            super("code=" + code);
+        }
+    }
+
+    public static class FixedException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        public FixedException() {
+            super("決まった文言");
+        }
+    }
+
+    /** 記録した文字列がコードとして動けば、呼ばれる。 */
+    public static class Trap {
+
+        static boolean sprung;
+
+        public static String spring() {
+            sprung = true;
+            return "";
+        }
+    }
+
+    interface Finder<T> {
+
+        Optional<T> find(String key);
+    }
+
+    /** 戻り値の型の例。スタブが効かなければ、どれも失敗する。 */
+    @SuppressWarnings("unused") // 名前で探して呼ぶ。
+    static class Samples implements Finder<Customer> {
+
+        @SuppressWarnings("TypeParameterUnusedInFormals") // どの戻り値の型でも使えるようにする。
+        private static <T> T original() {
+            throw new AssertionError("元の処理が動きました");
+        }
+
+        int intValue() { return original(); }
+
+        Long longValue() { return original(); }
+
+        char charValue() { return original(); }
+
+        boolean booleanValue() { return original(); }
+
+        double doubleValue() { return original(); }
+
+        Float floatValue() { return original(); }
+
+        String string() { return original(); }
+
+        BigDecimal decimal() { return original(); }
+
+        BigInteger integer() { return original(); }
+
+        Object object() { return original(); }
+
+        LocalDate localDate() { return original(); }
+
+        LocalTime localTime() { return original(); }
+
+        LocalDateTime localDateTime() { return original(); }
+
+        OffsetDateTime offsetDateTime() { return original(); }
+
+        ZonedDateTime zonedDateTime() { return original(); }
+
+        Instant instant() { return original(); }
+
+        YearMonth yearMonth() { return original(); }
+
+        Duration duration() { return original(); }
+
+        Period period() { return original(); }
+
+        ZoneId zone() { return original(); }
+
+        Date date() { return original(); }
+
+        Timestamp timestamp() { return original(); }
+
+        java.sql.Date sqlDate() { return original(); }
+
+        java.sql.Time sqlTime() { return original(); }
+
+        UUID uuid() { return original(); }
+
+        URI uri() { return original(); }
+
+        Locale locale() { return original(); }
+
+        Currency currency() { return original(); }
+
+        Status status() { return original(); }
+
+        Rank rank() { return original(); }
+
+        Optional<String> optional() { return original(); }
+
+        OptionalInt optionalInt() { return original(); }
+
+        List<Long> longs() { return original(); }
+
+        Set<String> strings() { return original(); }
+
+        int[] ints() { return original(); }
+
+        byte[] bytes() { return original(); }
+
+        String[][] arrays() { return original(); }
+
+        Map<String, Integer> counts() { return original(); }
+
+        Map<Long, Status> statuses() { return original(); }
+
+        Money money() { return original(); }
+
+        Customer customer() { return original(); }
+
+        Versioned versioned() { return original(); }
+
+        Picky picky() { return original(); }
+
+        List<Customer> customers() { return original(); }
+
+        Paged<Customer> page() { return original(); }
+
+        Holder holder() { return original(); }
+
+        Comparable<?> comparable() { return original(); }
+
+        void nothing() { original(); }
+
+        @Override
+        public Optional<Customer> find(String key) { return original(); }
+
+        String lookup(@Nullable Object key, String other) { return "元の処理: " + key; }
+
+        String lookupLong(long key) { return "元の処理: " + key; }
+    }
+
+    @Aspect
+    static class StubAspect {
+
+        private final StubInterception stubs;
+
+        StubAspect(StubInterception stubs) {
+            this.stubs = stubs;
+        }
+
+        @Around("execution(* cherry.sidedoor.stub.StubScriptGeneratorTest.Samples.*(..))")
+        public Object around(ProceedingJoinPoint pjp) throws Throwable {
+            return stubs.around(pjp);
+        }
+    }
+
+    private final ClassResolver classResolver = new ClassResolver(getClass().getClassLoader());
+
+    private final ScriptEvaluator scriptEvaluator = new ScriptEvaluator(mock(ApplicationContext.class),
+            getClass().getClassLoader());
+
+    private final ValueConverter valueConverter = new ValueConverter(getClass().getClassLoader());
+
+    private final StubRegistry registry = new StubRegistry(classResolver, scriptEvaluator);
+
+    private final StubScriptGenerator generator = new StubScriptGenerator(classResolver, scriptEvaluator,
+            valueConverter);
+
+    private final Samples samples = samples();
+
+    private final CallRecorder recorder = new CallRecorder();
+
+    private RequestRecording recording = recorder.start("GET /");
+
+    private Samples samples() {
+        AspectJProxyFactory factory = new AspectJProxyFactory(new Samples());
+        factory.setProxyTargetClass(true);
+        factory.addAspect(new StubAspect(new StubInterception(registry, scriptEvaluator, valueConverter)));
+        return factory.getProxy();
+    }
+
+    @BeforeEach
+    void setTrap() {
+        Trap.sprung = false;
+    }
+
+    private static Method method(String name) {
+        return Stream.of(Samples.class.getDeclaredMethods()).filter(each -> each.getName().equals(name))
+                .filter(each -> !each.isBridge()).findFirst().orElseThrow();
+    }
+
+    private CallRecording start(String name, @Nullable Object... arguments) {
+        Method method = method(name);
+        CallRecording call = recording.start(new CallTarget(Samples.class.getName(), MethodNotation.canonical(method)),
+                "", method.getReturnType() == void.class, false, arguments);
+        assertThat(call).isNotNull();
+        return call;
+    }
+
+    /** ここまでに記録した呼出しの1つから、スクリプトを作って登録する。 */
+    private StubScript generate(int call) {
+        recorder.finish(recording, 200);
+        RequestRecord record = recorder.records().getFirst();
+        StubScript script = generator.generate(record, record.calls().get(call));
+        registry.register(script.className(), script.method(), script.script());
+        recording = recorder.start("GET /");
+        return script;
+    }
+
+    private StubScript generate(String method, @Nullable Object value) {
+        start(method).returned(value);
+        return generate(0);
+    }
+
+    private @Nullable Object invoke(String name, @Nullable Object... arguments) {
+        Method method = method(name);
+        ReflectionUtils.makeAccessible(method);
+        return ReflectionUtils.invokeMethod(method, samples, arguments);
+    }
+
+    /** 先頭のコメントを除いたもの。 */
+    private static String body(StubScript script) {
+        return script.script().lines().filter(line -> !line.startsWith("//")).reduce((a, b) -> a + "\n" + b)
+                .orElseThrow();
+    }
+
+    private static Customer bob() {
+        return new Customer(1L, "bob", LocalDate.of(2026, 1, 2), Status.ACTIVE);
+    }
+
+    static Stream<Arguments> values() {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        counts.put("a", 1);
+        counts.put("b-c", null);
+        counts.put("__proto__", 3);
+        Map<String, Integer> numbered = new LinkedHashMap<>();
+        numbered.put("b", 1);
+        numbered.put("10", 2);
+        numbered.put("9", 3);
+        return Stream.of(
+                Arguments.of("intValue", -42, "-42"),
+                Arguments.of("longValue", (1L << 53) - 1, "9007199254740991"),
+                Arguments.of("longValue", (1L << 53) + 1, "9007199254740993n"),
+                Arguments.of("longValue", Long.MIN_VALUE, "-9223372036854775808n"),
+                Arguments.of("longValue", null, "null"),
+                Arguments.of("charValue", '"', "\"\\\"\""),
+                Arguments.of("booleanValue", false, "false"),
+                Arguments.of("doubleValue", 1.0, "1.0"),
+                Arguments.of("doubleValue", 1.0E300, "1.0E300"),
+                Arguments.of("doubleValue", -0.0, "-0.0"),
+                Arguments.of("doubleValue", Double.NaN, "NaN"),
+                Arguments.of("doubleValue", Double.NEGATIVE_INFINITY, "-Infinity"),
+                Arguments.of("floatValue", 0.1f, "0.1"),
+                Arguments.of("string", "", "\"\""),
+                Arguments.of("decimal", new BigDecimal("12.50"), "\"12.50\""),
+                Arguments.of("decimal", new BigDecimal("1E+3"), "\"1E+3\""),
+                Arguments.of("object", new BigDecimal("12.50"),
+                        "new (Java.type(\"java.math.BigDecimal\"))(\"12.50\")"),
+                Arguments.of("integer", new BigInteger("123456789012345678901234567890"),
+                        "123456789012345678901234567890n"),
+                Arguments.of("localDate", LocalDate.of(2026, 1, 2), "\"2026-01-02\""),
+                Arguments.of("object", LocalDate.of(2026, 1, 2),
+                        "Java.type(\"java.time.LocalDate\").parse(\"2026-01-02\")"),
+                Arguments.of("localTime", LocalTime.of(1, 2), "\"01:02\""),
+                Arguments.of("localDateTime", LocalDateTime.of(2026, 1, 2, 3, 4, 5, 6),
+                        "\"2026-01-02T03:04:05.000000006\""),
+                Arguments.of("offsetDateTime", OffsetDateTime.parse("2026-01-02T03:04:05.000000006+05:30"),
+                        "\"2026-01-02T03:04:05.000000006+05:30\""),
+                Arguments.of("zonedDateTime", ZonedDateTime.parse("2026-01-02T03:04:05+09:00[Asia/Tokyo]"),
+                        "\"2026-01-02T03:04:05+09:00[Asia/Tokyo]\""),
+                Arguments.of("instant", Instant.parse("2026-01-02T03:04:05.000000006Z"),
+                        "\"2026-01-02T03:04:05.000000006Z\""),
+                Arguments.of("yearMonth", YearMonth.of(2026, 1), "\"2026-01\""),
+                Arguments.of("duration", Duration.ofMillis(1500), "\"PT1.5S\""),
+                Arguments.of("period", Period.ofDays(3), "\"P3D\""),
+                Arguments.of("zone", ZoneId.of("Asia/Tokyo"), "\"Asia/Tokyo\""),
+                Arguments.of("date", new Date(1), "Java.type(\"java.util.Date\").from("
+                        + "Java.type(\"java.time.Instant\").parse(\"1970-01-01T00:00:00.001Z\"))"),
+                Arguments.of("timestamp", Timestamp.from(Instant.parse("2026-01-02T03:04:05.000000006Z")),
+                        "Java.type(\"java.sql.Timestamp\").from("
+                                + "Java.type(\"java.time.Instant\").parse(\"2026-01-02T03:04:05.000000006Z\"))"),
+                Arguments.of("sqlDate", java.sql.Date.valueOf("2026-01-02"),
+                        "Java.type(\"java.sql.Date\").valueOf(\"2026-01-02\")"),
+                Arguments.of("sqlTime", java.sql.Time.valueOf("01:02:03"),
+                        "Java.type(\"java.sql.Time\").valueOf(\"01:02:03\")"),
+                Arguments.of("uuid", new UUID(1, 2), "\"00000000-0000-0001-0000-000000000002\""),
+                Arguments.of("uri", URI.create("http://a.b/?c=d"), "\"http://a.b/?c=d\""),
+                Arguments.of("locale", Locale.JAPAN, "\"ja-JP\""),
+                Arguments.of("currency", Currency.getInstance("JPY"), "\"JPY\""),
+                Arguments.of("status", Status.ACTIVE, "\"ACTIVE\""),
+                Arguments.of("rank", Rank.GOLD, "\"GOLD\""),
+                Arguments.of("comparable", Status.ACTIVE,
+                        "Java.type(\"" + Status.class.getName() + "\").ACTIVE"),
+                Arguments.of("optional", Optional.empty(), "null"),
+                Arguments.of("optional", Optional.of("a"), "\"a\""),
+                Arguments.of("optionalInt", OptionalInt.of(3), "3"),
+                Arguments.of("optionalInt", OptionalInt.empty(), "null"),
+                Arguments.of("longs", new ArrayList<>(Arrays.asList(1L, null)), "[1, null]"),
+                Arguments.of("longs", List.of(), "[]"),
+                Arguments.of("strings", new LinkedHashSet<>(List.of("b", "a")), "[\"b\", \"a\"]"),
+                Arguments.of("ints", new int[] { 1, 2 }, "[1, 2]"),
+                Arguments.of("bytes", new byte[] { 1, -2 }, "[1, -2]"),
+                Arguments.of("arrays", new String[][] { { "a" }, {} }, "[[\"a\"], []]"),
+                Arguments.of("counts", counts, "({a: 1, \"b-c\": null, [\"__proto__\"]: 3})"),
+                Arguments.of("counts", numbered, "new Map([[\"b\", 1], [\"10\", 2], [\"9\", 3]])"),
+                Arguments.of("statuses", Map.of(1L, Status.CLOSED), "new Map([[1, \"CLOSED\"]])"),
+                Arguments.of("money", new Money(new BigDecimal("1.0"), Currency.getInstance("JPY")),
+                        "({amount: \"1.0\", currency: \"JPY\"})"),
+                Arguments.of("holder", new Holder(new BigDecimal("1.0")),
+                        "({value: new (Java.type(\"java.math.BigDecimal\"))(\"1.0\")})"),
+                Arguments.of("holder", new Holder(Rank.GOLD),
+                        "({value: Java.type(\"" + Rank.class.getName() + "\").GOLD})"),
+                Arguments.of("customer", bob(),
+                        "({id: 1, name: \"bob\", since: \"2026-01-02\", status: \"ACTIVE\", orders: []})"),
+                Arguments.of("find", Optional.of(new Customer(null, null, null, null)),
+                        "({id: null, name: null, since: null, status: null, orders: []})"),
+                Arguments.of("page", new Paged<>(List.of(bob()), 1), """
+                        ({
+                          content: [{id: 1, name: "bob", since: "2026-01-02", status: "ACTIVE", orders: []}],
+                          total: 1
+                        })"""));
+    }
+
+    @ParameterizedTest
+    @MethodSource("values")
+    void 作ったスクリプトを登録すると同じ値が返る(String method, @Nullable Object value, String expected) {
+        StubScript script = generate(method, value);
+        assertThat(body(script)).isEqualTo(expected);
+        assertThat(script.notes()).isEmpty();
+        assertThat(script.script()).startsWith(
+                "// 記録 #1 の %s と同じ結果にする\n".formatted(MethodNotation.shortened(method(method))));
+        Object[] arguments = method.equals("find") ? new Object[] { "any" } : new Object[0];
+        assertThat(invoke(method, arguments)).usingRecursiveComparison()
+                .withEqualsForType(Double::equals, Double.class).withEqualsForType(Float::equals, Float.class)
+                .isEqualTo(value);
+    }
+
+    @Test
+    void 戻り値のないメソッドは元の処理を行わない() {
+        assertThat(body(generate("nothing", null))).isEqualTo("undefined");
+        invoke("nothing");
+    }
+
+    @Test
+    void 組み立てられない部分は除いて値を書かずに注意を示す() {
+        Versioned versioned = new Versioned(1L, 7, "秘密の値");
+        versioned.getOrders().add(Stream.of(1));
+        StubScript script = generate("versioned", versioned);
+        assertThat(script.notes()).containsExactlyInAnyOrder("orders は含めていません(Head)",
+                "version は除きました(設定できない項目です)", "secret の型が違います(String → null)");
+        assertThat(script.script().lines().filter(line -> line.startsWith("// 注意: "))
+                .map(line -> line.substring("// 注意: ".length()))).containsExactlyElementsOf(script.notes());
+        assertThat(invoke("versioned")).isInstanceOfSatisfying(Versioned.class,
+                made -> assertThat(made.getName()).isEqualTo("bob"));
+
+        assertThat(generate("customers", IntStream.range(0, 3).mapToObj(i -> {
+            Customer customer = bob();
+            customer.getOrders().add(Stream.of(i));
+            return customer;
+        }).toList()).notes()).containsExactly("[].orders は含めていません(Head)");
+    }
+
+    /** 何も注意せずに違う型の値を返すことのないようにする。 */
+    @Test
+    void 宣言の型からは分からない型は違うことを示す() {
+        assertThat(generate("customer", new Versioned(1L, 0, null)).notes())
+                .contains("戻り値 の型が違います(Versioned → Customer)");
+        assertThat(generate("object", bob()).notes()).containsExactly("戻り値 の型が違います(Customer → Map)");
+        assertThat(generate("object", 1L).notes()).containsExactly("戻り値 の型が違います(Long → Integer)");
+        assertThat(generate("object", Set.of(1)).notes()).containsExactly("戻り値 の型が違います(Set → List)");
+    }
+
+    @Test
+    void 変換できなければスクリプトは返して理由を示す() {
+        StubScript script = generate("picky", new Picky("a\u2028b\nTrap", true));
+        assertThat(body(script)).isEqualTo("({value: \"a\\u2028b\\nTrap\"})");
+        assertThat(script.notes()).singleElement().asString().startsWith("このままでは戻り値にできません: ")
+                .contains("a b Trap");
+    }
+
+    @Test
+    void 写せない結果からは作れない() {
+        start("object").returned(Stream.of(1));
+        assertThatExceptionOfType(SidedoorException.class).isThrownBy(() -> generate(0)).satisfies(e -> {
+            assertThat(e.code()).isEqualTo(ErrorCode.SCRIPT_UNAVAILABLE);
+            assertThat(e).hasMessageEndingWith("作れません: Head");
+        });
+    }
+
+    static Stream<Arguments> exceptions() {
+        String prefix = "throw new (Java.type(\"";
+        return Stream.of(
+                Arguments.of(new IllegalStateException("だめ\n\"です\""),
+                        prefix + "java.lang.IllegalStateException\"))(\"だめ\\n\\\"です\\\"\")", null),
+                Arguments.of(new IllegalStateException(), prefix + "java.lang.IllegalStateException\"))()", null),
+                Arguments.of(new FixedException(), prefix + FixedException.class.getName() + "\"))()", null),
+                Arguments.of(new IllegalStateException("長".repeat(1001)),
+                        prefix + "java.lang.IllegalStateException\"))(\"" + "長".repeat(1000) + "…\")",
+                        "例外のメッセージが違います"),
+                Arguments.of(new CodeException(3), prefix + CodeException.class.getName() + "\"))(\"code=3\")",
+                        "このままでは同じ例外を投げられません: "));
+    }
+
+    @ParameterizedTest
+    @MethodSource("exceptions")
+    void 例外を投げた呼出しは同じ例外を投げる(RuntimeException thrown, String expected, @Nullable String note) {
+        start("string").threw(thrown);
+        StubScript script = generate(0);
+        assertThat(body(script)).isEqualTo(expected);
+        if (note != null) {
+            assertThat(script.notes()).singleElement().asString().startsWith(note);
+            return;
+        }
+        assertThat(script.notes()).isEmpty();
+        assertThat(catchThrowable(() -> invoke("string"))).hasSameClassAs(thrown).hasMessage(thrown.getMessage());
+    }
+
+    private static final String TRAP = "Java.type(\"" + Trap.class.getName() + "\").spring()";
+
+    @ParameterizedTest
+    @ValueSource(strings = { "\" + TRAP + \"", "\\\" + TRAP + \\\"", "\n;TRAP//", "\r;TRAP//", "\u2028;TRAP//",
+            "\u2029;TRAP//", "*/TRAP/*", "${TRAP}", "`${TRAP}`", "' + TRAP + '", "</script><script>TRAP</script>",
+            "\u202e;TRAP", "\\", "\0\ud800x\udc00", "😀__proto__" })
+    void 記録した文字列はコードとして動かない(String template) {
+        String attack = template.replace("TRAP", TRAP);
+        assertThat(generate("string", attack).notes()).isEmpty();
+        assertThat(invoke("string")).isEqualTo(attack);
+        assertThat(generate("counts", Map.of(attack, 1)).notes()).isEmpty();
+        assertThat(invoke("counts")).isEqualTo(Map.of(attack, 1));
+        assertThat(generate("holder", new Holder(List.of(new BigDecimal("1.0"), attack))).notes()).isEmpty();
+        assertThat(invoke("holder")).isEqualTo(new Holder(List.of(new BigDecimal("1.0"), attack)));
+
+        // 注意のコメントには、変換のエラーのメッセージを通して値が入りうる。
+        assertThat(generate("picky", new Picky(attack, true)).notes()).hasSize(1);
+        assertThat(catchThrowable(() -> invoke("picky"))).isInstanceOf(StubExecutionException.class);
+
+        start("string").threw(new IllegalStateException(attack));
+        generate(0);
+        assertThat(catchThrowable(() -> invoke("string"))).isInstanceOf(IllegalStateException.class)
+                .hasMessage(attack);
+
+        start("lookup", attack, "").returned("a");
+        start("lookup", "b", "").returned(attack);
+        generate(0);
+        assertThat(invoke("lookup", attack, "")).isEqualTo("a");
+        assertThat(invoke("lookup", "b", "")).isEqualTo(attack);
+        assertThat(Trap.sprung).isFalse();
+    }
+
+    /** 上のテストが、動いたことを見落とさないことを確かめる。 */
+    @Test
+    void 罠はスクリプトから呼べる() {
+        registry.register(Samples.class.getName(), "string", TRAP);
+        invoke("string");
+        assertThat(Trap.sprung).isTrue();
+    }
+
+    @Test
+    void 何度呼ばれても結果が同じならいつもその結果を返す() {
+        start("lookup", "a", "x").returned("1");
+        start("lookup", "b", "y").returned("1");
+        assertThat(body(generate(1))).isEqualTo("\"1\"");
+    }
+
+    @Test
+    void 結果が違えば引数で分けて記録にない引数では元の処理を行う() {
+        start("lookup", "a", "x").returned("1");
+        start("lookup", 2, "x").returned("2");
+        start("lookup", null, "x").returned(null);
+        start("lookup", "e", "x").threw(new IllegalStateException("だめ"));
+        StubScript script = generate(1);
+        assertThat(script.notes()).isEmpty();
+        assertThat(body(script)).isEqualTo("""
+                const recorded = () => {
+                  if (arg0 === 2) return "2"
+                  if (arg0 === "a") return "1"
+                  if (arg0 === null) return null
+                  if (arg0 === "e") throw new (Java.type("java.lang.IllegalStateException"))("だめ")
+                  return proceed()  // 記録にない引数では、元の処理を行う
+                }
+                recorded()""");
+        assertThat(invoke("lookup", "a", "z")).isEqualTo("1");
+        assertThat(invoke("lookup", 2, "x")).isEqualTo("2");
+        assertThat(invoke("lookup", null, "x")).isNull();
+        assertThat(catchThrowable(() -> invoke("lookup", "e", "x"))).hasMessage("だめ");
+        assertThat(invoke("lookup", "c", "x")).isEqualTo("元の処理: c");
+    }
+
+    static Stream<Object> keys() {
+        return Stream.of("a", 'a', true, (byte) 1, 1, 1L << 53, Long.MAX_VALUE, 1.5, 0.1f, new BigDecimal("1.50"),
+                new BigInteger("123456789012345678901"), Status.ACTIVE, Rank.GOLD, LocalDate.of(2026, 1, 2),
+                ZoneId.of("Asia/Tokyo"), new UUID(1, 2), Locale.JAPAN, new Date(1),
+                Timestamp.from(Instant.parse("2026-01-02T03:04:05.000000006Z")));
+    }
+
+    @ParameterizedTest
+    @MethodSource("keys")
+    void いろいろな型の引数で分けられる(Object key) {
+        start("lookup", key, "").returned("一致");
+        start("lookup", "ほか", "").returned("ほかの結果");
+        generate(0);
+        assertThat(invoke("lookup", key, "")).isEqualTo("一致");
+        assertThat(invoke("lookup", "ほか", "")).isEqualTo("ほかの結果");
+        assertThat(invoke("lookup", null, "")).isEqualTo("元の処理: null");
+    }
+
+    @Test
+    void 大きな整数の引数も正確に分ける() {
+        start("lookupLong", 9007199254740993L).returned("一致");
+        start("lookupLong", 1L).returned("ほかの結果");
+        generate(0);
+        assertThat(invoke("lookupLong", 9007199254740993L)).isEqualTo("一致");
+        assertThat(invoke("lookupLong", 9007199254740992L)).isEqualTo("元の処理: 9007199254740992");
+    }
+
+    @Test
+    void 引数で区別できなければ指定した呼出しの結果にして注意を示す() {
+        start("lookup", List.of(1), "x").returned("1");
+        start("lookup", List.of(2), "x").returned("2");
+        StubScript script = generate(1);
+        assertThat(body(script)).isEqualTo("\"2\"");
+        assertThat(script.notes()).singleElement().asString().contains("2 回呼ばれ", "引数では区別できません");
+
+        start("lookup", "a", "x").returned("1");
+        start("lookup", "a", "x").returned("2");
+        start("lookup", "b", "x").returned("3");
+        script = generate(1);
+        assertThat(script.notes()).singleElement().asString().startsWith("引数で区別できない呼出しに、結果の違うものがあります");
+        assertThat(invoke("lookup", "a", "x")).isEqualTo("2");
+        assertThat(invoke("lookup", "b", "x")).isEqualTo("3");
+    }
+
+    @Test
+    void 結果を写せない呼出しと多すぎる引数の組は元の処理に任せて注意を示す() {
+        start("lookup", "a", "x").returned("1");
+        start("lookup", "big", "x").returned("a".repeat(10_001));
+        StubScript script = generate(0);
+        assertThat(script.notes()).singleElement().asString().contains("String(10001文字)", "元の処理を行います");
+        assertThat(invoke("lookup", "big", "x")).isEqualTo("元の処理: big");
+
+        IntStream.range(0, 60).forEach(i -> start("lookup", i, "x").returned("r" + i));
+        script = generate(59);
+        assertThat(script.notes()).singleElement().asString().startsWith("引数の組が 60 あるので、50 だけを書いています");
+        assertThat(invoke("lookup", 59, "x")).isEqualTo("r59");
+        assertThat(invoke("lookup", 58, "x")).isEqualTo("元の処理: 58");
+    }
+}
