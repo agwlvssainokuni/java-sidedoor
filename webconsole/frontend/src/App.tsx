@@ -298,9 +298,10 @@ export function App() {
   }
 
   /** 記録のタブから、対象を選んでスタブのタブを開く。script があるときだけエディタを置き換える。 */
-  function prepareStub(className: string, m: string, script?: string) {
+  function prepareStub(className: string, m: string, script?: string, message?: OpMessage) {
     target.applyTarget({ className, method: m, beanName: '' })
     if (script !== undefined) replaceStub(script)
+    if (message) setStubMsg({ key: keyOf(className, m), msg: message })
     setTab('stub')
     // 押したボタンは隠れるので、キーボードの位置を見失わないようにする。
     document.getElementById('op-tab-stub')?.focus()

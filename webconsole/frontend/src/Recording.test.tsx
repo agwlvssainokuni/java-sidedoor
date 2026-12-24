@@ -63,12 +63,15 @@ const COMPARISON = {
   rollbackPoints: [{ className: SVC, method: REGISTER }],
 }
 
+const SCRIPT_OK = { className: REPO, method: FIND, script: '// 記録 #12\nOptional.empty()', notes: [] as string[] }
+
 interface Call { method: string; path: string; params: URLSearchParams; body?: any }
 let calls: Call[]
 let enabled: boolean
 let records: ReturnType<typeof summary>[]
 let details: Record<number, any>
 let comparison: (base: string, target: string) => Response
+let recordScript: (id: string, call: string) => Response
 let recordingStatus: (() => Response) | null
 let gate: Record<string, Promise<void> | undefined>
 let ignoreAbort: boolean
@@ -86,6 +89,7 @@ beforeEach(() => {
   records = [...RECORDS]
   details = { 13: detail13, 12: detail12 }
   comparison = () => json(200, COMPARISON)
+  recordScript = () => json(200, SCRIPT_OK)
   recordingStatus = null
   gate = {}
   ignoreAbort = false
@@ -118,6 +122,7 @@ beforeEach(() => {
           const d = details[Number(u.searchParams.get('id'))]
           return d ? json(200, d) : json(404, { code: 'RECORD_NOT_FOUND', message: 'none' })
         }
+        case 'GET /record-script': return recordScript(u.searchParams.get('id')!, u.searchParams.get('call')!)
         case 'GET /comparison': return comparison(u.searchParams.get('base')!, u.searchParams.get('target')!)
       }
       return json(404, { code: 'X', message: key })
@@ -469,7 +474,7 @@ describe('記録のタブ: スタブへの橋渡し', () => {
     await user.click(screen.getByRole('textbox', { name: '戻り値のスクリプト' }))
     await user.keyboard('4242')
     await user.click(screen.getByRole('tab', { name: '記録' }))
-    await user.click(within(inRec().getByRole('region', { name: 'スタブの候補' })).getByRole('button', { name: /スタブを用意/ }))
+    await user.click(within(inRec().getByRole('region', { name: 'スタブの候補' })).getByRole('button', { name: /^スタブを用意/ }))
     expect(screen.getByRole('tab', { name: 'スタブ' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByLabelText('クラス')).toHaveValue(REPO)
     await waitFor(() => expect(screen.getByLabelText('メソッド')).toHaveValue(FIND))
@@ -502,10 +507,10 @@ describe('記録のタブ: スタブへの橋渡し', () => {
     const user = userEvent.setup()
     await toResult(user)
     const list = inRec().getByRole('list', { name: '違いの一覧' })
-    await user.click(within(within(list).getAllByRole('listitem')[1]!).getByRole('button', { name: /スタブを用意/ }))
+    await user.click(within(within(list).getAllByRole('listitem')[1]!).getByRole('button', { name: /^スタブを用意/ }))
     expect(screen.getByLabelText('クラス')).toHaveValue(SVC) // 比較先がないので基準
     await user.click(screen.getByRole('tab', { name: '記録' }))
-    await user.click(within(within(list).getAllByRole('listitem')[0]!).getByRole('button', { name: /スタブを用意/ }))
+    await user.click(within(within(list).getAllByRole('listitem')[0]!).getByRole('button', { name: /^スタブを用意/ }))
     expect(screen.getByLabelText('クラス')).toHaveValue(REPO) // 両側があるので比較先
   })
 
@@ -549,7 +554,7 @@ describe('記録のタブ: 1件の内容', () => {
     expect(rows[1]).not.toHaveTextContent('トランザクションを開始')
     expect(rows[0]!.style.getPropertyValue('--depth')).toBe('0')
     expect(rows[1]!.style.getPropertyValue('--depth')).toBe('1')
-    await user.click(within(rows[1]!).getByRole('button', { name: /スタブを用意/ }))
+    await user.click(within(rows[1]!).getByRole('button', { name: /^スタブを用意/ }))
     expect(screen.getByLabelText('クラス')).toHaveValue(REPO)
   })
 
@@ -669,5 +674,139 @@ describe('記録のタブ: 遅れて届いた応答', () => {
     await settle()
     expect(within(inRec().getByRole('region', { name: '記録の内容' })).getByText('Customer{id=2}')).toBeInTheDocument()
     expect(inRec().queryByText('a.b.DuplicateException')).not.toBeInTheDocument()
+  })
+})
+
+describe('記録のタブ: 記録と同じ結果のスタブ', () => {
+  const FROM_BASE = '基準と同じ結果のスタブを用意'
+  const repoName = 'CustomerRepository#findByName(String)'
+  const candidate = () => within(inRec().getByRole('region', { name: 'スタブの候補' }))
+  const msgOf = () => document.querySelector<HTMLElement>('#op-panel-stub .op-status')!
+
+  async function toResult(user: User) {
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+    await compare(user)
+  }
+
+  it('候補では主な操作として、基準の呼出しの id と index を送り、スクリプトを入れてスタブのタブを開く(登録はしない)', async () => {
+    const user = userEvent.setup()
+    await toResult(user)
+    const b = candidate().getByRole('button', { name: `${FROM_BASE}: ${repoName}` })
+    expect(b).toHaveClass('primary')
+    await user.click(b)
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'スタブ' })).toHaveAttribute('aria-selected', 'true'))
+    const sent = calls.find((c) => c.path === '/record-script')!
+    expect([sent.params.get('id'), sent.params.get('call')]).toEqual(['12', '1'])
+    expect(screen.getByLabelText('クラス')).toHaveValue(REPO)
+    await waitFor(() => expect(screen.getByLabelText('メソッド')).toHaveValue(FIND))
+    expect(stubEditorText()).toBe(SCRIPT_OK.script)
+    expect(screen.getByRole('tab', { name: 'スタブ' })).toHaveFocus()
+    expect(msgOf()).toHaveTextContent('確かめたスクリプト')
+    expect(msgOf()).toHaveTextContent('「登録」を押すと効きます')
+    await settle()
+    expect(count('PUT', '/stub')).toBe(0)
+  })
+
+  it('notes があれば、先頭のコメントを確かめて直すよう示し、notes は重ねて並べない', async () => {
+    recordScript = () => json(200, { ...SCRIPT_OK, notes: ['orders は含めていません'] })
+    const user = userEvent.setup()
+    await toResult(user)
+    await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
+    await waitFor(() => expect(msgOf()).toHaveTextContent('先頭のコメントを確かめて'))
+    expect(msgOf()).not.toHaveTextContent('orders')
+    expect(msgOf()).not.toHaveTextContent('確かめたスクリプト')
+  })
+
+  it('outsideCalls の候補では目立たせない。CALL と知らない種類、基準のない違いには出さない', async () => {
+    const side = { index: 0, className: SVC, method: REGISTER }
+    comparison = () =>
+      json(200, {
+        ...COMPARISON,
+        outsideCalls: true,
+        differences: [
+          diffPresence,
+          { kind: 'CALL', base: side, target: side },
+          { kind: 'FUTURE', base: side, target: side },
+          { kind: 'VALUE', target: side },
+        ],
+        suggested: 0,
+      })
+    const user = userEvent.setup()
+    await toResult(user)
+    expect(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) })).not.toHaveClass('primary')
+    const items = within(inRec().getByRole('list', { name: '違いの一覧' })).getAllByRole('listitem')
+    expect(items).toHaveLength(4)
+    expect(within(items[0]!).getByRole('button', { name: new RegExp(`^${FROM_BASE}`) })).toBeInTheDocument()
+    for (const i of [1, 2, 3]) expect(within(items[i]!).queryByRole('button', { name: new RegExp(FROM_BASE) })).not.toBeInTheDocument()
+  })
+
+  it('記録の内容では、各呼出しに出し、開いている記録の id と呼出しの index を送る', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await openRecording(user)
+    await user.click(await inRec().findByRole('button', { name: /^内容: #13/ }))
+    const buttons = await inRec().findAllByRole('button', { name: /^同じ結果のスタブを用意/ })
+    expect(buttons).toHaveLength(2)
+    await user.click(buttons[1]!)
+    await waitFor(() => expect(screen.getByLabelText('クラス')).toHaveValue(REPO))
+    const sent = calls.find((c) => c.path === '/record-script')!
+    expect([sent.params.get('id'), sent.params.get('call')]).toEqual(['13', '1'])
+  })
+
+  it('読込み中は進行を示して二重に送らず、タブを移すと遅れて届いた応答で画面を動かさない', async () => {
+    const g = deferred()
+    gate['GET /record-script'] = g.p
+    ignoreAbort = true
+    const user = userEvent.setup()
+    await toResult(user)
+    const b = candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) })
+    await user.click(b)
+    await user.click(b)
+    expect(candidate().getByText('スクリプトを作っています…')).toBeInTheDocument()
+    expect(b).toHaveAttribute('aria-disabled', 'true')
+    expect(count('GET', '/record-script')).toBe(1)
+    await user.click(screen.getByRole('tab', { name: '呼出し' }))
+    g.release()
+    await settle()
+    expect(screen.getByRole('tab', { name: '呼出し' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByLabelText('クラス')).toHaveValue('')
+    await user.click(screen.getByRole('tab', { name: 'スタブ' }))
+    expect(stubEditorText()).toBe('')
+  })
+
+  it('待っている間に別の記録を開いたら、遅れて届いた応答で画面を動かさない', async () => {
+    const g = deferred()
+    gate['GET /record-script'] = g.p
+    ignoreAbort = true
+    const user = userEvent.setup()
+    await toResult(user)
+    await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
+    await user.click(inRec().getByRole('button', { name: /^内容: #12 / }))
+    g.release()
+    await settle()
+    expect(screen.getByRole('tab', { name: '記録' })).toHaveAttribute('aria-selected', 'true')
+    expect(candidate().queryByText('スクリプトを作っています…')).not.toBeInTheDocument()
+  })
+
+  it('失敗(SCRIPT_UNAVAILABLE)は押したボタンの近くに示し、スタブのタブへは移らない', async () => {
+    recordScript = () => json(422, { code: 'SCRIPT_UNAVAILABLE', message: 'InputStream は組み立てられません' })
+    const user = userEvent.setup()
+    await toResult(user)
+    await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
+    expect(await candidate().findByText(/InputStream は組み立てられません/)).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: '記録' })).toHaveAttribute('aria-selected', 'true')
+    const items = within(inRec().getByRole('list', { name: '違いの一覧' })).getAllByRole('listitem')
+    expect(within(items[0]!).queryByText(/InputStream/)).not.toBeInTheDocument()
+  })
+
+  it('古い対象アプリ(PATH_NOT_FOUND)では、core を新しくする必要があると示す', async () => {
+    recordScript = () => json(404, { code: 'PATH_NOT_FOUND', message: 'no such path' })
+    const user = userEvent.setup()
+    await toResult(user)
+    await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
+    expect(await candidate().findByText(/core を新しく/)).toBeInTheDocument()
+    expect(candidate().queryByText(/PATH_NOT_FOUND/)).not.toBeInTheDocument()
   })
 })

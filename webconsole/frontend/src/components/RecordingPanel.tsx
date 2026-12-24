@@ -16,19 +16,32 @@
 
 import { useState } from 'react'
 import { formatStarted, ROLLBACK_SCRIPT } from '../recording'
-import type { RecordSummary } from '../types'
+import type { OpMessage } from './OpStatus'
+import type { RecordScript, RecordSummary } from '../types'
 import { openId, useRecording } from '../useRecording'
 import { Button } from './Button'
 import { ComparisonView } from './ComparisonView'
 import { FailureView } from './FailureView'
 import { OpStatus } from './OpStatus'
 import { RecordCalls } from './RecordCalls'
+import type { ScriptOps } from './ScriptButton'
 
 interface Props {
   /** 記録のタブが選ばれている。初めて true になったときから API を呼ぶ。 */
   active: boolean
   /** 対象を選んでスタブのタブを開く。script があれば戻り値のスクリプトも置き換える(登録はしない)。 */
-  onPrepareStub: (className: string, method: string, script?: string) => void
+  onPrepareStub: (className: string, method: string, script?: string, message?: OpMessage) => void
+}
+
+/** 記録から作ったスクリプトを入れたあとに、スタブのタブへ示す文言。notes はスクリプトの先頭のコメントにもあるので、並べない。 */
+function scriptMessage(s: RecordScript): OpMessage {
+  return {
+    kind: 'ok',
+    text:
+      s.notes.length === 0
+        ? '記録と同じ結果になることを確かめたスクリプトです。「登録」を押すと効きます。'
+        : '記録と違う点があります。スクリプトの先頭のコメントを確かめて、直してから登録してください。',
+  }
 }
 
 function RecordItem({
@@ -89,6 +102,11 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
   const rec = useRecording(active)
   const [confirming, setConfirming] = useState(false)
   const { status, records } = rec
+  const script: ScriptOps = {
+    state: rec.script,
+    run: (key, id, call) =>
+      void rec.makeScript(key, id, call, (s) => onPrepareStub(s.className, s.method, s.script, scriptMessage(s))),
+  }
 
   let body
   if (status.kind === 'idle' || status.kind === 'loading') {
@@ -197,6 +215,7 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
         {rec.comparison.kind === 'done' && (
           <ComparisonView
             comparison={rec.comparison.comparison}
+            script={script}
             onPrepare={(c, m) => onPrepareStub(c, m)}
             onPrepareRollback={(c, m) => onPrepareStub(c, m, ROLLBACK_SCRIPT)}
           />
@@ -216,7 +235,7 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
                   <span className="mono wrap">{rec.detail.detail.request}</span>{' '}
                   <span className={`badge ${rec.detail.detail.status >= 400 ? 'ng' : 'ok'}`}>{rec.detail.detail.status}</span>
                 </p>
-                <RecordCalls detail={rec.detail.detail} onPrepare={(c, m) => onPrepareStub(c, m)} />
+                <RecordCalls detail={rec.detail.detail} script={script} onPrepare={(c, m) => onPrepareStub(c, m)} />
               </>
             )}
           </section>

@@ -18,7 +18,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import * as api from './api'
 import type { OpMessage } from './components/OpStatus'
 import { isUnsupported } from './recording'
-import type { Comparison, Failure, RecordDetail, RecordSummary } from './types'
+import type { Comparison, Failure, RecordDetail, RecordScript, RecordSummary } from './types'
 
 export type RecordingStatus =
   | { kind: 'idle' } // 記録のタブをまだ開いていない
@@ -39,6 +39,12 @@ export type DetailState =
   | { kind: 'done'; detail: RecordDetail }
   | { kind: 'failed'; id: number; failure: Failure }
 
+/** 記録からのスクリプト作成。key は、押したボタンを区別する(進行と失敗をその近くに示すため)。 */
+export type ScriptState =
+  | { kind: 'idle' }
+  | { kind: 'loading'; key: string }
+  | { kind: 'failed'; key: string; failure: Failure }
+
 const NO_MSG: OpMessage = { kind: 'none' }
 
 /**
@@ -55,6 +61,7 @@ export function useRecording(active: boolean) {
   const [targetId, setTargetId] = useState<number | null>(null)
   const [comparison, setComparison] = useState<ComparisonState>({ kind: 'idle' })
   const [detail, setDetail] = useState<DetailState>({ kind: 'idle' })
+  const [script, setScript] = useState<ScriptState>({ kind: 'idle' })
 
   const started = useRef(false)
   const busyRef = useRef(false)
@@ -62,6 +69,14 @@ export function useRecording(active: boolean) {
   const listCtl = useRef<AbortController | null>(null)
   const compareCtl = useRef<AbortController | null>(null)
   const detailCtl = useRef<AbortController | null>(null)
+  const scriptCtl = useRef<AbortController | null>(null)
+
+  /** 待っているスクリプトの作成を捨てる。 */
+  const abortScript = useCallback(() => {
+    scriptCtl.current?.abort()
+    scriptCtl.current = null
+    setScript((s) => (s.kind === 'loading' ? { kind: 'idle' } : s))
+  }, [])
 
   const reloadList = useCallback(async () => {
     listCtl.current?.abort()
@@ -102,8 +117,14 @@ export function useRecording(active: boolean) {
     }
   }, [active, loadStatus, reloadList])
 
+  // 別のタブへ移ったら、待っているスクリプトの作成は捨てる。
+  useEffect(() => {
+    if (!active) abortScript()
+  }, [active, abortScript])
+
   useEffect(
     () => () => {
+      scriptCtl.current?.abort()
       started.current = false
       statusCtl.current?.abort()
       listCtl.current?.abort()
@@ -153,6 +174,7 @@ export function useRecording(active: boolean) {
         listCtl.current?.abort()
         compareCtl.current?.abort()
         detailCtl.current?.abort()
+        abortScript()
         setRecords([])
         setListFailure(null)
         setBaseId(null)
@@ -185,6 +207,7 @@ export function useRecording(active: boolean) {
   const compare = async () => {
     if (!canCompare || comparison.kind === 'running') return
     compareCtl.current?.abort()
+    abortScript()
     const c = new AbortController()
     compareCtl.current = c
     setComparison({ kind: 'running' })
@@ -198,6 +221,7 @@ export function useRecording(active: boolean) {
   /** 内容を開く。開いている記録をもう一度選べば閉じる。 */
   const toggleDetail = async (id: number) => {
     detailCtl.current?.abort()
+    abortScript()
     if (detail.kind !== 'idle' && openId(detail) === id) {
       setDetail({ kind: 'idle' })
       return
@@ -212,6 +236,22 @@ export function useRecording(active: boolean) {
     else setDetail({ kind: 'failed', id, failure: r.failure })
   }
 
+  /** 記録した呼出しと同じ結果になるスクリプトを作る。成功したら onDone に渡す。同時には1つだけ。 */
+  const makeScript = async (key: string, id: number, call: number, onDone: (s: RecordScript) => void) => {
+    if (scriptCtl.current) return
+    const c = new AbortController()
+    scriptCtl.current = c
+    setScript({ kind: 'loading', key })
+    const r = await api.fetchRecordScript(id, call, c.signal)
+    if (c.signal.aborted) return
+    scriptCtl.current = null
+    if (r.ok) {
+      setScript({ kind: 'idle' })
+      onDone(r.data)
+    } else if (r.failure.type === 'aborted') setScript({ kind: 'idle' })
+    else setScript({ kind: 'failed', key, failure: r.failure })
+  }
+
   return {
     status,
     records,
@@ -223,6 +263,8 @@ export function useRecording(active: boolean) {
     canCompare,
     comparison,
     detail,
+    script,
+    makeScript,
     retry,
     reloadList: () => {
       setMsg(NO_MSG)

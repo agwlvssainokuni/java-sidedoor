@@ -19,6 +19,8 @@ import { shortName, startedTransaction } from '../recording'
 import { toShortMethod } from '../targets'
 import type { DifferenceSide, RecordCall, RecordDetail } from '../types'
 import { Button } from './Button'
+import { ScriptButton } from './ScriptButton'
+import type { ScriptOps } from './ScriptButton'
 
 /** 呼出し1件の値(引数と、結果か例外)。比較の片側にも使う。部分的な項目も受け付ける。 */
 export function CallValues({ call }: { call: Partial<RecordCall> }) {
@@ -69,9 +71,11 @@ export function SideView({ title, side }: { title: string; side?: DifferenceSide
 /** 1件の内容。呼出しを、入れ子の深さが分かる形で並べる。 */
 export function RecordCalls({
   detail,
+  script,
   onPrepare,
 }: {
   detail: RecordDetail
+  script: ScriptOps
   onPrepare: (className: string, method: string) => void
 }) {
   return (
@@ -99,6 +103,14 @@ export function RecordCalls({
               >
                 スタブを用意
               </Button>
+              <ScriptButton
+                ops={script}
+                scriptKey={`call-${c.index}`}
+                id={detail.id}
+                call={c.index}
+                label="同じ結果のスタブを用意"
+                name={shortName(c.className, c.method)}
+              />
             </div>
             <div className="mono call-class">{c.className}</div>
             <CallValues call={c} />
