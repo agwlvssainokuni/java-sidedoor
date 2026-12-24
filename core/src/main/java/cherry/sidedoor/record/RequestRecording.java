@@ -20,6 +20,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -36,6 +37,12 @@ public final class RequestRecording {
 
     private static final int MAX_REQUEST = 1000;
 
+    /** 1つの戻り値の写しの、大きさの上限。 */
+    private static final int MAX_SNAPSHOT = 2_000;
+
+    /** リクエストの全体で残す写しの、大きさの上限。 */
+    private static final int MAX_SNAPSHOTS = 20_000;
+
     private static final int INTERNAL_SERVER_ERROR = 500;
 
     private final OffsetDateTime startedAt = OffsetDateTime.now(ZoneId.systemDefault());
@@ -48,6 +55,9 @@ public final class RequestRecording {
     private @Nullable CallRecording innermost;
 
     private int finishedCount;
+
+    /** 残した写しの大きさ。 */
+    private int snapshotSize;
 
     private boolean truncated;
 
@@ -88,17 +98,33 @@ public final class RequestRecording {
         boolean startsTransaction = ownTransaction.equals(transaction)
                 && !(innermost != null && ownTransaction.equals(innermost.transaction()));
         List<String> texts = Stream.of(arguments).map(argument -> ValueSummary.of(argument).text()).toList();
-        CallRecording call = new CallRecording(this, innermost, target, texts, returnsVoid, transaction,
+        List<ValueSnapshot> values = Stream.of(arguments)
+                .map(argument -> snapshot(reader -> reader.readScalar(argument))).toList();
+        CallRecording call = new CallRecording(this, innermost, target, texts, values, returnsVoid, transaction,
                 startsTransaction, stubbed);
         calls.add(call);
         innermost = call;
         return call;
     }
 
-    synchronized void finish(CallRecording call, @Nullable ValueSummary result, @Nullable ThrownException thrown) {
+    synchronized ValueSnapshot snapshot(@Nullable Object value) {
+        return snapshot(reader -> reader.read(value));
+    }
+
+    private ValueSnapshot snapshot(Function<SnapshotReader, ValueSnapshot> read) {
+        SnapshotReader reader = new SnapshotReader(Math.min(MAX_SNAPSHOT, MAX_SNAPSHOTS - snapshotSize));
+        ValueSnapshot snapshot = read.apply(reader);
+        if (!(snapshot instanceof ValueSnapshot.Omitted)) {
+            snapshotSize += reader.size();
+        }
+        return snapshot;
+    }
+
+    synchronized void finish(CallRecording call, @Nullable ValueSummary result, @Nullable ValueSnapshot resultValue,
+            @Nullable ThrownException thrown) {
         // 内側の呼出しの終わりを残せなかったことがあっても、ここで元の深さに戻る。
         innermost = call.parent();
-        call.finish(finishedCount++, result, thrown);
+        call.finish(finishedCount++, result, resultValue, thrown);
     }
 
     /** リクエストの処理から投げられた例外を残す。最初のものだけを残す。 */

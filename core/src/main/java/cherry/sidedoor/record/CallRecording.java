@@ -34,6 +34,8 @@ public final class CallRecording {
 
     private final List<String> arguments;
 
+    private final List<ValueSnapshot> argumentValues;
+
     private final boolean returnsVoid;
 
     private final @Nullable String transaction;
@@ -47,16 +49,19 @@ public final class CallRecording {
 
     private @Nullable ValueSummary result;
 
+    private @Nullable ValueSnapshot resultValue;
+
     private @Nullable ThrownException exception;
 
     CallRecording(RequestRecording recording, @Nullable CallRecording parent, CallTarget target,
-            List<String> arguments, boolean returnsVoid, @Nullable String transaction, boolean startsTransaction,
-            boolean stubbed) {
+            List<String> arguments, List<ValueSnapshot> argumentValues, boolean returnsVoid,
+            @Nullable String transaction, boolean startsTransaction, boolean stubbed) {
         this.recording = recording;
         this.parent = parent;
         this.depth = parent == null ? 0 : parent.depth + 1;
         this.target = target;
         this.arguments = arguments;
+        this.argumentValues = argumentValues;
         this.returnsVoid = returnsVoid;
         this.transaction = transaction;
         this.startsTransaction = startsTransaction;
@@ -66,7 +71,11 @@ public final class CallRecording {
     /** 正常に戻った。 */
     public void returned(@Nullable Object value) {
         try {
-            recording.finish(this, returnsVoid ? null : ValueSummary.of(value), null);
+            if (returnsVoid) {
+                recording.finish(this, null, null, null);
+            } else {
+                recording.finish(this, ValueSummary.of(value), recording.snapshot(value), null);
+            }
         } catch (Throwable e) {
             // 記録に残らないだけで、元の処理は続ける。
         }
@@ -75,15 +84,17 @@ public final class CallRecording {
     /** 例外を投げた。 */
     public void threw(Throwable thrown) {
         try {
-            recording.finish(this, null, ThrownException.of(thrown));
+            recording.finish(this, null, null, ThrownException.of(thrown));
         } catch (Throwable e) {
             // 記録に残らないだけで、元の処理は続ける。
         }
     }
 
-    void finish(int finishOrder, @Nullable ValueSummary result, @Nullable ThrownException exception) {
+    void finish(int finishOrder, @Nullable ValueSummary result, @Nullable ValueSnapshot resultValue,
+            @Nullable ThrownException exception) {
         this.finishOrder = finishOrder;
         this.result = result;
+        this.resultValue = resultValue;
         this.exception = exception;
     }
 
@@ -100,7 +111,7 @@ public final class CallRecording {
     }
 
     CallRecord toRecord(int index) {
-        return new CallRecord(index, depth, finishOrder, target, arguments, result, exception, transaction,
-                startsTransaction, stubbed);
+        return new CallRecord(index, depth, finishOrder, target, arguments, argumentValues, result, resultValue,
+                exception, transaction, startsTransaction, stubbed);
     }
 }

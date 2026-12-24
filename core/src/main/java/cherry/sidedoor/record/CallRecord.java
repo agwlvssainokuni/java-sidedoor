@@ -26,13 +26,16 @@ import org.jspecify.annotations.Nullable;
  * @param index リクエストの中での、呼び出した順
  * @param depth 入れ子の深さ
  * @param finishOrder リクエストの中での、終わった順
+ * @param argumentValues 引数の写し。標準の1つの値と null のほかは、写さない
  * @param result 戻り値。戻り値のないメソッドと、例外を投げた呼出しでは null
+ * @param resultValue 戻り値の写し。{@code result} がなければ null
  * @param exception 投げた例外。正常に戻ったときは null
  * @param transaction 呼出しの時点で動いていたトランザクションの名前。なければ null
  * @param startsTransaction そのトランザクションを始めたメソッドの呼出しか
  * @param stubbed スタブが動いたか
  */
 public record CallRecord(int index, int depth, int finishOrder, CallTarget target, List<String> arguments,
-        @Nullable ValueSummary result, @Nullable ThrownException exception, @Nullable String transaction,
-        boolean startsTransaction, boolean stubbed) {
+        List<ValueSnapshot> argumentValues, @Nullable ValueSummary result, @Nullable ValueSnapshot resultValue,
+        @Nullable ThrownException exception, @Nullable String transaction, boolean startsTransaction,
+        boolean stubbed) {
 }

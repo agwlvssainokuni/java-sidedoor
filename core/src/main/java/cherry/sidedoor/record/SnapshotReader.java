@@ -1,0 +1,267 @@
+/*
+ * Copyright 2026 agwlvssainokuni
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package cherry.sidedoor.record;
+
+import java.lang.reflect.Array;
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
+import java.util.Set;
+
+import org.jspecify.annotations.Nullable;
+
+import cherry.sidedoor.record.ValueSnapshot.Entries;
+import cherry.sidedoor.record.ValueSnapshot.Entry;
+import cherry.sidedoor.record.ValueSnapshot.Fields;
+import cherry.sidedoor.record.ValueSnapshot.Items;
+import cherry.sidedoor.record.ValueSnapshot.Null;
+import cherry.sidedoor.record.ValueSnapshot.Omitted;
+import cherry.sidedoor.record.ValueSnapshot.OptionalValue;
+import cherry.sidedoor.record.ValueSnapshot.Scalar;
+
+/** 1つの値の写しを作る。{@link SummaryWriter} と同じく、アプリやフレームワークのクラスのメソッドは、間接にも呼ばない。 */
+final class SnapshotReader {
+
+    private static final int MAX_STRING = 10_000;
+
+    private static final int MAX_ITEMS = 1_000;
+
+    private static final int MAX_DEPTH = 10;
+
+    /** この文字数ごとに、値1つ分の大きさと数える。 */
+    private static final int CHARACTERS_PER_VALUE = 32;
+
+    private final int limit;
+
+    private int size;
+
+    /** 写している途中の、外側の値。循環を見つけるために使う。 */
+    private final Set<Object> ancestors = Collections.newSetFromMap(new IdentityHashMap<>());
+
+    /** @param limit 含む値の数の上限。長い文字列は、長さに応じて数える */
+    SnapshotReader(int limit) {
+        this.limit = limit;
+    }
+
+    /** 写せない値に当たった。最も近い項目か、なければ全体を、写せないものとする。 */
+    private static class UnreadableException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        UnreadableException(String reason) {
+            super(reason, null, false, false);
+        }
+
+        Omitted omitted() {
+            return new Omitted(String.valueOf(getMessage()));
+        }
+    }
+
+    /** 上限を超えた。残りの項目も写せないので、全体を写せないものとする。 */
+    private static final class TooLargeException extends UnreadableException {
+
+        private static final long serialVersionUID = 1L;
+
+        TooLargeException() {
+            super("大きすぎます");
+        }
+    }
+
+    private interface Reading {
+
+        ValueSnapshot read() throws IllegalAccessException;
+    }
+
+    /** ここまでに写した大きさ。 */
+    int size() {
+        return size;
+    }
+
+    /** 値を写す。例外を投げない。 */
+    ValueSnapshot read(@Nullable Object value) {
+        return guard(value, () -> value(value));
+    }
+
+    /** null と、標準の1つの値だけを写す。例外を投げない。 */
+    ValueSnapshot readScalar(@Nullable Object value) {
+        return guard(value, () -> {
+            if (value == null) {
+                return new Null();
+            }
+            Scalar scalar = scalar(value);
+            return scalar == null ? new Omitted(TypeNames.of(value.getClass())) : scalar;
+        });
+    }
+
+    private static ValueSnapshot guard(@Nullable Object value, Reading reading) {
+        try {
+            return reading.read();
+        } catch (UnreadableException e) {
+            return e.omitted();
+        } catch (Throwable e) {
+            return failed(value, e);
+        }
+    }
+
+    private static Omitted failed(@Nullable Object value, Throwable e) {
+        try {
+            return new Omitted("%s(%s)".formatted(value == null ? "null" : TypeNames.of(value.getClass()),
+                    TypeNames.of(e.getClass())));
+        } catch (Throwable failure) {
+            return new Omitted("写せません");
+        }
+    }
+
+    private void spend(int amount) {
+        size += amount;
+        if (size > limit) {
+            throw new TooLargeException();
+        }
+    }
+
+    private ValueSnapshot value(@Nullable Object value) throws IllegalAccessException {
+        if (value == null) {
+            spend(1);
+            return new Null();
+        }
+        Scalar scalar = scalar(value);
+        if (scalar != null) {
+            return scalar;
+        }
+        spend(1);
+        if (ancestors.size() >= MAX_DEPTH) {
+            throw new UnreadableException("入れ子が深すぎます");
+        }
+        if (!ancestors.add(value)) {
+            throw new UnreadableException("循環した参照");
+        }
+        try {
+            return composite(value);
+        } finally {
+            ancestors.remove(value);
+        }
+    }
+
+    private @Nullable Scalar scalar(Object value) {
+        if (value instanceof String string && string.length() > MAX_STRING) {
+            throw new UnreadableException("String(%d文字)".formatted(string.length()));
+        }
+        Scalar scalar = JdkValues.scalar(value);
+        if (scalar != null) {
+            spend(1 + scalar.text().length() / CHARACTERS_PER_VALUE);
+        }
+        return scalar;
+    }
+
+    private ValueSnapshot composite(Object value) throws IllegalAccessException {
+        Class<?> type = value.getClass();
+        switch (value) {
+            case Optional<?> optional -> {
+                return new OptionalValue(type, optional.isEmpty() ? null : value(optional.orElseThrow()));
+            }
+            case OptionalInt optional -> {
+                return new OptionalValue(type, optional.isEmpty() ? null : value(optional.getAsInt()));
+            }
+            case OptionalLong optional -> {
+                return new OptionalValue(type, optional.isEmpty() ? null : value(optional.getAsLong()));
+            }
+            case OptionalDouble optional -> {
+                return new OptionalValue(type, optional.isEmpty() ? null : value(optional.getAsDouble()));
+            }
+            default -> {
+            }
+        }
+        if (JdkValues.isCollection(value)) {
+            Collection<?> collection = (Collection<?>) value;
+            String kind = value instanceof List ? "List" : value instanceof Set ? "Set" : "Collection";
+            checkCount(kind, collection.size());
+            List<ValueSnapshot> items = new ArrayList<>(collection.size());
+            for (Object item : collection) {
+                items.add(value(item));
+            }
+            return new Items(kind, items);
+        }
+        if (JdkValues.isMap(value)) {
+            Map<?, ?> map = (Map<?, ?>) value;
+            checkCount("Map", map.size());
+            List<Entry> entries = new ArrayList<>(map.size());
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                entries.add(new Entry(value(entry.getKey()), value(entry.getValue())));
+            }
+            return new Entries(entries);
+        }
+        if (type.isArray()) {
+            int length = Array.getLength(value);
+            checkCount(TypeNames.of(type), length);
+            List<ValueSnapshot> items = new ArrayList<>(length);
+            for (int i = 0; i < length; i++) {
+                items.add(value(Array.get(value, i)));
+            }
+            return new Items(TypeNames.of(type), items);
+        }
+        if (value instanceof Collection || value instanceof Map || JdkValues.isJdk(type) || TypeNames.isOpaque(type)) {
+            throw new UnreadableException(TypeNames.of(type));
+        }
+        return fields(value);
+    }
+
+    /** 大きな並びは、読み始める前に断る。 */
+    private static void checkCount(String kind, int count) {
+        if (count > MAX_ITEMS) {
+            throw new UnreadableException("%s(%d件)".formatted(kind, count));
+        }
+    }
+
+    private Fields fields(Object value) throws IllegalAccessException {
+        ObjectFields objectFields = ObjectFields.of(value.getClass());
+        boolean mayBeUnloaded = objectFields.mayBeUnloaded(value);
+        Map<String, ValueSnapshot> values = new LinkedHashMap<>();
+        for (Field field : objectFields.fields()) {
+            values.put(field.getName(), field(value, field, mayBeUnloaded));
+        }
+        return new Fields(value.getClass(), values);
+    }
+
+    /** 写せない項目があっても、ほかの項目は写す。 */
+    private ValueSnapshot field(Object owner, Field field, boolean mayBeUnloaded) throws IllegalAccessException {
+        Object value = field.get(owner);
+        if (mayBeUnloaded && SummaryWriter.isDefault(field, value)) {
+            return new Omitted("読み込んでいない可能性があります");
+        }
+        int before = size;
+        try {
+            return value(value);
+        } catch (TooLargeException e) {
+            throw e;
+        } catch (UnreadableException e) {
+            size = before;
+            return e.omitted();
+        } catch (RuntimeException | LinkageError e) {
+            size = before;
+            return failed(value, e);
+        }
+    }
+}
