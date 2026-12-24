@@ -23,9 +23,9 @@ import java.util.Comparator;
 import java.util.List;
 
 import org.jspecify.annotations.Nullable;
-import org.springframework.aop.support.AopUtils;
 import org.springframework.core.MethodParameter;
 
+import cherry.sidedoor.resolve.MethodSelection;
 import cherry.sidedoor.resolve.TypeHierarchy;
 
 /**
@@ -40,7 +40,7 @@ record Invocation(Method method, Class<?> targetClass, @Nullable Class<?> proxyC
     static Invocation of(Method method, @Nullable Object target, @Nullable Object proxy) {
         Object receiver = target != null ? target : proxy;
         Class<?> targetClass = receiver != null ? receiver.getClass() : method.getDeclaringClass();
-        return new Invocation(AopUtils.getMostSpecificMethod(method, targetClass), targetClass,
+        return new Invocation(MethodSelection.specific(method, targetClass), targetClass,
                 proxy == null ? null : proxy.getClass());
     }
 
@@ -68,7 +68,7 @@ record Invocation(Method method, Class<?> targetClass, @Nullable Class<?> proxyC
         return stubbed.getName().equals(method.getName())
                 && stubbed.getParameterCount() == method.getParameterCount()
                 && isInstanceOf(type)
-                && AopUtils.getMostSpecificMethod(stubbed, targetClass).equals(method);
+                && MethodSelection.specific(stubbed, targetClass).equals(method);
     }
 
     private boolean isInstanceOf(Class<?> type) {

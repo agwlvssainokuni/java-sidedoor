@@ -46,6 +46,9 @@ import cherry.sidedoor.ErrorCode;
 import cherry.sidedoor.SidedoorException;
 import cherry.sidedoor.resolve.BeanResolver;
 import cherry.sidedoor.resolve.ClassResolver;
+import cherry.sidedoor.resolve.sub.NarrowParent;
+import cherry.sidedoor.resolve.sub.PackagePrivateParent;
+import cherry.sidedoor.resolve.sub.WideningParent;
 import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ValueConverter;
 
@@ -183,8 +186,87 @@ class MethodInvokerTest {
     static class ExposedEcho extends Echo<Long> implements LongEcho {
     }
 
+    /** 継承した {@code echo(Long)} と、引数が {@code long} であることだけが違うメソッドを宣言する。 */
+    static class PrimitiveEcho extends Echo<Long> implements LongEcho {
+
+        public String echo(long value) {
+            return "long:" + value;
+        }
+    }
+
+    interface Described {
+
+        default String describe(String value) {
+            return "default:" + value;
+        }
+    }
+
+    static class DescribedChild extends PackagePrivateParent implements Described {
+    }
+
+    static class WidenedChild extends WideningParent {
+    }
+
+    static class FinalEcho<T> {
+
+        public final String echo(T value) {
+            return "final:" + value;
+        }
+    }
+
+    interface DefaultEcho {
+
+        default String echo(Long value) {
+            return "default:" + value;
+        }
+    }
+
+    /** インタフェースのメソッドを通した呼出しは、{@code echo(Long)} の bridge で横取りできる。 */
+    static class FinalEchoChild extends FinalEcho<Long> implements DefaultEcho {
+    }
+
     @Configuration
     static class Config {
+
+        @Bean
+        WidenedChild cglibWidened() {
+            return new WidenedChild();
+        }
+
+        @Bean
+        FinalEchoChild cglibFinal() {
+            return new FinalEchoChild();
+        }
+
+        @Bean
+        DescribedChild plainDescribed() {
+            return new DescribedChild();
+        }
+
+        @Bean
+        DescribedChild cglibDescribed() {
+            return new DescribedChild();
+        }
+
+        @Bean
+        DescribedChild jdkDescribed() {
+            return new DescribedChild();
+        }
+
+        @Bean
+        PrimitiveEcho plainPrimitive() {
+            return new PrimitiveEcho();
+        }
+
+        @Bean
+        PrimitiveEcho cglibPrimitive() {
+            return new PrimitiveEcho();
+        }
+
+        @Bean
+        PrimitiveEcho jdkPrimitive() {
+            return new PrimitiveEcho();
+        }
 
         @Bean
         ExposedEcho plainEcho() {
@@ -444,6 +526,43 @@ class MethodInvokerTest {
                     new InvocationResult(ExposedEcho.class.getName(), "echo(java.lang.Object)", "Long:1", null));
             assertThat(INTERCEPTED).hasSize(intercepted);
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "plainPrimitive, 0, 0", "cglibPrimitive, 1, 1", "jdkPrimitive, 1, 0" })
+    void 引数がlongとLongのように違うだけのメソッドを呼び分ける(String beanName, int boxed, int primitive) {
+        for (String method : List.of("echo(Object)", "echo(Long)")) {
+            INTERCEPTED.clear();
+            assertThat(invoke(PrimitiveEcho.class, method, beanName, "1")).isEqualTo(
+                    new InvocationResult(PrimitiveEcho.class.getName(), "echo(java.lang.Object)", "Long:1", null));
+            assertThat(INTERCEPTED).hasSize(boxed);
+        }
+        INTERCEPTED.clear();
+        assertThat(invoke(PrimitiveEcho.class, "echo(long)", beanName, "1").value()).isEqualTo("long:1");
+        // JDK プロキシのインタフェースにない echo(long) は、実体に対して呼ぶ。
+        assertThat(INTERCEPTED).hasSize(primitive);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "plainDescribed", "cglibDescribed", "jdkDescribed" })
+    void 別のパッケージの親の公開していないメソッドは実体に対して呼ぶ(String beanName) {
+        assertThat(invoke(PackagePrivateParent.class, "describe", beanName, "'x'").value()).isEqualTo("parent:x");
+        assertThat(INTERCEPTED).isEmpty();
+        // Java のコードから見えるのはインタフェースのメソッドだが、JVM は親のメソッドを選ぶので、呼び出せない。
+        assertThat(invoke(DescribedChild.class, "describe", beanName, "'x'").thrown())
+                .isInstanceOf(IllegalAccessError.class);
+    }
+
+    @Test
+    void 親の公開していないメソッドでもサブクラスで公開していればアスペクトが効く() {
+        assertThat(invoke(NarrowParent.class, "find", "cglibWidened", "1").value()).isEqualTo("widening:1");
+        assertThat(INTERCEPTED).containsExactly("find");
+    }
+
+    @Test
+    void finalのメソッドもインタフェースを通せばアスペクトが効く() {
+        assertThat(invoke(DefaultEcho.class, "echo", "cglibFinal", "1").value()).isEqualTo("final:1");
+        assertThat(INTERCEPTED).containsExactly("echo");
     }
 
     @Test
