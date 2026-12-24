@@ -297,6 +297,35 @@ class MethodResolverTest {
         }
     }
 
+    interface AnyNumber<T> {
+
+        String number(T value);
+    }
+
+    static class IntFirst implements AnyNumber<Integer> {
+
+        public String number(int value) {
+            return "int";
+        }
+
+        @Override
+        public String number(Integer value) {
+            return "Integer";
+        }
+    }
+
+    static class IntegerFirst implements AnyNumber<Integer> {
+
+        @Override
+        public String number(Integer value) {
+            return "Integer";
+        }
+
+        public String number(int value) {
+            return "int";
+        }
+    }
+
     interface Described {
 
         default String describe(String value) {
@@ -393,7 +422,9 @@ class MethodResolverTest {
         assertThat(candidates(BoxedByGenericParent.class))
                 .containsExactly("number(int)", "number(java.lang.Object)");
         assertThat(candidates(PublicIntNumber.class)).containsExactly("number(int)", "number(java.lang.Integer)");
-        assertThat(candidates(WiderReturnNumber.class)).containsExactly("number(int)", "number(java.lang.Integer)");
+        for (Class<?> type : List.of(WiderReturnNumber.class, IntFirst.class, IntegerFirst.class)) {
+            assertThat(candidates(type)).containsExactly("number(int)", "number(java.lang.Integer)");
+        }
 
         assertThat(MethodResolver.resolve(BoxedByGenericParent.class, "number(Integer)").getDeclaringClass())
                 .isEqualTo(GenericNumber.class);

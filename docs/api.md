@@ -21,6 +21,7 @@
 | `name(T1,T2)` | 引数型の並び。各型は完全修飾名(`java.lang.Integer`、`int`、`java.lang.String[]`)でも単純名(`Integer`、`String[]`)でもよい。ネストした型は `a.b.Outer$Inner`、`a.b.Outer.Inner`、`Inner` のいずれでもよい。型引数は書かない |
 
 - 候補は、指定したクラスで宣言したメソッドと、継承した private 以外のメソッド(`Object` のものを除く)。オーバーライドされたもの、コンパイラが生成したもの(bridge、synthetic)は除く。
+  - 別のパッケージの親が、公開していないメソッドを同じ名前と引数型で持つときは、Java のコードから見えるほうだけを候補にする。親のメソッドは、親のクラスを指定すれば使える。
 - 該当なしは `METHOD_NOT_FOUND`、複数該当は `METHOD_AMBIGUOUS`(`candidates` に候補を返す)。
 - 総称型の引数は、消去した型でも、指定したクラスで型変数を解決した実際の型でも指定できる。例えば `ProductRepository extends JpaRepository<Product, Long>` では、`findById(Object)` でも `findById(Long)` でもよく、`save(Object)` でも `save(Product)` でもよい。
   - まず消去した型で照合し、1つも一致しないときだけ実際の型で照合する。1つの指定の中で両者を混ぜること(`f(T,T)` に対する `f(Object,Long)`)はできない。

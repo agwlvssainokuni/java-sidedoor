@@ -423,7 +423,7 @@ public class StubInterceptionTest {
     }
 
     /**
-     * {@code number(Integer)} を呼ぶ。Spring の CGLIB のプロキシは、インタフェースを通すとこの2つを取り違え、
+     * {@code number(Integer)} を呼ぶ。Spring の CGLIB のプロキシは、インタフェースを通して呼ぶと、この2つを取り違えて
      * {@code number(int)} を動かすので、親クラスを通す。
      */
     @SuppressWarnings("unchecked")

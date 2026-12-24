@@ -19,10 +19,12 @@ package cherry.sidedoor.resolve;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.lang.reflect.Method;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.framework.ProxyFactory;
 
+import cherry.sidedoor.resolve.MethodResolverTest.AnyNumber;
 import cherry.sidedoor.resolve.MethodResolverTest.BoxedByGenericParent;
 import cherry.sidedoor.resolve.MethodResolverTest.ChildOfExposedEcho;
 import cherry.sidedoor.resolve.MethodResolverTest.Echo;
@@ -30,6 +32,8 @@ import cherry.sidedoor.resolve.MethodResolverTest.ExposedEcho;
 import cherry.sidedoor.resolve.MethodResolverTest.FindString;
 import cherry.sidedoor.resolve.MethodResolverTest.GenericNumber;
 import cherry.sidedoor.resolve.MethodResolverTest.InheritingImplementation;
+import cherry.sidedoor.resolve.MethodResolverTest.IntFirst;
+import cherry.sidedoor.resolve.MethodResolverTest.IntegerFirst;
 import cherry.sidedoor.resolve.MethodResolverTest.IntegerNumber;
 import cherry.sidedoor.resolve.MethodResolverTest.IntegerNumberParent;
 import cherry.sidedoor.resolve.MethodResolverTest.Repository;
@@ -77,6 +81,14 @@ class MethodSelectionTest {
         assertThat(wider.number(Integer.valueOf(1))).isEqualTo("Integer");
         assertThat(MethodSelection.specific(method(WiderReturn.class, "number", Integer.class),
                 WiderReturnNumber.class)).isEqualTo(method(IntegerNumberParent.class, "number", Integer.class));
+    }
+
+    @Test
+    void 総称型のインタフェースを実装するときも宣言の順によらずintとIntegerを取り違えない() throws Exception {
+        for (Class<?> type : List.of(IntFirst.class, IntegerFirst.class)) {
+            assertThat(MethodSelection.specific(method(AnyNumber.class, "number", Object.class), type))
+                    .isEqualTo(method(type, "number", Integer.class));
+        }
     }
 
     @Test

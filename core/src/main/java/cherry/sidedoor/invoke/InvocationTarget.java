@@ -47,7 +47,7 @@ record InvocationTarget(Method method, @Nullable Object object) {
             // CGLIB のプロキシのクラスは、横取りできるメソッドをすべてオーバーライドしている。総称型の親のメソッドは、
             // 引数型が異なることがあるため、実装クラスでのメソッドにそろえて比べる。
             Method specific = MethodSelection.specific(method, bean.getClass());
-            boolean intercepted = !Modifier.isPrivate(method.getModifiers())
+            boolean intercepted = MethodSelection.isMember(method, bean.getClass())
                     && Stream.of(bean.getClass().getDeclaredMethods()).anyMatch(each -> isSameSignature(each, specific));
             return new InvocationTarget(method, intercepted ? bean : unwrap(bean));
         }

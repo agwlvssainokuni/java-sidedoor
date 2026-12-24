@@ -19,8 +19,11 @@ package cherry.sidedoor.resolve.sub;
 /** 別のパッケージのサブクラスからは見えないメソッドを持つ。 */
 public class PackagePrivateParent {
 
+    /** 定数にすると、初期化されていないオブジェクトでも値が見えてしまう。 */
+    private final String prefix = String.valueOf("parent:");
+
     String describe(String value) {
-        return "parent:" + value;
+        return prefix + value;
     }
 
     void onlyInParent() {

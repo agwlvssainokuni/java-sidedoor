@@ -77,7 +77,8 @@ public final class MethodSelection {
                 .orElseGet(() -> BridgeMethodResolver.getMostSpecificMethod(bridge, type));
     }
 
-    private static boolean isMember(Method method, Class<?> type) {
+    /** クラスから見えるインスタンスメソッドか。別のパッケージの、公開していないメソッドは見えない。 */
+    public static boolean isMember(Method method, Class<?> type) {
         int modifiers = method.getModifiers();
         return !Modifier.isPrivate(modifiers) && !Modifier.isStatic(modifiers)
                 && (Modifier.isPublic(modifiers) || Modifier.isProtected(modifiers) || isSamePackage(method, type));

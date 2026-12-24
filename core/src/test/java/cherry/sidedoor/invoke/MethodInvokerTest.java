@@ -46,6 +46,7 @@ import cherry.sidedoor.ErrorCode;
 import cherry.sidedoor.SidedoorException;
 import cherry.sidedoor.resolve.BeanResolver;
 import cherry.sidedoor.resolve.ClassResolver;
+import cherry.sidedoor.resolve.sub.PackagePrivateParent;
 import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ValueConverter;
 
@@ -191,8 +192,33 @@ class MethodInvokerTest {
         }
     }
 
+    interface Described {
+
+        default String describe(String value) {
+            return "default:" + value;
+        }
+    }
+
+    static class DescribedChild extends PackagePrivateParent implements Described {
+    }
+
     @Configuration
     static class Config {
+
+        @Bean
+        DescribedChild plainDescribed() {
+            return new DescribedChild();
+        }
+
+        @Bean
+        DescribedChild cglibDescribed() {
+            return new DescribedChild();
+        }
+
+        @Bean
+        DescribedChild jdkDescribed() {
+            return new DescribedChild();
+        }
 
         @Bean
         PrimitiveEcho plainPrimitive() {
@@ -482,6 +508,16 @@ class MethodInvokerTest {
         assertThat(invoke(PrimitiveEcho.class, "echo(long)", beanName, "1").value()).isEqualTo("long:1");
         // JDK プロキシのインタフェースにない echo(long) は、実体に対して呼ぶ。
         assertThat(INTERCEPTED).hasSize(primitive);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "plainDescribed", "cglibDescribed", "jdkDescribed" })
+    void 別のパッケージの親の公開していないメソッドは実体に対して呼ぶ(String beanName) {
+        assertThat(invoke(PackagePrivateParent.class, "describe", beanName, "'x'").value()).isEqualTo("parent:x");
+        assertThat(INTERCEPTED).isEmpty();
+        // Java のコードから見えるのはインタフェースのメソッドだが、JVM は親のメソッドを選ぶので、呼び出せない。
+        assertThat(invoke(DescribedChild.class, "describe", beanName, "'x'").thrown())
+                .isInstanceOf(IllegalAccessError.class);
     }
 
     @Test
