@@ -424,9 +424,8 @@ public class InterceptedCallRecordTest {
                         context -> context.getBean(Users.class).echo("x")),
                 operation("総称型の親から継承したメソッド", UserService.class, "inherited(java.lang.Object)", "null",
                         context -> inherited(context).inherited(new User(1L, "a"))),
-                // コンパイラが UserService に作る concrete(User) は指定できないので、宣言しているクラスになる。
-                operation("継承したメソッドを総称型でないインタフェースで呼び出したとき", Base.class, "concrete(java.lang.Object)",
-                        "null", context -> context.getBean(Concrete.class).concrete(new User(1L, "a"))),
+                operation("継承したメソッドを総称型でないインタフェースで呼び出したとき", UserService.class,
+                        "concrete(java.lang.Object)", "null", context -> context.getBean(Concrete.class).concrete(new User(1L, "a"))),
                 operation("インタフェースにだけ宣言のあるメソッド", UserService.class, "described()", "null",
                         context -> context.getBean(Users.class).described()),
                 operation("リポジトリの継承したメソッド", UserRepository.class, "findById(java.lang.Object)", "null",

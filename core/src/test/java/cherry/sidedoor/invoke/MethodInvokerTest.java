@@ -33,6 +33,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.aop.framework.autoproxy.BeanNameAutoProxyCreator;
@@ -166,8 +167,39 @@ class MethodInvokerTest {
         }
     }
 
+    static class Echo<T> {
+
+        public String echo(T value) {
+            return value.getClass().getSimpleName() + ":" + value;
+        }
+    }
+
+    interface LongEcho {
+
+        String echo(Long value);
+    }
+
+    /** 継承した総称型のメソッドを、総称型でないインタフェースで公開する。 */
+    static class ExposedEcho extends Echo<Long> implements LongEcho {
+    }
+
     @Configuration
     static class Config {
+
+        @Bean
+        ExposedEcho plainEcho() {
+            return new ExposedEcho();
+        }
+
+        @Bean
+        ExposedEcho cglibEcho() {
+            return new ExposedEcho();
+        }
+
+        @Bean
+        ExposedEcho jdkEcho() {
+            return new ExposedEcho();
+        }
 
         @Bean
         Service plain() {
@@ -401,6 +433,17 @@ class MethodInvokerTest {
         assertThat(invoke(Repository.class, "find", "jdk", "'x'").value()).isEqualTo("field:x");
         assertThat(invoke(Service.class, "describe", "jdk", "'x'").value()).isEqualTo("default:x");
         assertThat(INTERCEPTED).containsExactly("find", "find", "describe");
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "plainEcho, 0", "cglibEcho, 1", "jdkEcho, 1" })
+    void 継承した総称型のメソッドを総称型でないインタフェースで公開しても呼び出せる(String beanName, int intercepted) {
+        for (String method : List.of("echo", "echo(Object)", "echo(Long)")) {
+            INTERCEPTED.clear();
+            assertThat(invoke(ExposedEcho.class, method, beanName, "1")).isEqualTo(
+                    new InvocationResult(ExposedEcho.class.getName(), "echo(java.lang.Object)", "Long:1", null));
+            assertThat(INTERCEPTED).hasSize(intercepted);
+        }
     }
 
     @Test
