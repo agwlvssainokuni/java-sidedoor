@@ -269,7 +269,7 @@ details > summary { cursor: pointer; color: var(--fg-muted); font-size: 0.88em; 
 .plain { list-style: none; margin: 0; padding: 0; }
 .plain li { padding: 0.15rem 0; }
 .rollback { margin: 0.4rem 0; }
-.script-failure { flex: 1 1 100%; min-width: 0; }
+.script-failure { flex: 1 1 100%; order: 1; min-width: 0; }
 .script-failure .notice { margin: 0.2rem 0; }
 .calls > li {
   --indent: min(calc(var(--depth, 0) * 0.9rem), 5.4rem);

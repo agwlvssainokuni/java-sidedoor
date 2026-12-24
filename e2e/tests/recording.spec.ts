@@ -84,7 +84,6 @@ test.describe('呼出しの記録と比較', () => {
     await stack.demoFetch('/sidedoor/v1/records', { method: 'DELETE' })
     await stack.clearStubs()
     const first = await (await stack.demoFetch(STUBBED1_URL)).text()
-    await stack.clearStubs()
     await compareFirstAndSecond(page)
 
     await page.getByRole('region', { name: 'スタブの候補' })
