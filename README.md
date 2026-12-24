@@ -49,7 +49,9 @@ Java、`*.gradle.kts`、フロントエンドと e2e の TypeScript・CSS の先
 
 ## 自分のアプリに組み込む
 
-Spring Boot 4.1 系、Java 25 以上に対応します。公開リポジトリには置いていないので、手元の Maven リポジトリへ入れて使います。
+Spring Boot 4.2 系、Java 25 以上に対応します。公開リポジトリには置いていないので、手元の Maven リポジトリへ入れて使います。
+
+Spring Boot 4.1 系のアプリにも組み込めます(4.1.4 で確認)。ただし、Gradle の `platform(...)` で Spring Boot の版をそろえているアプリでは、`core` に合わせて 4.2 系に上がります。4.1 系のままにするには、`enforcedPlatform(...)` を使ってください。`io.spring.dependency-management` プラグインや Maven の `spring-boot-starter-parent` を使うアプリでは、版は変わりません。
 
 ```bash
 ./gradlew :core:publishToMavenLocal

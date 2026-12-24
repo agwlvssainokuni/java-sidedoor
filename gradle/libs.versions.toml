@@ -1,5 +1,5 @@
 [versions]
-spring-boot = "4.1.2"
+spring-boot = "4.2.1"
 graaljs = "25.6.5.1"
 picocli = "4.7.7"
 errorprone = "2.54.0"
