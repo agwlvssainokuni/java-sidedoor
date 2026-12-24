@@ -1,0 +1,106 @@
+/*
+ * Copyright 2026 agwlvssainokuni
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package cherry.sidedoor.record;
+
+import java.util.List;
+
+import org.jspecify.annotations.Nullable;
+
+/** 処理中の呼出しの記録。どのメソッドも、例外を投げない。 */
+public final class CallRecording {
+
+    private final RequestRecording recording;
+
+    /** 1つ外側の呼出し。 */
+    private final @Nullable CallRecording parent;
+
+    private final int depth;
+
+    private final CallTarget target;
+
+    private final List<String> arguments;
+
+    private final boolean returnsVoid;
+
+    private final @Nullable String transaction;
+
+    private final boolean startsTransaction;
+
+    private final boolean stubbed;
+
+    /** 終わった順。終わっていなければ -1。 */
+    private int finishOrder = -1;
+
+    private @Nullable ValueSummary result;
+
+    private @Nullable ThrownException exception;
+
+    CallRecording(RequestRecording recording, @Nullable CallRecording parent, CallTarget target,
+            List<String> arguments, boolean returnsVoid, @Nullable String transaction, boolean startsTransaction,
+            boolean stubbed) {
+        this.recording = recording;
+        this.parent = parent;
+        this.depth = parent == null ? 0 : parent.depth + 1;
+        this.target = target;
+        this.arguments = arguments;
+        this.returnsVoid = returnsVoid;
+        this.transaction = transaction;
+        this.startsTransaction = startsTransaction;
+        this.stubbed = stubbed;
+    }
+
+    /** 正常に戻った。 */
+    public void returned(@Nullable Object value) {
+        try {
+            recording.finish(this, returnsVoid ? null : ValueSummary.of(value), null);
+        } catch (Throwable e) {
+            // 記録に残らないだけで、元の処理は続ける。
+        }
+    }
+
+    /** 例外を投げた。 */
+    public void threw(Throwable thrown) {
+        try {
+            recording.finish(this, null, ThrownException.of(thrown));
+        } catch (Throwable e) {
+            // 記録に残らないだけで、元の処理は続ける。
+        }
+    }
+
+    void finish(int finishOrder, @Nullable ValueSummary result, @Nullable ThrownException exception) {
+        this.finishOrder = finishOrder;
+        this.result = result;
+        this.exception = exception;
+    }
+
+    boolean isFinished() {
+        return finishOrder >= 0;
+    }
+
+    @Nullable CallRecording parent() {
+        return parent;
+    }
+
+    @Nullable String transaction() {
+        return transaction;
+    }
+
+    CallRecord toRecord(int index) {
+        return new CallRecord(index, depth, finishOrder, target, arguments, result, exception, transaction,
+                startsTransaction, stubbed);
+    }
+}

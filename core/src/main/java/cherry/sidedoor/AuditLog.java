@@ -22,7 +22,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** 呼出しと、スタブの登録・解除の監査ログ。 */
+/** 呼出しと、スタブの登録・解除、記録の開始・停止・消去の監査ログ。 */
 public final class AuditLog {
 
     private static final Logger LOG = LoggerFactory.getLogger("cherry.sidedoor.audit");

@@ -1,0 +1,275 @@
+/*
+ * Copyright 2026 agwlvssainokuni
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package cherry.sidedoor.integration;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.List;
+
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Import;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import cherry.sidedoor.integration.ApiClient.Response;
+import cherry.sidedoor.integration.app.domain.CustomerJdbcRepository;
+import cherry.sidedoor.integration.app.domain.CustomerRepository;
+import cherry.sidedoor.integration.app.domain.PurchaseOrderRepository;
+import cherry.sidedoor.integration.app.service.CustomerService;
+import cherry.sidedoor.record.CallRecord;
+import cherry.sidedoor.record.CallRecorder;
+import cherry.sidedoor.record.CallRecording;
+import cherry.sidedoor.record.CallTarget;
+import cherry.sidedoor.record.RequestRecording;
+import jakarta.persistence.EntityManagerFactory;
+import tools.jackson.databind.JsonNode;
+
+/** アプリ自身の口への同じ要求を2回記録して比べ、1回目だけ成功する理由を探す。 */
+class CallRecordingTest {
+
+    private static final String LINES = "[{\"productCode\": \"A1\", \"quantity\": 1}]";
+
+    @Import(RollbackStubTest.ApiSecurityConfiguration.class)
+    abstract static class RecordingTest extends AppTest {
+
+        ApiClient user;
+
+        @BeforeEach
+        void startRecording(@LocalServerPort int port) {
+            user = new ApiClient(port, "Authorization", "Basic "
+                    + Base64.getEncoder().encodeToString("user:password".getBytes(StandardCharsets.UTF_8)));
+            client.send("DELETE", "/sidedoor/v1/records", null);
+            enable(true);
+        }
+
+        /** 同じ構成のほかのテストが、ApplicationContext を使い回すため。 */
+        @AfterEach
+        void stopRecording() {
+            enable(false);
+        }
+
+        void enable(boolean enabled) {
+            assertThat(client.send("PUT", "/sidedoor/v1/recording", "{\"enabled\": " + enabled + "}").status())
+                    .isEqualTo(200);
+        }
+
+        /** 記録は、応答を受け取った少し後に終わることがあるので、そろうまで待つ。新しい順に返す。 */
+        List<JsonNode> records(int count) {
+            Instant deadline = Instant.now().plus(Duration.ofSeconds(10));
+            while (true) {
+                List<JsonNode> records = client.get("/sidedoor/v1/records").json().get("records").valueStream()
+                        .toList();
+                if (records.size() >= count || Instant.now().isAfter(deadline)) {
+                    assertThat(records).hasSize(count);
+                    return records;
+                }
+                Thread.onSpinWait();
+            }
+        }
+
+        JsonNode calls(JsonNode record) {
+            return client.get("/sidedoor/v1/record?id=" + record.get("id").longValue()).json().get("calls");
+        }
+
+        /** 同じ要求を2回送り、1回目は成功して2回目は失敗することを確かめて、比べる。 */
+        JsonNode compareTwice(String path, String json) {
+            assertThat(user.send("POST", path, json).status()).isEqualTo(200);
+            long base = records(1).getFirst().get("id").longValue();
+            assertThat(user.send("POST", path, json).status()).isEqualTo(500);
+            JsonNode target = records(2).getFirst();
+            assertThat(target.get("request").stringValue()).isEqualTo("POST " + path);
+            assertThat(target.get("status").intValue()).isEqualTo(500);
+            Response response = client
+                    .get("/sidedoor/v1/comparison?base=" + base + "&target=" + target.get("id").longValue());
+            assertThat(response.status()).as(response.body()).isEqualTo(200);
+            return response.json();
+        }
+
+        static List<String> kinds(JsonNode comparison) {
+            return comparison.get("differences").valueStream().map(each -> each.get("kind").stringValue()).toList();
+        }
+
+        /** 最も見込みのある候補の、1回目の呼出し。 */
+        static JsonNode suggested(JsonNode comparison) {
+            return comparison.get("differences").get(comparison.get("suggested").intValue()).get("base");
+        }
+
+        static void assertTarget(JsonNode call, Class<?> type, String method) {
+            assertThat(call.get("className").stringValue()).isEqualTo(type.getName());
+            assertThat(call.get("method").stringValue()).isEqualTo(method);
+        }
+
+        /** 記録や比較の応答に現れた名前のまま、スタブを登録する。 */
+        void putStub(JsonNode target, String script) {
+            assertThat(client.putStub(target.get("className").stringValue(), target.get("method").stringValue(),
+                    script).status()).isEqualTo(200);
+        }
+    }
+
+    @Nested
+    @TestPropertySource(properties = "spring.jpa.properties.hibernate.generate_statistics=true")
+    class 順を指定しないとき extends RecordingTest {
+
+        /** 識別子をシーケンスで採番するので、重複キーの例外は、どの呼出しでもなく、トランザクションの確定時に起きる。 */
+        @Test
+        void 確定時に失敗したときは更新を取り消すスタブを登録する場所を示す() {
+            JsonNode comparison = compareTwice("/api/customers/bob", null);
+            assertThat(kinds(comparison)).as(comparison.toString()).containsExactly("VALUE", "VALUE");
+            assertThat(comparison.get("outsideCalls").booleanValue()).isTrue();
+            assertThat(comparison.get("rollbackPoints")).hasSize(1);
+            JsonNode point = comparison.get("rollbackPoints").get(0);
+            assertTarget(point, CustomerService.class, "register(java.lang.String)");
+
+            putStub(point, RollbackStubTest.ROLLBACK);
+            for (int i = 0; i < 3; i++) {
+                assertThat(user.send("POST", "/api/customers/carol", null).status()).isEqualTo(200);
+                assertThat(customers.findByName("carol")).isEmpty();
+            }
+        }
+
+        @Test
+        void 確定時の例外は記録に残る() {
+            compareTwice("/api/customers/bob", null);
+            JsonNode exception = records(2).getFirst().get("exception");
+            assertThat(exception.get("type").stringValue())
+                    .isEqualTo("org.springframework.dao.DataIntegrityViolationException");
+        }
+
+        @Test
+        void 内側で例外になるメソッドを候補として示しその名前でスタブを登録すると効く() {
+            JsonNode comparison = compareTwice("/api/customers/bob/jdbc", null);
+            assertThat(kinds(comparison)).containsExactly("EXCEPTION", "EXCEPTION");
+            assertThat(comparison.has("outsideCalls")).isFalse();
+            assertThat(comparison.at("/differences/0/target/exception/type").stringValue())
+                    .isEqualTo(DuplicateKeyException.class.getName());
+            JsonNode suggested = suggested(comparison);
+            assertTarget(suggested, CustomerJdbcRepository.class, "insert(java.lang.String,java.time.LocalDate)");
+
+            putStub(suggested, "1");
+            assertThat(user.send("POST", "/api/customers/bob/jdbc", null).body()).isEqualTo("1");
+        }
+
+        @Test
+        void 検索の結果が変わるメソッドを候補として示しその名前でスタブを登録すると効く() {
+            JsonNode comparison = compareTwice("/api/customers/bob/orders/first", LINES);
+            assertThat(kinds(comparison)).first().isEqualTo("PRESENCE");
+            assertThat(comparison.at("/differences/0/base/result").stringValue()).isEqualTo("[]");
+            assertThat(comparison.at("/differences/0/target/result").stringValue())
+                    .matches("\\[PurchaseOrder\\{id=\\d+, customer=Customer\\(プロキシ\\),"
+                            + " product=Product\\(プロキシ\\), quantity=1}]");
+            JsonNode suggested = suggested(comparison);
+            assertTarget(suggested, PurchaseOrderRepository.class, "findByCustomerNameOrderById(java.lang.String)");
+
+            putStub(suggested, "[]");
+            assertThat(user.send("POST", "/api/customers/bob/orders/first", LINES).body()).isEqualTo("1");
+        }
+
+        /** 実装クラス(SimpleJpaRepository)ではなく、リポジトリのインタフェースで示す。 */
+        @Test
+        void リポジトリの継承したメソッドの名前とトランザクションを記録しその名前のスタブが効く() {
+            assertThat(user.send("POST", "/api/customers/bob", null).status()).isEqualTo(200);
+            JsonNode calls = calls(records(1).getFirst());
+            assertThat(calls).hasSize(2).allSatisfy(call -> assertThat(call.get("transaction").stringValue())
+                    .isEqualTo(CustomerService.class.getName() + ".register"));
+            JsonNode save = calls.get(1);
+            assertTarget(save, CustomerRepository.class, "save(java.lang.Object)");
+            assertThat(save.get("depth").intValue()).isEqualTo(1);
+            assertThat(save.at("/arguments/0").stringValue()).startsWith("Customer{id=null, name=\"bob\", since=");
+
+            putStub(save, "({id: -1, name: 'stub'})");
+            assertThat(user.send("POST", "/api/customers/bob", null).body()).isEqualTo("{\"id\":-1,\"name\":\"stub\"}");
+            assertThat(calls(records(2).getFirst()).get(1).get("stubbed").booleanValue()).isTrue();
+        }
+
+        /** 要求の間 EntityManager が開いている({@code spring.jpa.open-in-view})ので、触れれば読込みが起きてしまう。 */
+        @Test
+        void 記録しても遅延読込みの関連を読み込まずSQLも増えない(@Autowired EntityManagerFactory factory) {
+            Statistics statistics = factory.unwrap(SessionFactory.class).getStatistics();
+            enable(false);
+            String unrecorded = statisticsOf(statistics);
+            enable(true);
+            assertThat(statisticsOf(statistics)).isEqualTo(unrecorded).isEqualTo("200 SQL:1 500 SQL:1");
+
+            List<JsonNode> records = records(2);
+            assertThat(calls(records.getLast()).get(1).get("result").stringValue()).matches(
+                    "Optional\\[Customer\\{id=\\d+, name=\"alice\", since=2026-01-02, orders=PersistentBag}]");
+            assertThat(calls(records.getFirst()).get(1).get("result").stringValue())
+                    .contains("customer=Customer(プロキシ), product=Product(プロキシ), quantity=3}, PurchaseOrder{");
+        }
+
+        /** 顧客の注文に触れない要求と、注文の顧客と商品に触れない要求の、結果と SQL の数。 */
+        private String statisticsOf(Statistics statistics) {
+            statistics.clear();
+            int found = user.send("POST", "/api/customers/alice/orders", "[]").status();
+            long first = statistics.getPrepareStatementCount();
+            statistics.clear();
+            int rejected = user.send("POST", "/api/customers/alice/orders/first", "[]").status();
+            return "%d SQL:%d %d SQL:%d".formatted(found, first, rejected, statistics.getPrepareStatementCount());
+        }
+    }
+
+    /** スタブが、トランザクションの外(開始の前)で動く構成。 */
+    @Nested
+    @Import(AdviceOrderTest.FirstStubConfiguration.class)
+    @TestPropertySource(properties = "spring.main.allow-bean-definition-overriding=true")
+    class 最優先にしたとき extends RecordingTest {
+
+        @Test
+        void トランザクションを始める前に記録するので始めたメソッドは分からない() {
+            JsonNode comparison = compareTwice("/api/customers/bob", null);
+            assertThat(comparison.get("rollbackPoints")).isEmpty();
+            assertThat(calls(records(2).getFirst()).get(0).has("transaction")).isFalse();
+            // 確定時の例外が、サービスの呼出しの例外として見える。
+            assertThat(kinds(comparison)).containsExactly("EXCEPTION");
+            assertTarget(suggested(comparison), CustomerService.class, "register(java.lang.String)");
+        }
+    }
+
+    /** トランザクションの名前は引数型を含まないので、オーバーロードしたメソッドでは同じになる。 */
+    @Test
+    void 同じ名前のトランザクションの中の呼出しは始めたものとみなさない() {
+        CallRecorder recorder = new CallRecorder();
+        RequestRecording recording = recorder.start("POST /");
+        TransactionSynchronizationManager.setCurrentTransactionName("a.Service.register");
+        try {
+            CallRecording outer = recording.start(new CallTarget("a.Service", "register(int)"), "a.Service.register",
+                    false, false, new Object[0]);
+            recording.start(new CallTarget("a.Service", "register(long)"), "a.Service.register", false, false,
+                    new Object[0]).returned(1);
+            recording.start(new CallTarget("a.Service", "find()"), "a.Service.find", false, false, new Object[0])
+                    .returned(1);
+            outer.returned(1);
+        } finally {
+            TransactionSynchronizationManager.setCurrentTransactionName(null);
+        }
+        recorder.finish(recording, 200);
+        assertThat(recorder.records().getFirst().calls()).extracting(CallRecord::startsTransaction)
+                .containsExactly(true, false, false);
+    }
+}

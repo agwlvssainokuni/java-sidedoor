@@ -17,10 +17,7 @@
 package cherry.sidedoor.stub;
 
 import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.util.Collection;
-import java.util.Comparator;
-import java.util.List;
 
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.reflect.MethodSignature;
@@ -29,8 +26,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.core.MethodParameter;
+import org.springframework.util.ClassUtils;
 
-import cherry.sidedoor.resolve.TypeHierarchy;
+import cherry.sidedoor.record.CallRecorder;
+import cherry.sidedoor.record.CallRecording;
+import cherry.sidedoor.record.RequestRecording;
 import cherry.sidedoor.script.OriginalCall;
 import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ScriptException;
@@ -39,7 +39,7 @@ import cherry.sidedoor.script.ValueConversionException;
 import cherry.sidedoor.script.ValueConverter;
 
 /**
- * 横取りしたメソッドの戻り値を、登録されたスタブで差し替える。
+ * 横取りしたメソッドの戻り値を、登録されたスタブで差し替える。記録の対象のリクエストの中なら、呼出しを記録する。
  *
  * <p>対象アプリは、横取り点を宣言した {@code @Around} アドバイスから {@link #around} を呼ぶ。
  */
@@ -53,10 +53,21 @@ public class StubInterception {
 
     private final ValueConverter valueConverter;
 
+    private final CallRecorder recorder;
+
+    private final StubTargets targets = new StubTargets();
+
+    /** 呼出しを記録しないものを作る。 */
     public StubInterception(StubRegistry registry, ScriptEvaluator scriptEvaluator, ValueConverter valueConverter) {
+        this(registry, scriptEvaluator, valueConverter, new CallRecorder());
+    }
+
+    public StubInterception(StubRegistry registry, ScriptEvaluator scriptEvaluator, ValueConverter valueConverter,
+            CallRecorder recorder) {
         this.registry = registry;
         this.scriptEvaluator = scriptEvaluator;
         this.valueConverter = valueConverter;
+        this.recorder = recorder;
     }
 
     /**
@@ -66,12 +77,51 @@ public class StubInterception {
      */
     public @Nullable Object around(ProceedingJoinPoint pjp) throws Throwable {
         Collection<Stub> stubs = registry.all();
-        if (stubs.isEmpty() || !(pjp.getSignature() instanceof MethodSignature signature)) {
+        RequestRecording recording = recorder.current();
+        if ((stubs.isEmpty() && recording == null) || !(pjp.getSignature() instanceof MethodSignature signature)) {
             return pjp.proceed();
         }
-        Invocation invocation = Invocation.of(signature.getMethod(), pjp.getTarget(), pjp.getThis());
-        Stub stub = invocation.nearest(stubs);
-        return stub == null ? pjp.proceed() : execute(stub, invocation, pjp::proceed, pjp.getArgs());
+        Invocation invocation = stubs.isEmpty() ? null : invocation(pjp, signature);
+        Stub stub = invocation == null ? null : invocation.nearest(stubs);
+        CallRecording call = recording == null ? null : startCall(recording, pjp, signature, stub != null);
+        if (call == null) {
+            return proceed(pjp, invocation, stub);
+        }
+        Object result;
+        try {
+            result = proceed(pjp, invocation, stub);
+        } catch (Throwable e) {
+            call.threw(e);
+            throw e;
+        }
+        call.returned(result);
+        return result;
+    }
+
+    private static Invocation invocation(ProceedingJoinPoint pjp, MethodSignature signature) {
+        return Invocation.of(signature.getMethod(), pjp.getTarget(), pjp.getThis());
+    }
+
+    private @Nullable Object proceed(ProceedingJoinPoint pjp, @Nullable Invocation invocation, @Nullable Stub stub)
+            throws Throwable {
+        return invocation == null || stub == null ? pjp.proceed()
+                : execute(stub, invocation, pjp::proceed, pjp.getArgs());
+    }
+
+    /** 記録を始める。何が起きても、記録しないだけで、元の処理は続ける。 */
+    private @Nullable CallRecording startCall(RequestRecording recording, ProceedingJoinPoint pjp,
+            MethodSignature signature, boolean stubbed) {
+        try {
+            Method method = signature.getMethod();
+            Object target = pjp.getTarget();
+            // @Transactional が付ける名前と同じ形にする。
+            String ownTransaction = ClassUtils.getQualifiedMethodName(method,
+                    target == null ? null : AopUtils.getTargetClass(target));
+            return recording.start(targets.of(invocation(pjp, signature)), ownTransaction,
+                    isVoid(method.getReturnType()), stubbed, pjp.getArgs());
+        } catch (Throwable e) {
+            return null;
+        }
     }
 
     private @Nullable Object execute(Stub stub, Invocation invocation, OriginalCall original,
@@ -81,7 +131,7 @@ public class StubInterception {
         try {
             MethodParameter returnType = invocation.returnType(stub);
             Object result = null;
-            if (isVoid(returnType)) {
+            if (isVoid(returnType.getParameterType())) {
                 scriptEvaluator.execute(stub.script(), original, args);
             } else {
                 ScriptResult scripted = scriptEvaluator.evaluate(stub.script(), original, args);
@@ -106,52 +156,7 @@ public class StubInterception {
         }
     }
 
-    private static boolean isVoid(MethodParameter returnType) {
-        return returnType.getParameterType() == void.class || returnType.getParameterType() == Void.class;
-    }
-
-    /**
-     * 横取りした呼出し。
-     *
-     * @param method 呼出しの対象のクラスで、実際に動くメソッド
-     * @param proxy プロキシ。静的メソッドのときは null
-     */
-    private record Invocation(Method method, Class<?> targetClass, @Nullable Object proxy) {
-
-        static Invocation of(Method method, @Nullable Object target, @Nullable Object proxy) {
-            Object receiver = target != null ? target : proxy;
-            Class<?> targetClass = receiver != null ? receiver.getClass() : method.getDeclaringClass();
-            return new Invocation(AopUtils.getMostSpecificMethod(method, targetClass), targetClass, proxy);
-        }
-
-        /** この呼出しに合うスタブのうち、登録時のクラスが呼出しの対象のクラスに最も近いもの。 */
-        @Nullable Stub nearest(Collection<Stub> stubs) {
-            List<Stub> applicable = stubs.stream().filter(this::accepts).toList();
-            if (applicable.size() <= 1) {
-                return applicable.isEmpty() ? null : applicable.getFirst();
-            }
-            List<Class<?>> order = TypeHierarchy.of(targetClass,
-                    proxy == null ? new Class<?>[0] : proxy.getClass().getInterfaces());
-            return applicable.stream().min(Comparator.comparingInt(stub -> order.indexOf(stub.type()))).orElseThrow();
-        }
-
-        /** 総称型の親やインタフェースでは引数型が異なることがあるため、対象のクラスで実際に動くメソッドにそろえて比べる。 */
-        private boolean accepts(Stub stub) {
-            Method stubbed = stub.method();
-            return stubbed.getName().equals(method.getName())
-                    && stubbed.getParameterCount() == method.getParameterCount()
-                    && isInstanceOf(stub.type())
-                    && AopUtils.getMostSpecificMethod(stubbed, targetClass).equals(method);
-        }
-
-        private boolean isInstanceOf(Class<?> type) {
-            return type.isAssignableFrom(targetClass) || type.isInstance(proxy);
-        }
-
-        /** 対象がさらに JDK プロキシのときは、総称型の情報を持つ、登録時のメソッドの宣言を使う。 */
-        MethodParameter returnType(Stub stub) {
-            Method declared = Proxy.isProxyClass(method.getDeclaringClass()) ? stub.method() : method;
-            return new MethodParameter(declared, -1).withContainingClass(targetClass);
-        }
+    private static boolean isVoid(Class<?> returnType) {
+        return returnType == void.class || returnType == Void.class;
     }
 }

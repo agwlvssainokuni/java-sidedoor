@@ -16,6 +16,7 @@
 
 package cherry.sidedoor.autoconfigure;
 
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServlet;
 
 import org.aspectj.lang.ProceedingJoinPoint;
@@ -36,6 +37,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 
 import cherry.sidedoor.invoke.MethodInvoker;
+import cherry.sidedoor.record.CallRecorder;
 import cherry.sidedoor.resolve.BeanResolver;
 import cherry.sidedoor.resolve.ClassResolver;
 import cherry.sidedoor.script.ScriptEvaluator;
@@ -44,6 +46,7 @@ import cherry.sidedoor.stub.StubFileLoader;
 import cherry.sidedoor.stub.StubInterception;
 import cherry.sidedoor.stub.StubRegistry;
 import cherry.sidedoor.web.ApiJson;
+import cherry.sidedoor.web.RecordingFilter;
 import cherry.sidedoor.web.RequestGuard;
 import cherry.sidedoor.web.RequestGuardFilter;
 import cherry.sidedoor.web.SidedoorServlet;
@@ -103,14 +106,19 @@ public class SidedoorAutoConfiguration {
         return new StubFileLoader(stubRegistry);
     }
 
+    @Bean
+    CallRecorder sidedoorCallRecorder() {
+        return new CallRecorder();
+    }
+
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(ProceedingJoinPoint.class)
     static class InterceptionConfiguration {
 
         @Bean
         StubInterception sidedoorStubInterception(StubRegistry stubRegistry, ScriptEvaluator scriptEvaluator,
-                ValueConverter valueConverter) {
-            return new StubInterception(stubRegistry, scriptEvaluator, valueConverter);
+                ValueConverter valueConverter, CallRecorder recorder) {
+            return new StubInterception(stubRegistry, scriptEvaluator, valueConverter, recorder);
         }
     }
 
@@ -120,7 +128,9 @@ public class SidedoorAutoConfiguration {
     @ConditionalOnBooleanProperty(name = "sidedoor.api.enabled", matchIfMissing = true)
     static class ApiConfiguration {
 
-        private static final String PATH = "/sidedoor/*";
+        private static final String PATH = "/sidedoor";
+
+        private static final String MAPPING = PATH + "/*";
 
         /** 転送ヘッダの処理や文字コードの設定より後、CORS や認証などのフィルタより前。 */
         private static final int FILTER_ORDER = Ordered.HIGHEST_PRECEDENCE + 10;
@@ -136,9 +146,10 @@ public class SidedoorAutoConfiguration {
 
         @Bean
         ServletRegistrationBean<SidedoorServlet> sidedoorServlet(ClassResolver classResolver,
-                BeanResolver beanResolver, MethodInvoker methodInvoker, StubRegistry stubRegistry) {
-            return new ServletRegistrationBean<>(
-                    new SidedoorServlet(classResolver, beanResolver, methodInvoker, stubRegistry, guard, json), PATH);
+                BeanResolver beanResolver, MethodInvoker methodInvoker, StubRegistry stubRegistry,
+                CallRecorder recorder) {
+            return new ServletRegistrationBean<>(new SidedoorServlet(classResolver, beanResolver, methodInvoker,
+                    stubRegistry, recorder, guard, json), MAPPING);
         }
 
         @Bean
@@ -150,7 +161,17 @@ public class SidedoorAutoConfiguration {
             }
             FilterRegistrationBean<RequestGuardFilter> registration = new FilterRegistrationBean<>(
                     new RequestGuardFilter(guard, json));
-            registration.addUrlPatterns(PATH);
+            registration.addUrlPatterns(MAPPING);
+            registration.setOrder(FILTER_ORDER);
+            return registration;
+        }
+
+        /** すべてのリクエストに掛かる。型だけで Bean を探すアプリの処理に影響しないよう、注入の候補から外す。 */
+        @Bean(autowireCandidate = false)
+        FilterRegistrationBean<RecordingFilter> sidedoorRecordingFilter(CallRecorder recorder) {
+            FilterRegistrationBean<RecordingFilter> registration = new FilterRegistrationBean<>(
+                    new RecordingFilter(recorder, PATH));
+            registration.setDispatcherTypes(DispatcherType.REQUEST, DispatcherType.ASYNC, DispatcherType.ERROR);
             registration.setOrder(FILTER_ORDER);
             return registration;
         }

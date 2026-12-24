@@ -157,8 +157,8 @@ public class BeanResolver {
         return beanType == null ? null : userClass(beanType);
     }
 
-    /** プロキシやラムダ式のように名前で指定できないクラスは、実装しているインタフェースで表す。 */
-    private static Class<?> userClass(Class<?> type) {
+    /** 利用者が定義したクラス。プロキシやラムダ式のように名前で指定できないクラスは、実装しているインタフェースで表す。 */
+    public static Class<?> userClass(Class<?> type) {
         if (!Proxy.isProxyClass(type) && !type.isHidden()) {
             return ClassUtils.getUserClass(type);
         }

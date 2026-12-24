@@ -1,0 +1,233 @@
+/*
+ * Copyright 2026 agwlvssainokuni
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { useState } from 'react'
+import { formatStarted, ROLLBACK_SCRIPT } from '../recording'
+import type { RecordSummary } from '../types'
+import { openId, useRecording } from '../useRecording'
+import { Button } from './Button'
+import { ComparisonView } from './ComparisonView'
+import { FailureView } from './FailureView'
+import { OpStatus } from './OpStatus'
+import { RecordCalls } from './RecordCalls'
+
+interface Props {
+  /** 記録のタブが選ばれている。初めて true になったときから API を呼ぶ。 */
+  active: boolean
+  /** 対象を選んでスタブのタブを開く。script があれば戻り値のスクリプトも置き換える(登録はしない)。 */
+  onPrepareStub: (className: string, method: string, script?: string) => void
+}
+
+function RecordItem({
+  r,
+  rec,
+}: {
+  r: RecordSummary
+  rec: ReturnType<typeof useRecording>
+}) {
+  const label = `#${r.id} ${r.request}`
+  const open = openId(rec.detail) === r.id
+  return (
+    <li className={rec.baseId === r.id || rec.targetId === r.id ? 'selected' : undefined}>
+      <div className="rec-main">
+        <span className="mono wrap rec-request">{r.request}</span>
+        <span className="rec-meta">
+          <span className={`badge ${r.status >= 400 ? 'ng' : 'ok'}`}>{r.status}</span>
+          <span className="muted">{formatStarted(r.startedAt)}</span>
+          <span className="muted">呼出し {r.callCount} 件</span>
+          <span className="muted mono">#{r.id}</span>
+        </span>
+      </div>
+      <div className="rec-pick">
+        <label className="pick">
+          <input
+            type="radio"
+            name="rec-base"
+            checked={rec.baseId === r.id}
+            onChange={() => rec.selectBase(r.id)}
+            aria-label={`基準にする: ${label}`}
+          />
+          基準
+        </label>
+        <label className="pick">
+          <input
+            type="radio"
+            name="rec-target"
+            checked={rec.targetId === r.id}
+            onChange={() => rec.selectTarget(r.id)}
+            aria-label={`比較先にする: ${label}`}
+          />
+          比較先
+        </label>
+        <Button
+          className="small"
+          onClick={() => void rec.toggleDetail(r.id)}
+          aria-expanded={open}
+          aria-label={`内容: ${label}`}
+        >
+          内容
+        </Button>
+      </div>
+    </li>
+  )
+}
+
+export function RecordingPanel({ active, onPrepareStub }: Props) {
+  const rec = useRecording(active)
+  const [confirming, setConfirming] = useState(false)
+  const { status, records } = rec
+
+  let body
+  if (status.kind === 'idle' || status.kind === 'loading') {
+    body = <p className="muted">読込み中…</p>
+  } else if (status.kind === 'unsupported') {
+    body = (
+      <div className="notice warn">
+        <strong>この対象アプリは呼出しの記録に対応していません</strong>
+        <p>
+          対象アプリの core を新しくする必要があります。「呼出し」と「スタブ」はそのまま使えます。
+        </p>
+      </div>
+    )
+  } else if (status.kind === 'failed') {
+    body = (
+      <>
+        <FailureView failure={status.failure} />
+        <div className="actions bar">
+          <Button onClick={rec.retry}>取り直す</Button>
+        </div>
+      </>
+    )
+  } else {
+    const enabled = status.enabled
+    const list = records ?? []
+    body = (
+      <>
+        <div className="rec-state">
+          <span className={`badge ${enabled ? 'ok' : 'off'}`}>{enabled ? '記録中' : '記録していません'}</span>
+          <Button
+            className={enabled ? undefined : 'primary'}
+            onClick={() => void rec.setEnabled(!enabled)}
+            disabled={rec.busy}
+          >
+            {enabled ? '記録を止める' : '記録を始める'}
+          </Button>
+        </div>
+        <p className="hint">
+          対象アプリへのリクエストごとに、アスペクトの範囲のメソッドだけを記録します。引数と戻り値の要約が、対象アプリのメモリに残ります(新しい100件まで。止めても消えません)。
+        </p>
+        <OpStatus message={rec.msg} />
+
+        <section className="rec-list-section" aria-label="記録の一覧">
+          <div className="card-head">
+            <h2>記録の一覧</h2>
+            <div className="actions">
+              <Button onClick={() => void rec.reloadList()}>再読込み</Button>
+              <Button className="danger" onClick={() => setConfirming(true)} disabled={rec.busy || list.length === 0}>
+                全消去
+              </Button>
+            </div>
+          </div>
+
+          {confirming && (
+            <div className="confirm" role="group" aria-label="全消去の確認">
+              <p>記録 {list.length} 件をすべて消去します。よろしいですか。</p>
+              <div className="actions">
+                <Button
+                  className="danger solid"
+                  disabled={rec.busy}
+                  onClick={() => {
+                    setConfirming(false)
+                    void rec.clearAll()
+                  }}
+                >
+                  すべて消去する
+                </Button>
+                <Button onClick={() => setConfirming(false)}>やめる</Button>
+              </div>
+            </div>
+          )}
+
+          {rec.listFailure && <FailureView failure={rec.listFailure} />}
+          {!rec.listFailure && records === null && <p className="muted">読込み中…</p>}
+          {!rec.listFailure && records !== null && list.length === 0 && (
+            <p className="muted">
+              記録した呼出しがありません。記録を始めて、対象アプリへリクエストを送ってください。
+            </p>
+          )}
+
+          {list.length > 0 && (
+            <>
+              <p className="hint">
+                基準: 成功した1回目を選びます。比較先: 失敗した2回目を選びます。
+              </p>
+              <ul className="rec-list">
+                {list.map((r) => (
+                  <RecordItem key={r.id} r={r} rec={rec} />
+                ))}
+              </ul>
+            </>
+          )}
+
+          <div className="actions bar">
+            <Button className="primary" onClick={() => void rec.compare()} disabled={!rec.canCompare || rec.comparison.kind === 'running'}>
+              比べる
+            </Button>
+            {!rec.canCompare && <span className="muted">基準と比較先に、違う記録を1件ずつ選ぶと比べられます。</span>}
+            {rec.comparison.kind === 'running' && <span className="muted">比べています…</span>}
+          </div>
+        </section>
+
+        <div role="status" aria-live="polite">
+          {rec.comparison.kind === 'failed' && <FailureView failure={rec.comparison.failure} />}
+        </div>
+        {rec.comparison.kind === 'done' && (
+          <ComparisonView
+            comparison={rec.comparison.comparison}
+            onPrepare={(c, m) => onPrepareStub(c, m)}
+            onPrepareRollback={(c, m) => onPrepareStub(c, m, ROLLBACK_SCRIPT)}
+          />
+        )}
+
+        {rec.detail.kind !== 'idle' && (
+          <section className="rec-detail" aria-label="記録の内容">
+            <div className="card-head">
+              <h2>記録の内容</h2>
+              <Button className="small" onClick={() => void rec.toggleDetail(openId(rec.detail)!)}>閉じる</Button>
+            </div>
+            {rec.detail.kind === 'loading' && <p className="muted">読込み中…</p>}
+            {rec.detail.kind === 'failed' && <FailureView failure={rec.detail.failure} />}
+            {rec.detail.kind === 'done' && (
+              <>
+                <p>
+                  <span className="mono wrap">{rec.detail.detail.request}</span>{' '}
+                  <span className={`badge ${rec.detail.detail.status >= 400 ? 'ng' : 'ok'}`}>{rec.detail.detail.status}</span>
+                </p>
+                <RecordCalls detail={rec.detail.detail} onPrepare={(c, m) => onPrepareStub(c, m)} />
+              </>
+            )}
+          </section>
+        )}
+      </>
+    )
+  }
+
+  return (
+    <div className="recording">
+      {body}
+    </div>
+  )
+}

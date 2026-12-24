@@ -1,0 +1,141 @@
+/*
+ * Copyright 2026 agwlvssainokuni
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { kindLabel, shortName, stubTarget } from '../recording'
+import type { Comparison, Difference } from '../types'
+import { Button } from './Button'
+import { SideView } from './RecordCalls'
+
+interface Props {
+  comparison: Comparison
+  onPrepare: (className: string, method: string) => void
+  onPrepareRollback: (className: string, method: string) => void
+}
+
+function PrepareButton({ diff, onPrepare }: { diff: Difference; onPrepare: Props['onPrepare'] }) {
+  const t = stubTarget(diff.base, diff.target)
+  if (!t) return null
+  return (
+    <Button className="small" onClick={() => onPrepare(t.className, t.method)} aria-label={`スタブを用意: ${shortName(t.className, t.method)}`}>
+      スタブを用意
+    </Button>
+  )
+}
+
+function DiffBody({ diff, onPrepare }: { diff: Difference; onPrepare: Props['onPrepare'] }) {
+  return (
+    <>
+      <div className="diff-sides">
+        <SideView title="基準(1回目)" side={diff.base} />
+        <SideView title="比較先(2回目)" side={diff.target} />
+      </div>
+      <div className="actions bar">
+        <PrepareButton diff={diff} onPrepare={onPrepare} />
+      </div>
+    </>
+  )
+}
+
+function DiffTitle({ diff }: { diff: Difference }) {
+  const side = diff.target ?? diff.base
+  return (
+    <>
+      <span className="badge ng">{kindLabel(diff.kind)}</span>{' '}
+      {side?.method && <span className="mono wrap">{shortName(side.className, side.method)}</span>}
+    </>
+  )
+}
+
+/** 比較の結果。候補を最初に示す。記録した呼出しの外で失敗したときは、候補より先に、取消しのスタブを示す。 */
+export function ComparisonView({ comparison, onPrepare, onPrepareRollback }: Props) {
+  const { differences, suggested, outsideCalls, rollbackPoints } = comparison
+  const candidate = suggested !== undefined ? differences[suggested] : undefined
+  const candidateSection = candidate && (
+    <section className="candidate" aria-label="スタブの候補">
+      <h3>スタブの候補</h3>
+      <p className="candidate-title">
+        <DiffTitle diff={candidate} />
+      </p>
+      <DiffBody diff={candidate} onPrepare={onPrepare} />
+      <p className="hint">
+        {outsideCalls
+          ? '採番や時刻の違いのように、原因ではないことが多くあります。'
+          : '最も見込みのある違いです。原因と断定するものではありません。'}
+      </p>
+    </section>
+  )
+  return (
+    <section className="comparison" aria-label="比較の結果">
+      <p className="muted">
+        基準 <span className="mono">#{comparison.base}</span> と比較先 <span className="mono">#{comparison.target}</span> を比べました。
+      </p>
+
+      {!outsideCalls && candidateSection}
+
+      {outsideCalls && (
+        <section className="notice warn" aria-label="記録した呼出しの外での失敗">
+          <strong>記録した呼出しの外で失敗した可能性があります</strong>
+          <p>
+            ステータスは違いますが、呼出しの結果に例外・有無・呼出しの違いがありません。トランザクションの確定時など、記録した呼出しの外で失敗したと考えられます。
+            {rollbackPoints.length > 0
+              ? '次の取消しのスタブを試してください。'
+              : 'トランザクションを始めたメソッドは、記録した呼出しの中にありません。'}
+          </p>
+        </section>
+      )}
+
+      {rollbackPoints.length > 0 && (
+        <section className="rollback" aria-label="更新を取り消す場所">
+          <h3>更新を取り消す場所</h3>
+          <p className="hint">基準の中でトランザクションを始めたメソッドです。ここに更新だけを取り消すスタブを登録すると、同じリクエストを繰り返せます。</p>
+          <ul className="plain">
+            {rollbackPoints.map((p) => (
+              <li key={`${p.className}#${p.method}`}>
+                <span className="mono wrap">{shortName(p.className, p.method)}</span>{' '}
+                <Button
+                  className="small"
+                  onClick={() => onPrepareRollback(p.className, p.method)}
+                  aria-label={`取消しのスタブを用意: ${shortName(p.className, p.method)}`}
+                >
+                  取消しのスタブを用意
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {outsideCalls && candidateSection}
+
+      <h3>違いの一覧(終わった順)</h3>
+      {differences.length === 0 ? (
+        <p className="muted">結果の違いはありません。</p>
+      ) : (
+        <ol className="diffs" aria-label="違いの一覧">
+          {differences.map((d, i) => (
+            <li key={i}>
+              <div className="diff-title">
+                <DiffTitle diff={d} />
+                {i === suggested && <span className="badge ok">候補</span>}
+              </div>
+              <DiffBody diff={d} onPrepare={onPrepare} />
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  )
+}

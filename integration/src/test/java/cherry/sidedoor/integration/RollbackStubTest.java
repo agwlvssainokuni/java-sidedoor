@@ -63,7 +63,7 @@ class RollbackStubTest {
             """;
 
     /** 文書に示した、更新を取り消す書き方。 */
-    private static final String ROLLBACK = CURRENT_STATUS + """
+    static final String ROLLBACK = CURRENT_STATUS + """
             const result = proceed()
             tx.flush()
             tx.setRollbackOnly()

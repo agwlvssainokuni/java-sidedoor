@@ -18,9 +18,11 @@ package cherry.sidedoor.autoconfigure;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.stream.Stream;
 
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.Filter;
 import jakarta.servlet.Servlet;
 
@@ -40,19 +42,24 @@ import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.boot.web.servlet.ServletRegistrationBean;
 import org.springframework.boot.webmvc.autoconfigure.DispatcherServletAutoConfiguration;
 import org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.convert.ConversionService;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.servlet.DispatcherServlet;
 import org.springframework.web.servlet.HandlerMapping;
 
 import cherry.sidedoor.invoke.MethodInvoker;
+import cherry.sidedoor.record.CallRecorder;
 import cherry.sidedoor.stub.StubFileLoader;
 import cherry.sidedoor.stub.StubInterception;
+import cherry.sidedoor.web.RecordingFilter;
 import tools.jackson.databind.ObjectMapper;
 
 @ExtendWith(OutputCaptureExtension.class)
@@ -153,7 +160,7 @@ class SidedoorAutoConfigurationTest {
     }
 
     @Test
-    void APIのパスだけにフィルタを登録する() {
+    void 共有キーを検証するフィルタはAPIのパスだけに登録する() {
         web.run(context -> {
             FilterRegistrationBean<?> registration = context.getBean(FilterRegistrationBean.class);
             assertThat(registration.getUrlPatterns()).containsExactly("/sidedoor/*");
@@ -161,6 +168,35 @@ class SidedoorAutoConfigurationTest {
             assertThat(registration.getOrder()).isLessThan(-100);
             // Filter 型の Bean にすると、すべてのパスに登録されてしまう。
             assertThat(context).doesNotHaveBean(Filter.class);
+        });
+    }
+
+    /** 認証のフィルタなどが返した最終的なステータスを得るため、それらの外側で動かす。 */
+    @Test
+    void 記録のフィルタはすべてのパスにSpringSecurityより前に登録する() {
+        web.run(context -> {
+            FilterRegistrationBean<?> registration = context.getBean("sidedoorRecordingFilter",
+                    FilterRegistrationBean.class);
+            assertThat(registration.getFilter()).isInstanceOf(RecordingFilter.class);
+            assertThat(registration.getUrlPatterns()).as("指定しなければすべてのパス").isEmpty();
+            assertThat(registration.getOrder()).isLessThan(-100);
+            assertThat(registration.determineDispatcherTypes()).containsExactlyInAnyOrder(DispatcherType.REQUEST,
+                    DispatcherType.ASYNC, DispatcherType.ERROR);
+        });
+    }
+
+    /** 横取り点を作れないので、記録は増えないが、API は失敗しない。 */
+    @Test
+    void AspectJがなくても記録のAPIを使える() {
+        web.withClassLoader(new FilteredClassLoader(ProceedingJoinPoint.class)).run(context -> {
+            MockHttpServletRequest request = new MockHttpServletRequest("PUT", "/sidedoor/v1/recording");
+            request.setPathInfo("/v1/recording");
+            request.setContentType("application/json");
+            request.setContent("{\"enabled\": true}".getBytes(StandardCharsets.UTF_8));
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            context.getBean("sidedoorServlet", ServletRegistrationBean.class).getServlet().service(request, response);
+            assertThat(response.getContentAsString()).isEqualTo("{\"enabled\":true}");
+            assertThat(context.getBean(CallRecorder.class).isEnabled()).isTrue();
         });
     }
 

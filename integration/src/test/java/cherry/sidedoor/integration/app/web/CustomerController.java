@@ -38,4 +38,9 @@ public class CustomerController {
     public Registration register(@PathVariable String name) {
         return customerService.register(name);
     }
+
+    @PostMapping("/jdbc")
+    public int registerByJdbc(@PathVariable String name) {
+        return customerService.registerByJdbc(name);
+    }
 }

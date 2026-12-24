@@ -70,6 +70,14 @@ public class OrderService {
         return lines.size();
     }
 
+    /** 最初の注文だけを受け付ける。注文を持つ顧客なら失敗する。 */
+    public int placeFirst(String customerName, List<Line> lines) {
+        if (!orders.findByCustomerNameOrderById(customerName).isEmpty()) {
+            throw new IllegalStateException("注文済みです: " + customerName);
+        }
+        return place(customerName, lines);
+    }
+
     @Transactional(readOnly = true)
     public List<OrderSummary> list(String customerName) {
         return orders.findByCustomerNameOrderById(customerName).stream().map(OrderSummary::of).toList();
