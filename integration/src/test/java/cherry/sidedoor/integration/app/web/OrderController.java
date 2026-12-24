@@ -48,4 +48,9 @@ public class OrderController {
     public int place(@PathVariable String name, @RequestBody List<Line> lines) {
         return orderService.place(name, lines);
     }
+
+    @PostMapping("/first")
+    public int placeFirst(@PathVariable String name, @RequestBody List<Line> lines) {
+        return orderService.placeFirst(name, lines);
+    }
 }

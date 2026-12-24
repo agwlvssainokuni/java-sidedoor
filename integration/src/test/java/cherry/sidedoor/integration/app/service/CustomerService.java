@@ -23,6 +23,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import cherry.sidedoor.integration.app.domain.Customer;
+import cherry.sidedoor.integration.app.domain.CustomerJdbcRepository;
 import cherry.sidedoor.integration.app.domain.CustomerRepository;
 
 @Service
@@ -34,13 +35,21 @@ public class CustomerService {
 
     private final CustomerRepository customers;
 
-    public CustomerService(CustomerRepository customers) {
+    private final CustomerJdbcRepository customerJdbc;
+
+    public CustomerService(CustomerRepository customers, CustomerJdbcRepository customerJdbc) {
         this.customers = customers;
+        this.customerJdbc = customerJdbc;
     }
 
     /** 顧客を登録する。同じ名前の顧客がいれば、一意制約の違反で失敗する。 */
     public Registration register(String name) {
         Customer customer = customers.save(new Customer(name, LocalDate.now(ZoneId.systemDefault())));
         return new Registration(customer.getId(), customer.getName());
+    }
+
+    /** 顧客を JDBC で登録する。同じ名前の顧客がいれば、トランザクションの確定を待たず、その場で失敗する。 */
+    public int registerByJdbc(String name) {
+        return customerJdbc.insert(name, LocalDate.now(ZoneId.systemDefault()));
     }
 }
