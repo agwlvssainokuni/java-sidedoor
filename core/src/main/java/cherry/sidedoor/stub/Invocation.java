@@ -75,9 +75,10 @@ record Invocation(Method method, Class<?> targetClass, @Nullable Class<?> proxyC
         return type.isAssignableFrom(targetClass) || (proxyClass != null && type.isAssignableFrom(proxyClass));
     }
 
-    /** 対象がさらに JDK プロキシのときは、総称型の情報を持つ、登録時のメソッドの宣言を使う。 */
+    /** 対象が JDK プロキシやラムダ式のときは、総称型の情報を持つ、登録時のメソッドの宣言を使う。 */
     MethodParameter returnType(Stub stub) {
-        Method declared = Proxy.isProxyClass(method.getDeclaringClass()) ? stub.method() : method;
+        Class<?> declaring = method.getDeclaringClass();
+        Method declared = Proxy.isProxyClass(declaring) || declaring.isHidden() ? stub.method() : method;
         return new MethodParameter(declared, -1).withContainingClass(targetClass);
     }
 }
