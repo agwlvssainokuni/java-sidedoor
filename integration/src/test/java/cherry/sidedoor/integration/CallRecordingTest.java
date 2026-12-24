@@ -35,12 +35,18 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import cherry.sidedoor.integration.ApiClient.Response;
 import cherry.sidedoor.integration.app.domain.CustomerJdbcRepository;
 import cherry.sidedoor.integration.app.domain.CustomerRepository;
 import cherry.sidedoor.integration.app.domain.PurchaseOrderRepository;
 import cherry.sidedoor.integration.app.service.CustomerService;
+import cherry.sidedoor.record.CallRecord;
+import cherry.sidedoor.record.CallRecorder;
+import cherry.sidedoor.record.CallRecording;
+import cherry.sidedoor.record.CallTarget;
+import cherry.sidedoor.record.RequestRecording;
 import jakarta.persistence.EntityManagerFactory;
 import tools.jackson.databind.JsonNode;
 
@@ -243,5 +249,27 @@ class CallRecordingTest {
             assertThat(kinds(comparison)).containsExactly("EXCEPTION");
             assertTarget(suggested(comparison), CustomerService.class, "register(java.lang.String)");
         }
+    }
+
+    /** トランザクションの名前は引数型を含まないので、オーバーロードしたメソッドでは同じになる。 */
+    @Test
+    void 同じ名前のトランザクションの中の呼出しは始めたものとみなさない() {
+        CallRecorder recorder = new CallRecorder();
+        RequestRecording recording = recorder.start("POST /");
+        TransactionSynchronizationManager.setCurrentTransactionName("a.Service.register");
+        try {
+            CallRecording outer = recording.start(new CallTarget("a.Service", "register(int)"), "a.Service.register",
+                    false, false, new Object[0]);
+            recording.start(new CallTarget("a.Service", "register(long)"), "a.Service.register", false, false,
+                    new Object[0]).returned(1);
+            recording.start(new CallTarget("a.Service", "find()"), "a.Service.find", false, false, new Object[0])
+                    .returned(1);
+            outer.returned(1);
+        } finally {
+            TransactionSynchronizationManager.setCurrentTransactionName(null);
+        }
+        recorder.finish(recording, 200);
+        assertThat(recorder.records().getFirst().calls()).extracting(CallRecord::startsTransaction)
+                .containsExactly(true, false, false);
     }
 }
