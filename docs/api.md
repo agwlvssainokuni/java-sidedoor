@@ -240,7 +240,7 @@
 
 ```json
 { "className": "a.b.CustomerRepository", "method": "findByName(java.lang.String)",
-  "script": "// 記録 #12 の findByName(String) と同じ結果を返す\n// 注意: orders は含めていません(PersistentBag)\n({id: 1, name: \"bob\"})",
+  "script": "// 記録 #12 の findByName(String) と同じ結果にする\n// 注意: orders は含めていません(PersistentBag)\n({id: 1, name: \"bob\"})",
   "notes": [ "orders は含めていません(PersistentBag)" ] }
 ```
 

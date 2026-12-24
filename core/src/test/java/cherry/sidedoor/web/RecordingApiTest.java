@@ -153,6 +153,20 @@ class RecordingApiTest {
     }
 
     @Test
+    void 記録した呼出しと同じ結果になるスクリプトを返す() {
+        long id = recorded("/items/1").get("id").longValue();
+        Response response = client.get("/record-script?id=" + id + "&call=1");
+        assertThat(response.status()).as(response.body()).isEqualTo(200);
+        assertThat(response.body()).isEqualTo("{\"className\":\"" + ITEMS + "\",\"method\":\"find(int)\","
+                + "\"script\":\"// 記録 #" + id + " の find(int) と同じ結果にする\\n\\\"item1\\\"\",\"notes\":[]}");
+        assertThat(client.get("/stubs").body()).isEqualTo("{\"stubs\":[]}");
+
+        assertError(client.get("/record-script?id=" + id + "&call=2"), 404, "RECORD_NOT_FOUND");
+        assertError(client.get("/record-script?id=" + (id + 1) + "&call=0"), 404, "RECORD_NOT_FOUND");
+        assertError(client.get("/record-script?id=" + id), 400, "INVALID_REQUEST");
+    }
+
+    @Test
     void 戻り値がなければresultを省きスタブが動けばstubbedを付ける() {
         client.put(query("/stub", "className", SERVICE, "method", "nothing()"), "{\"script\": \"1\"}");
         JsonNode call = recorded("/void").at("/calls/0");
