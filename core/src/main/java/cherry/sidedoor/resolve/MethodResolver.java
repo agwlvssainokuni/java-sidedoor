@@ -19,7 +19,6 @@ package cherry.sidedoor.resolve;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -29,7 +28,6 @@ import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 
 import org.jspecify.annotations.Nullable;
-import org.springframework.core.ResolvableType;
 
 import cherry.sidedoor.ErrorCode;
 import cherry.sidedoor.SidedoorException;
@@ -71,7 +69,7 @@ public final class MethodResolver {
                 }
                 if (method.isBridge()) {
                     // 呼び先と引数型が同じ bridge は、public でないクラスのメソッドの公開か、戻り値の型の違いを埋めるもの。
-                    if (!hasSameParameterTypes(method, MethodSelection.bridged(method, declaring))) {
+                    if (!MethodSelection.hasSameParameterTypes(method, MethodSelection.bridged(method, declaring))) {
                         declared.add(method);
                     }
                     continue;
@@ -81,10 +79,10 @@ public final class MethodResolver {
                 }
                 declared.add(method);
                 if (!isOverridden(method, type, nearer)) {
-                    // オーバーライドの関係がないのに同じ表記になるのは、別のパッケージの、公開していないメソッドがあるとき。
-                    // Java のコードから見えるほうを優先する。
-                    candidates.merge(erasedSignature(method), method,
-                            (near, far) -> Modifier.isPublic(far.getModifiers()) ? far : near);
+                    // オーバーライドの関係がないのに同じ表記になるのは、主に、別のパッケージの公開していないメソッドがあるとき。
+                    // クラスから見えるほうを優先し、どちらも同じなら近いほうにする。
+                    candidates.merge(erasedSignature(method), method, (near, far) -> Modifier
+                            .isPublic(far.getModifiers()) && !MethodSelection.isVisible(near, type) ? far : near);
                 }
             }
             declared.forEach(method -> nearer.computeIfAbsent(erasedSignature(method), key -> new ArrayList<>())
@@ -96,22 +94,21 @@ public final class MethodResolver {
     private static boolean isOverridden(Method method, Class<?> type, Map<Signature, List<Method>> nearer) {
         // bridge が生成されない場合に備えて、実際の型でも調べる。bridge と実際の型が同じメソッドは、その呼び先である。
         return nearer.getOrDefault(erasedSignature(method), List.of()).stream()
-                .anyMatch(each -> overrides(each, method))
+                .anyMatch(each -> overrides(each, method, type))
                 || nearer.getOrDefault(resolvedSignature(method, type), List.of()).stream()
-                        .anyMatch(each -> !each.isBridge() && overrides(each, method));
+                        .anyMatch(each -> !each.isBridge() && overrides(each, method, type));
     }
 
-    /** 引数型が同じ、より近い型のメソッドが、オーバーライドしている(静的メソッドなら、隠している)か。 */
-    private static boolean overrides(Method nearer, Method method) {
+    /**
+     * 引数型が同じ、より近い型のメソッドが、オーバーライドしている(静的メソッドなら、隠している)か。クラスから見えない親の
+     * メソッドは、インタフェースのメソッドをオーバーライドしない。
+     */
+    private static boolean overrides(Method nearer, Method method, Class<?> type) {
         int modifiers = method.getModifiers();
-        if (Modifier.isPublic(modifiers)) {
-            return Modifier.isPublic(nearer.getModifiers());
+        if (Modifier.isPublic(modifiers) || Modifier.isProtected(modifiers)) {
+            return MethodSelection.isVisible(nearer, type);
         }
-        return Modifier.isProtected(modifiers) || MethodSelection.isSamePackage(method, nearer.getDeclaringClass());
-    }
-
-    private static boolean hasSameParameterTypes(Method a, Method b) {
-        return Arrays.equals(a.getParameterTypes(), b.getParameterTypes());
+        return MethodSelection.isSamePackage(method, nearer.getDeclaringClass());
     }
 
     /** 指定に合うメソッドを1つに決める。 */
@@ -169,17 +166,6 @@ public final class MethodResolver {
 
     /** 総称型の引数を、指定されたクラスでの具体的な型にしたもの。 */
     private static Signature resolvedSignature(Method method, Class<?> type) {
-        return new Signature(method.getName(), resolvedParameterTypes(method, type));
-    }
-
-    /** 引数型を、指定されたクラスで型変数を解決した型にしたもの。解決できない引数は消去した型のままとする。 */
-    static List<Class<?>> resolvedParameterTypes(Method method, Class<?> type) {
-        Class<?>[] erased = method.getParameterTypes();
-        List<Class<?>> resolved = new ArrayList<>();
-        for (int i = 0; i < erased.length; i++) {
-            Class<?> resolvedType = ResolvableType.forMethodParameter(method, i, type).resolve();
-            resolved.add(resolvedType == null ? erased[i] : resolvedType);
-        }
-        return resolved;
+        return new Signature(method.getName(), MethodSelection.resolvedParameterTypes(method, type));
     }
 }

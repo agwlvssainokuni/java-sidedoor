@@ -46,7 +46,7 @@ public final class MethodNotation {
      * @return 解決した引数型が、消去した型と同じなら null
      */
     public static @Nullable String actual(Method method, Class<?> type) {
-        List<Class<?>> resolved = MethodResolver.resolvedParameterTypes(method, type);
+        List<Class<?>> resolved = MethodSelection.resolvedParameterTypes(method, type);
         return resolved.equals(List.of(method.getParameterTypes())) ? null
                 : format(method.getName(), resolved.stream(), Class::getSimpleName);
     }

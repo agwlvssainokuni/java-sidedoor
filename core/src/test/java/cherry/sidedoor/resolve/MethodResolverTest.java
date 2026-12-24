@@ -369,6 +369,9 @@ class MethodResolverTest {
         @Override
         public void pick(String value) {
         }
+
+        void tag(List<MissingTag> tags) {
+        }
     }
 
     /** {@link TaggedPicker} は読み込めるが、{@link MissingTag} は見つからないクラスローダー。 */
@@ -496,7 +499,8 @@ class MethodResolverTest {
     void 型引数のクラスがクラスパスになくても候補を挙げる() throws Exception {
         Class<?> type = new MissingTagClassLoader().loadClass(TaggedPicker.class.getName());
         assertThatExceptionOfType(TypeNotPresentException.class).isThrownBy(type::getGenericInterfaces);
-        assertThat(candidates(type)).containsExactly("pick(java.lang.String)");
+        assertThat(candidates(type)).containsExactly("pick(java.lang.String)", "tag(java.util.List)");
+        assertThat(actual(type, "tag")).isNull();
     }
 
     @Test

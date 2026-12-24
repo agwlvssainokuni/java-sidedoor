@@ -16,9 +16,12 @@
 
 package cherry.sidedoor.resolve;
 
+import java.lang.reflect.MalformedParameterizedTypeException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -26,6 +29,7 @@ import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import org.springframework.core.BridgeMethodResolver;
 import org.springframework.core.MethodClassKey;
+import org.springframework.core.ResolvableType;
 import org.springframework.util.ClassUtils;
 import org.springframework.util.ConcurrentReferenceHashMap;
 
@@ -68,29 +72,63 @@ public final class MethodSelection {
     private static @Nullable Method findBridged(Method bridge, Class<?> type) {
         List<Method> members = TypeHierarchy.of(type).stream()
                 .flatMap(each -> Stream.of(each.getDeclaredMethods()))
-                .filter(each -> !each.isSynthetic() && each.getName().equals(bridge.getName())
-                        && each.getParameterCount() == bridge.getParameterCount() && isMember(each, type))
+                .filter(each -> !each.isBridge() && !each.isSynthetic() && each.getName().equals(bridge.getName())
+                        && each.getParameterCount() == bridge.getParameterCount()
+                        && !Modifier.isStatic(each.getModifiers()) && isVisible(each, type))
                 .toList();
         List<Class<?>> parameterTypes = List.of(bridge.getParameterTypes());
         try {
             return members.stream().filter(each -> List.of(each.getParameterTypes()).equals(parameterTypes)).findFirst()
-                    .map(overridden -> MethodResolver.resolvedParameterTypes(overridden, type))
+                    .map(overridden -> resolveParameterTypes(overridden, type))
                     .flatMap(actual -> members.stream()
-                            .filter(each -> MethodResolver.resolvedParameterTypes(each, type).equals(actual)).findFirst())
-                    // 本体のないインタフェースのメソッドは、呼び先ではない。Java 以外のコンパイラが作った bridge である。
-                    .filter(each -> !each.getDeclaringClass().isInterface() || each.isDefault())
+                            .filter(each -> resolveParameterTypes(each, type).equals(actual)).findFirst())
+                    .filter(each -> each.getReturnType() != bridge.getReturnType()
+                            || !hasSameParameterTypes(each, bridge) || isExposing(bridge, each))
                     .orElse(null);
-        } catch (LinkageError | TypeNotPresentException e) {
-            // 型引数のクラスがクラスパスにないと、型変数を解決できない。
+        } catch (LinkageError | TypeNotPresentException | MalformedParameterizedTypeException e) {
             return null;
         }
     }
 
-    /** クラスから見えるインスタンスメソッドか。別のパッケージの、公開していないメソッドは見えない。 */
-    public static boolean isMember(Method method, Class<?> type) {
+    /**
+     * 引数型も戻り値の型も同じメソッドを呼ぶための bridge か。Java では、public でないクラスのメソッドを、public なクラスで公開する
+     * ときにだけできる。ほかは、Kotlin などのコンパイラが、オーバーライドした別のメソッドを呼ぶために作ったものである。
+     */
+    private static boolean isExposing(Method bridge, Method method) {
+        return Modifier.isPublic(bridge.getDeclaringClass().getModifiers())
+                && !Modifier.isPublic(method.getDeclaringClass().getModifiers())
+                && !Modifier.isAbstract(method.getModifiers());
+    }
+
+    static boolean hasSameParameterTypes(Method a, Method b) {
+        return Arrays.equals(a.getParameterTypes(), b.getParameterTypes());
+    }
+
+    /** 引数型を、指定されたクラスで型変数を解決した型にしたもの。解決できない引数は、消去した型のままとする。 */
+    static List<Class<?>> resolvedParameterTypes(Method method, Class<?> type) {
+        try {
+            return resolveParameterTypes(method, type);
+        } catch (LinkageError | TypeNotPresentException | MalformedParameterizedTypeException e) {
+            // 型引数のクラスがクラスパスにないときなど。
+            return List.of(method.getParameterTypes());
+        }
+    }
+
+    private static List<Class<?>> resolveParameterTypes(Method method, Class<?> type) {
+        Class<?>[] erased = method.getParameterTypes();
+        List<Class<?>> resolved = new ArrayList<>();
+        for (int i = 0; i < erased.length; i++) {
+            Class<?> resolvedType = ResolvableType.forMethodParameter(method, i, type).resolve();
+            resolved.add(resolvedType == null ? erased[i] : resolvedType);
+        }
+        return resolved;
+    }
+
+    /** クラスで宣言しているか、継承して見えるメソッドか。別のパッケージの、公開していないメソッドは見えない。 */
+    public static boolean isVisible(Method method, Class<?> type) {
         int modifiers = method.getModifiers();
-        return !Modifier.isPrivate(modifiers) && !Modifier.isStatic(modifiers)
-                && (Modifier.isPublic(modifiers) || Modifier.isProtected(modifiers) || isSamePackage(method, type));
+        return Modifier.isPublic(modifiers) || Modifier.isProtected(modifiers) || method.getDeclaringClass() == type
+                || (!Modifier.isPrivate(modifiers) && isSamePackage(method, type));
     }
 
     static boolean isSamePackage(Method method, Class<?> type) {
