@@ -111,6 +111,14 @@ class CallRecordingTest {
             return response.json();
         }
 
+        /** 記録した呼出しと同じ結果になるスクリプトを作る。登録はしない。 */
+        JsonNode recordScript(JsonNode record, JsonNode call) {
+            Response response = client.get("/sidedoor/v1/record-script?id=" + record.get("id").longValue() + "&call="
+                    + call.get("index").intValue());
+            assertThat(response.status()).as(response.body()).isEqualTo(200);
+            return response.json();
+        }
+
         static List<String> kinds(JsonNode comparison) {
             return comparison.get("differences").valueStream().map(each -> each.get("kind").stringValue()).toList();
         }
@@ -221,6 +229,56 @@ class CallRecordingTest {
                     "Optional\\[Customer\\{id=\\d+, name=\"alice\", since=2026-01-02, orders=PersistentBag}]");
             assertThat(calls(records.getFirst()).get(1).get("result").stringValue())
                     .contains("customer=Customer(プロキシ), product=Product(プロキシ), quantity=3}, PurchaseOrder{");
+        }
+
+        @Test
+        void 記録からスクリプトを作りそのまま登録すると同じ要求が何度でも成功する() {
+            JsonNode comparison = compareTwice("/api/customers/bob/orders/first", LINES);
+            JsonNode script = recordScript(records(2).getLast(), suggested(comparison));
+            assertThat(script.get("className").stringValue()).isEqualTo(PurchaseOrderRepository.class.getName());
+            assertThat(script.get("method").stringValue()).isEqualTo("findByCustomerNameOrderById(java.lang.String)");
+            assertThat(script.get("notes")).isEmpty();
+            assertThat(script.get("script").stringValue()).matches("(?s)// 記録 #\\d+ の .*\\n\\[]");
+
+            putStub(script, script.get("script").stringValue());
+            for (int i = 0; i < 3; i++) {
+                assertThat(user.send("POST", "/api/customers/bob/orders/first", LINES).body()).isEqualTo("1");
+            }
+        }
+
+        @Test
+        void エンティティの記録から作ったスクリプトは遅延読込みの関連を含まずSQLも増えない(@Autowired EntityManagerFactory factory) {
+            assertThat(user.send("POST", "/api/customers/alice/orders", "[]").status()).isEqualTo(200);
+            JsonNode record = records(1).getFirst();
+            JsonNode find = calls(record).get(1);
+            assertTarget(find, CustomerRepository.class, "findByName(java.lang.String)");
+
+            Statistics statistics = factory.unwrap(SessionFactory.class).getStatistics();
+            statistics.clear();
+            JsonNode script = recordScript(record, find);
+            assertThat(statistics.getPrepareStatementCount()).isZero();
+            assertThat(script.get("notes").valueStream().map(JsonNode::stringValue))
+                    .containsExactly("orders は含めていません(PersistentBag)");
+            assertThat(script.get("script").stringValue()).matches("(?s)// 記録 #\\d+ の findByName\\(String\\) と同じ結果にする\\n"
+                    + "// 注意: orders は含めていません\\(PersistentBag\\)\\n"
+                    + "\\(\\{id: \\d+, name: \"alice\", since: \"2026-01-02\"}\\)");
+
+            putStub(script, script.get("script").stringValue());
+            assertThat(user.send("POST", "/api/customers/alice/orders", "[]").status()).isEqualTo(200);
+        }
+
+        @Test
+        void 例外の記録から作ったスクリプトは初めての名前でも同じ型の例外になる() {
+            JsonNode comparison = compareTwice("/api/customers/bob/jdbc", null);
+            JsonNode script = recordScript(records(2).getFirst(), comparison.at("/differences/0/target"));
+            assertThat(script.get("notes")).isEmpty();
+            assertThat(script.get("script").stringValue()).matches("(?s)// 記録 #\\d+ の insert\\(String,LocalDate\\) と同じ結果にする\\n"
+                    + "throw new \\(Java\\.type\\(\"org\\.springframework\\.dao\\.DuplicateKeyException\"\\)\\)\\(\".*\"\\)");
+
+            putStub(script, script.get("script").stringValue());
+            assertThat(user.send("POST", "/api/customers/newname/jdbc", null).status()).isEqualTo(500);
+            JsonNode exception = records(3).getFirst().get("exception");
+            assertThat(exception.get("type").stringValue()).isEqualTo(DuplicateKeyException.class.getName());
         }
 
         /** 顧客の注文に触れない要求と、注文の顧客と商品に触れない要求の、結果と SQL の数。 */
