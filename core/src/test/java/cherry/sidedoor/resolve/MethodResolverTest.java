@@ -213,6 +213,48 @@ class MethodResolverTest {
     interface LongSame extends PlainSame<Long>, NumberSame<Long> {
     }
 
+    static class Echo<T> {
+
+        public T echo(T value) {
+            return value;
+        }
+    }
+
+    interface StringEcho {
+
+        String echo(String value);
+    }
+
+    /** コンパイラは、{@link Echo#echo} を呼ぶだけの {@code echo(String)} を、このクラスに作る。 */
+    static class ExposedEcho extends Echo<String> implements StringEcho {
+    }
+
+    static class OverloadedEcho extends Echo<String> implements StringEcho {
+
+        public String echo(Integer value) {
+            return "";
+        }
+    }
+
+    static class OverridingEcho<T> extends Echo<T> {
+
+        @Override
+        public T echo(T value) {
+            return value;
+        }
+    }
+
+    static class ExposedOverridingEcho extends OverridingEcho<String> implements StringEcho {
+    }
+
+    static class ChildOfExposedEcho extends ExposedEcho {
+
+        @Override
+        public String echo(String value) {
+            return value;
+        }
+    }
+
     private static List<String> candidates(Class<?> type) {
         return MethodResolver.candidates(type).stream().map(MethodNotation::canonical).toList();
     }
@@ -256,6 +298,23 @@ class MethodResolverTest {
                 .containsExactly("find(java.lang.String)", "inherited()", "save(java.lang.Object[])");
         assertThat(candidates(StringChild.class))
                 .containsExactly("accept(java.lang.Integer)", "accept(java.lang.Object)");
+    }
+
+    /** インタフェースの {@code echo(String)} は、動くのが同じメソッドなので、別に挙げない。 */
+    @Test
+    void 継承した総称型のメソッドを総称型でないインタフェースで公開しても候補になる() {
+        assertThat(candidates(ExposedEcho.class)).containsExactly("echo(java.lang.Object)");
+        assertThat(candidates(OverloadedEcho.class))
+                .containsExactly("echo(java.lang.Integer)", "echo(java.lang.Object)");
+        assertThat(candidates(ChildOfExposedEcho.class)).containsExactly("echo(java.lang.String)");
+
+        for (String specification : List.of("echo", "echo(Object)", "echo(String)")) {
+            assertThat(MethodResolver.resolve(ExposedEcho.class, specification).getDeclaringClass())
+                    .isEqualTo(Echo.class);
+            assertThat(MethodResolver.resolve(ExposedOverridingEcho.class, specification).getDeclaringClass())
+                    .isEqualTo(OverridingEcho.class);
+        }
+        assertThat(actual(ExposedEcho.class, "echo")).isEqualTo("echo(String)");
     }
 
     @Test

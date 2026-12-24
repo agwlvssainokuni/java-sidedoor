@@ -61,6 +61,7 @@ public final class MethodResolver {
     public static List<Method> candidates(Class<?> type) {
         List<Method> candidates = new ArrayList<>();
         Set<Signature> overridden = new HashSet<>();
+        Set<Method> bridged = new HashSet<>();
         for (Class<?> declaring : TypeHierarchy.of(type)) {
             if (declaring == Object.class) {
                 continue;
@@ -72,8 +73,11 @@ public final class MethodResolver {
                 }
                 Signature signature = erasedSignature(method);
                 if (method.isBridge()) {
-                    if (overridesDifferentSignature(method)) {
+                    Method target = BridgeMethodResolver.findBridgedMethod(method);
+                    // public でないクラスのメソッドを公開するための bridge は、引数型が呼び先と同じである。
+                    if (!Arrays.equals(target.getParameterTypes(), method.getParameterTypes())) {
                         declared.add(signature);
+                        bridged.add(target);
                     }
                     continue;
                 }
@@ -81,7 +85,9 @@ public final class MethodResolver {
                     continue;
                 }
                 declared.add(signature);
-                if (!overridden.contains(signature) && !overridden.contains(resolvedSignature(method, type))) {
+                // bridge の呼び先は、その bridge と実際の引数型が同じでも、オーバーライドされていない。
+                if (!overridden.contains(signature)
+                        && (bridged.contains(method) || !overridden.contains(resolvedSignature(method, type)))) {
                     candidates.add(method);
                 }
             }
@@ -138,15 +144,6 @@ public final class MethodResolver {
         int modifiers = method.getModifiers();
         return !Modifier.isPrivate(modifiers)
                 && !(Modifier.isStatic(modifiers) && method.getDeclaringClass().isInterface());
-    }
-
-    /**
-     * 総称型の親のメソッドをオーバーライドしたために生成された bridge か。その場合、親のメソッドはオーバーライド済みである。
-     * public でないクラスのメソッドを公開するための bridge は、引数型が元のメソッドと同じなので区別できる。
-     */
-    private static boolean overridesDifferentSignature(Method bridge) {
-        Method bridged = BridgeMethodResolver.findBridgedMethod(bridge);
-        return !Arrays.equals(bridged.getParameterTypes(), bridge.getParameterTypes());
     }
 
     private static Signature erasedSignature(Method method) {
