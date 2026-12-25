@@ -37,15 +37,15 @@ interface Props {
 /** 記録から作ったスクリプトを入れたあとに、スタブのタブへ示す文言。notes はスクリプトの先頭のコメントにもあるので、並べない。 */
 function scriptMessage(s: RecordScript, notes: string[], conditional: boolean | undefined): OpMessage {
   // 引数のないメソッドは、形を分ける意味がないので触れない。
-  const hasArgs = !s.method.endsWith('()')
+  const always = conditional === false && !s.method.endsWith('()')
   const shape =
     conditional === true
       ? '記録と同じ引数のときだけこの結果を返し、ほかの引数では元の処理を行います。'
-      : conditional === false && hasArgs
-        ? '引数によらず、いつもこの結果を返します。'
+      : always
+        ? '引数によらず、いつもこの結果を返すので、ほかの処理でも、元の処理を行わなくなります。'
         : ''
   return notes.length === 0
-    ? { kind: 'ok', text: `記録と同じ結果になることを確かめたスクリプトを入れました。${shape}「登録」を押すと効きます。` }
+    ? { kind: always ? 'warn' : 'ok', text: `記録と同じ結果になることを確かめたスクリプトを入れました。${shape}「登録」を押すと効きます。` }
     : { kind: 'warn', text: `作ったスクリプトには注意があります。${shape}先頭のコメントを確かめ、必要なら直してから登録してください。` }
 }
 
