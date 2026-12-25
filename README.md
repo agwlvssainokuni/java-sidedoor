@@ -44,32 +44,28 @@ sidedoor stub remove demo/stub-samples       # 解除する
 
 ### スタブを当てる場所を変えてみる
 
-`demo` には、複数のサービスを順に呼び出す注文のシナリオもあります([呼出しの階層](docs/architecture.md#62-注文のシナリオ))。同じ注文を2回送ると、2回目は失敗します。
+`demo` には、複数のサービスを順に呼び出す注文のシナリオもあります([呼出しの階層](docs/architecture.md#62-注文のシナリオ))。<http://localhost:8080/> に注文と出荷を送る画面があるので、Web コンソールと並べて開いてください。
+
+同じ注文を2回送ると、2回目は失敗します。原因は在庫不足、二重決済、注文番号の重複の3つで、1つ解消すると次が現れます。
+
+1. Web コンソールの「記録」のタブで、記録を始める。
+2. 注文の画面で「注文する」を2回押す。成功と失敗が、比べる組として選ばれる。
+3. Web コンソールで「比べる」を押し、候補の「基準と同じ結果のスタブを用意」から登録する。
+4. 注文の画面でもう一度「注文する」を押し、次の原因で 3 に戻る。3つ解消すると成功する。
+
+出荷も同じです。「出荷する」を2回押すと、2回目は失敗します。例外を投げるのは `ShipmentService.ship` ですが、候補には、原因になった末端の `OrderRepository.findByOrderNo` が出ます。
+
+当てる場所を変えた例を `demo/shop-stubs` に用意してあります。入れ替えて、記録の違いを見比べてください。どの例でも、同じ注文を何度でも送れます。
 
 ```bash
-order() {
-  curl -i -X POST http://localhost:8080/api/orders -H 'Content-Type: application/json' \
-    -d "{\"orderNo\": \"$1\", \"customerId\": \"C001\", \"productCode\": \"$2\", \"quantity\": 1}"
-}
-order A-001 P001   # 201
-order A-001 P001   # 409(在庫不足)
+sidedoor stub clear && sidedoor stub put demo/shop-stubs/leaf       # 末端に当てる。サービスのコードはすべて通る
+sidedoor stub clear && sidedoor stub put demo/shop-stubs/service    # 途中のサービスに当てる。在庫も決済も動かさない
+sidedoor stub clear && sidedoor stub put demo/shop-stubs/rollback   # 本物を動かして、データベースの更新だけを取り消す
 ```
 
-原因は在庫不足、二重決済、注文番号の重複の3つで、1つ解消すると次が現れます。Web コンソールで、次のように追えます。
+`rollback` は、まだ送っていない注文番号で試してください。成功しても、注文は一覧に増えません。
 
-1. 「記録」のタブで記録を始め、上の2回を送る。成功と失敗が、比べる組として選ばれている。
-2. 「比べる」を押し、候補の「基準と同じ結果のスタブを用意」から登録する。
-3. 同じ注文をもう一度送り、次の原因で 1 に戻る。3つ解消すると 201 になる。
-
-当てる場所を変えた例を `demo/shop-stubs` に用意してあります。入れ替えて、記録の違いを見比べてください。
-
-```bash
-sidedoor stub clear && sidedoor stub put demo/shop-stubs/leaf       # 末端だけを差し替える
-sidedoor stub clear && sidedoor stub put demo/shop-stubs/service    # 途中のサービスごと差し替える
-sidedoor stub clear && sidedoor stub put demo/shop-stubs/rollback   # 本物を動かして、更新だけを取り消す
-```
-
-`rollback` は、まだ送っていない注文番号(例 `order A-100 P002`)で試してください。何度送っても 201 で、データベースは変わりません。データは、demo を起動し直すと初期の状態に戻ります。
+データは、注文の画面の「初期の状態に戻す」か、demo の再起動で元に戻ります。スタブと記録は、画面からは消えません(Web コンソールの「全解除」「全消去」で消します)。
 
 ## ライセンスヘッダ
 
@@ -178,6 +174,8 @@ stub-samples/
 | `sidedoor.console.backend-url` | webconsole | 対象アプリの URL |
 
 共有キーを設定しない場合、対象アプリに接続できる人はだれでも操作できます。信頼できるネットワークだけで使ってください。
+
+Web コンソールと `demo` は、既定では起動したマシンからだけ接続できます(`127.0.0.1` で待ち受けます)。ほかのマシンから使うときは、`--server.address=0.0.0.0` か環境変数 `SERVER_ADDRESS=0.0.0.0` を付けて起動し、共有キーと Basic 認証の利用者を必ず設定してください。自分のアプリの待受けは、そのアプリの設定のままです。
 
 ## 文書
 
