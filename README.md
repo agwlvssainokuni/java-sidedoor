@@ -42,6 +42,35 @@ curl 'http://localhost:8080/api/sample/stubbed1/int?p1=1030&p2=204'   # 1234 で
 sidedoor stub remove demo/stub-samples       # 解除する
 ```
 
+### スタブを当てる場所を変えてみる
+
+`demo` には、複数のサービスを順に呼び出す注文のシナリオもあります([呼出しの階層](docs/architecture.md#62-注文のシナリオ))。同じ注文を2回送ると、2回目は失敗します。
+
+```bash
+order() {
+  curl -i -X POST http://localhost:8080/api/orders -H 'Content-Type: application/json' \
+    -d "{\"orderNo\": \"$1\", \"customerId\": \"C001\", \"productCode\": \"$2\", \"quantity\": 1}"
+}
+order A-001 P001   # 201
+order A-001 P001   # 409(在庫不足)
+```
+
+原因は在庫不足、二重決済、注文番号の重複の3つで、1つ解消すると次が現れます。Web コンソールで、次のように追えます。
+
+1. 「記録」のタブで記録を始め、上の2回を送る。成功と失敗が、比べる組として選ばれている。
+2. 「比べる」を押し、候補の「基準と同じ結果のスタブを用意」から登録する。
+3. 同じ注文をもう一度送り、次の原因で 1 に戻る。3つ解消すると 201 になる。
+
+当てる場所を変えた例を `demo/shop-stubs` に用意してあります。入れ替えて、記録の違いを見比べてください。
+
+```bash
+sidedoor stub clear && sidedoor stub put demo/shop-stubs/leaf       # 末端だけを差し替える
+sidedoor stub clear && sidedoor stub put demo/shop-stubs/service    # 途中のサービスごと差し替える
+sidedoor stub clear && sidedoor stub put demo/shop-stubs/rollback   # 本物を動かして、更新だけを取り消す
+```
+
+`rollback` は、まだ送っていない注文番号(例 `order A-100 P002`)で試してください。何度送っても 201 で、データベースは変わりません。データは、demo を起動し直すと初期の状態に戻ります。
+
 ## ライセンスヘッダ
 
 Java、`*.gradle.kts`、フロントエンドと e2e の TypeScript・CSS の先頭には Apache License 2.0 のヘッダが必要です。`./gradlew build` の `spotlessCheck` が検査します(コードの整形は検査しません)。

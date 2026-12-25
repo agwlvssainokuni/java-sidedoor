@@ -35,7 +35,10 @@ public class StubAspect {
         this.stubs = stubs;
     }
 
-    @Around("execution(* cherry.sidedoor.demo.SampleService.*(..))")
+    @Around("execution(* cherry.sidedoor.demo.SampleService.*(..))"
+            + " || execution(* cherry.sidedoor.demo.shop.service..*(..))"
+            + " || execution(* cherry.sidedoor.demo.shop.repository..*(..))"
+            + " || execution(* cherry.sidedoor.demo.shop.external..*(..))")
     public @Nullable Object around(ProceedingJoinPoint pjp) throws Throwable {
         return stubs.around(pjp);
     }
