@@ -26,7 +26,7 @@ import org.jspecify.annotations.Nullable;
  * @param index リクエストの中での、呼び出した順
  * @param depth 入れ子の深さ
  * @param finishOrder リクエストの中での、終わった順
- * @param argumentValues 引数の写し。標準の1つの値と null のほかは、写さない
+ * @param argumentValues 引数の写し。標準の1つの値と null と、オブジェクトが直に持つそれらのほかは、写さない
  * @param result 戻り値。戻り値のないメソッドと、例外を投げた呼出しでは null
  * @param snapshot 戻り値の写し。例外を投げた呼出しでは、例外の、メッセージのほかの内容の写し。どちらもなければ null
  * @param exception 投げた例外。正常に戻ったときは null

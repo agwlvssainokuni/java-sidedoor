@@ -108,6 +108,12 @@ final class SnapshotReader {
         ValueSnapshot read() throws IllegalAccessException;
     }
 
+    /** 項目の値の写し方。 */
+    private interface FieldReading {
+
+        ValueSnapshot read(@Nullable Object value) throws IllegalAccessException;
+    }
+
     /** ここまでに写した大きさ。 */
     int size() {
         return size;
@@ -118,14 +124,17 @@ final class SnapshotReader {
         return guard(value, () -> value(value));
     }
 
-    /** null と、標準の1つの値だけを写す。例外を投げない。 */
-    ValueSnapshot readScalar(@Nullable Object value) {
+    /**
+     * 引数を写す。null と標準の1つの値のほかは、アプリやフレームワークのクラスのオブジェクトだけを写し、その項目の値の中は
+     * たどらない。例外を投げない。
+     */
+    ValueSnapshot readArgument(@Nullable Object value) {
         return guard(value, () -> {
-            if (value == null) {
-                return new Null();
+            if (value == null || !isObject(value)) {
+                return single(value);
             }
-            Scalar scalar = scalar(value);
-            return scalar == null ? new Omitted(TypeNames.of(value.getClass())) : scalar;
+            spend(1);
+            return fields(value, this::single);
         });
     }
 
@@ -137,7 +146,7 @@ final class SnapshotReader {
     ValueSnapshot readThrown(Throwable thrown) {
         return guard(thrown, () -> {
             Class<?> type = thrown.getClass();
-            Map<String, ValueSnapshot> values = new LinkedHashMap<>(fields(thrown).values());
+            Map<String, ValueSnapshot> values = new LinkedHashMap<>(fields(thrown, this::value).values());
             Throwable cause = thrown.getCause();
             values.putIfAbsent("cause", cause == null ? new Null() : new Scalar(cause.getClass(), ""));
             for (Class<?> parent = type; parent != Throwable.class; parent = parent.getSuperclass()) {
@@ -216,6 +225,19 @@ final class SnapshotReader {
         }
     }
 
+    /** null と、標準の1つの値だけを写す。 */
+    private ValueSnapshot single(@Nullable Object value) {
+        if (value == null) {
+            spend(1);
+            return new Null();
+        }
+        Scalar scalar = scalar(value);
+        if (scalar == null) {
+            throw new UnreadableException(TypeNames.of(value.getClass()));
+        }
+        return scalar;
+    }
+
     private @Nullable Scalar scalar(Object value) {
         if (value instanceof String string && string.length() > MAX_STRING) {
             throw new UnreadableException("String(%d文字)".formatted(string.length()));
@@ -278,16 +300,20 @@ final class SnapshotReader {
             }
             return new Items(TypeNames.of(type), items);
         }
-        if (value instanceof Collection || value instanceof Map || JdkValues.isJdk(type) || TypeNames.isOpaque(type)) {
+        if (!isObject(value)) {
             throw new UnreadableException(TypeNames.of(type));
         }
-        // 親から継承した値を読めない。
-        if (extendsJdk(type)) {
-            throw new UnreadableException(TypeNames.of(type));
-        }
-        return fields(value);
+        return fields(value, this::value);
     }
 
+    /** 項目を読めば内容が分かる、アプリやフレームワークのクラスのオブジェクトか。 */
+    private static boolean isObject(Object value) {
+        Class<?> type = value.getClass();
+        return !(value instanceof Collection || value instanceof Map || type.isArray() || JdkValues.isJdk(type)
+                || TypeNames.isOpaque(type) || extendsJdk(type));
+    }
+
+    /** JDK のクラスを継承しているか。親から継承した値を読めない。列挙型も当てはまる。 */
     private static boolean extendsJdk(Class<?> type) {
         for (Class<?> parent = type; parent != Object.class && parent != Record.class; parent = parent
                 .getSuperclass()) {
@@ -305,21 +331,22 @@ final class SnapshotReader {
         }
     }
 
-    private Fields fields(Object value) throws IllegalAccessException {
+    private Fields fields(Object value, FieldReading reading) throws IllegalAccessException {
         ObjectFields objectFields = ObjectFields.of(value.getClass());
         boolean mayBeUnloaded = objectFields.mayBeUnloaded(value);
         Map<String, ValueSnapshot> values = new LinkedHashMap<>();
         for (Field field : objectFields.fields()) {
-            ValueSnapshot hidden = values.put(field.getName(), field(value, field, mayBeUnloaded));
+            ValueSnapshot hidden = values.put(field.getName(), field(value, field, mayBeUnloaded, reading));
             if (hidden != null) {
-                values.put("(親クラスの)" + field.getName(), new Omitted("同じ名前の項目があります"));
+                values.put(Fields.HIDDEN + field.getName(), new Omitted("同じ名前の項目があります"));
             }
         }
         return new Fields(value.getClass(), values);
     }
 
     /** 写せない項目があっても、ほかの項目は写す。 */
-    private ValueSnapshot field(Object owner, Field field, boolean mayBeUnloaded) throws IllegalAccessException {
+    private ValueSnapshot field(Object owner, Field field, boolean mayBeUnloaded, FieldReading reading)
+            throws IllegalAccessException {
         Object value = field.get(owner);
         if (mayBeUnloaded && SummaryWriter.isDefault(field, value)) {
             return new Omitted("読み込んでいない可能性があります");
@@ -328,7 +355,7 @@ final class SnapshotReader {
         int limitBefore = limit;
         limit = Math.min(limit, size + MAX_FIELD);
         try {
-            return value(value);
+            return reading.read(value);
         } catch (TooLargeException e) {
             if (limit == limitBefore || effort < 0) {
                 throw e;

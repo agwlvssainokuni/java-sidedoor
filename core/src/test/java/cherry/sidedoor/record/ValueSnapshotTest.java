@@ -26,18 +26,22 @@ import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.IntFunction;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
+import org.aopalliance.intercept.MethodInterceptor;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.aop.framework.ProxyFactory;
 
 import cherry.sidedoor.record.ValueSnapshot.Fields;
 import cherry.sidedoor.record.ValueSnapshot.Items;
@@ -45,7 +49,7 @@ import cherry.sidedoor.record.ValueSnapshot.Null;
 import cherry.sidedoor.record.ValueSnapshot.Omitted;
 import cherry.sidedoor.record.ValueSnapshot.Scalar;
 
-/** 戻り値の写し。アプリやフレームワークのクラスのメソッドは、1つも呼ばない。 */
+/** 戻り値と引数の写し。アプリやフレームワークのクラスのメソッドは、1つも呼ばない。 */
 @SuppressWarnings("UnusedVariable") // 項目は写しだけが読む。
 class ValueSnapshotTest {
 
@@ -240,7 +244,7 @@ class ValueSnapshotTest {
     }
 
     @Test
-    void 引数は1つの値だけを写し戻り値がなければ結果を写さない() {
+    void 引数は1つの値とオブジェクトが直に持つ1つの値だけを写し戻り値がなければ結果を写さない() {
         CallRecorder recorder = new CallRecorder();
         RequestRecording recording = recorder.start("GET /");
         CallRecording call = recording.start(new CallTarget("a.B", "c()"), "a.B.c", true, false,
@@ -249,9 +253,138 @@ class ValueSnapshotTest {
         call.returned(null);
         recorder.finish(recording, 200);
         CallRecord record = recorder.records().getFirst().calls().getFirst();
+        Map<String, ValueSnapshot> values = new LinkedHashMap<>();
+        values.put("name", new Scalar(String.class, "a"));
+        values.put("content", new Null());
+        values.put("next", new Null());
         assertThat(record.argumentValues()).containsExactly(new Scalar(Long.class, "1"), new Null(),
-                new Omitted("ArrayList"), new Omitted("Node"), new Omitted("String(10001文字)"));
+                new Omitted("ArrayList"), new Fields(Node.class, values), new Omitted("String(10001文字)"));
         assertThat(record.snapshot()).isNull();
+    }
+
+    private static ValueSnapshot argument(@Nullable Object value) {
+        return new SnapshotReader(Integer.MAX_VALUE).readArgument(value);
+    }
+
+    @Test
+    void 引数のオブジェクトの項目は中をたどらず呼び出した時点の値を残す() {
+        Node node = new Node("a", null);
+        node.next = new Node("内側", null);
+        ValueSnapshot snapshot = argument(node);
+        node.next = null;
+        assertThat(snapshot).isInstanceOfSatisfying(Fields.class, fields -> assertThat(fields.values()).containsExactly(
+                Map.entry("name", new Scalar(String.class, "a")), Map.entry("content", new Null()),
+                Map.entry("next", new Omitted("Node"))));
+
+        assertThat(argument(new Node("a", List.of(1)))).isInstanceOfSatisfying(Fields.class,
+                fields -> assertThat(fields.values()).containsEntry("content", new Omitted("List12")));
+        assertThat(argument(new Node("a", "a".repeat(10_001)))).isInstanceOfSatisfying(Fields.class,
+                fields -> assertThat(fields.values()).containsEntry("name", new Scalar(String.class, "a"))
+                        .containsEntry("content", new Omitted("String(10001文字)")));
+        assertThat(argument(new Derived())).isInstanceOfSatisfying(Fields.class, fields -> {
+            assertThat(fields.isHiding("name")).isTrue();
+            assertThat(fields.isHiding("ほか")).isFalse();
+        });
+    }
+
+    static class AppProperties extends HashMap<String, String> {
+
+        private static final long serialVersionUID = 1L;
+
+        private final String name = "a";
+    }
+
+    static Stream<Arguments> notObjects() {
+        ProxyFactory factory = new ProxyFactory(new Base("a"));
+        factory.setProxyTargetClass(true);
+        return Stream.of(
+                Arguments.of(factory.getProxy(), "Base(プロキシ)"),
+                Arguments.of(new ProxyFactory(Runnable.class, (MethodInterceptor) _ -> null).getProxy(),
+                        "Runnable(プロキシ)"),
+                Arguments.of((Runnable) () -> {
+                }, "Runnable(ラムダ式)"),
+                Arguments.of(List.of(new Node("a", null)), "List12"),
+                Arguments.of(new LazyList(), "LazyList"),
+                Arguments.of(Map.of("a", 1), "Map1"),
+                Arguments.of(new AppProperties(), "AppProperties"),
+                Arguments.of(Optional.of(new Node("a", null)), "Optional"),
+                Arguments.of(new Node[] { new Node("a", null) }, "Node[]"),
+                Arguments.of(new ByteArrayInputStream(new byte[0]), "ByteArrayInputStream"),
+                Arguments.of(new Object(), "Object"),
+                Arguments.of(new AppDate(), "AppDate"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("notObjects")
+    void オブジェクトでない引数は写さない(Object value, String reason) {
+        assertThat(argument(value)).isEqualTo(new Omitted(reason));
+    }
+
+    /** Hibernate のバイトコード拡張で、読み込んでいない項目があるエンティティの形。 */
+    static class Enhanced {
+
+        private final Long id = 1L;
+
+        private final @Nullable String memo = null;
+
+        private final int quantity = 0;
+
+        private final transient @Nullable Object $$_hibernate_attributeInterceptor;
+
+        Enhanced(@Nullable Object interceptor) {
+            this.$$_hibernate_attributeInterceptor = interceptor;
+        }
+    }
+
+    @Test
+    void 引数の読み込んでいないかもしれない項目は値とみなさない() {
+        Omitted unloaded = new Omitted("読み込んでいない可能性があります");
+        assertThat(argument(new Enhanced(new Object()))).isInstanceOfSatisfying(Fields.class,
+                fields -> assertThat(fields.values()).containsExactly(Map.entry("id", new Scalar(Long.class, "1")),
+                        Map.entry("memo", unloaded), Map.entry("quantity", unloaded)));
+        assertThat(argument(new Enhanced(null))).isInstanceOfSatisfying(Fields.class,
+                fields -> assertThat(fields.values()).containsExactly(Map.entry("id", new Scalar(Long.class, "1")),
+                        Map.entry("memo", new Null()), Map.entry("quantity", new Scalar(Integer.class, "0"))));
+    }
+
+    record Memo(String first, String second, String third, String fourth) {
+    }
+
+    /** 引数と戻り値を渡して呼び、その記録を得る。 */
+    private static List<CallRecord> record(int count, IntFunction<Object> argument, IntFunction<Object> result) {
+        CallRecorder recorder = new CallRecorder();
+        RequestRecording recording = recorder.start("GET /");
+        for (int i = 0; i < count; i++) {
+            CallRecording call = recording.start(new CallTarget("a.B", "c(int)"), "a.B.c", false, false,
+                    new Object[] { argument.apply(i) });
+            assertThat(call).isNotNull();
+            call.returned(result.apply(i));
+        }
+        recorder.finish(recording, 200);
+        return recorder.records().getFirst().calls();
+    }
+
+    @Test
+    void 大きすぎる引数は全体を写さない() {
+        String text = "a".repeat(10_000);
+        Memo large = new Memo(text, text, text, text);
+        List<CallRecord> calls = record(2, i -> i == 0 ? large : new Memo(text, text, text, ""), _ -> large);
+        assertThat(calls.get(0).argumentValues()).containsExactly(new Omitted("大きすぎます"));
+        assertThat(calls.get(1).argumentValues().getFirst()).isInstanceOf(Fields.class);
+        // 戻り値の上限は、もっと大きい。
+        assertThat(calls.get(0).snapshot()).isInstanceOf(Fields.class);
+    }
+
+    @Test
+    void 引数と戻り値の写しの上限はリクエストの全体でも別々に数える() {
+        String text = "a".repeat(10_000);
+        List<Integer> numbers = IntStream.range(0, 999).boxed().toList();
+        List<CallRecord> calls = record(25, _ -> new Memo(text, text, text, ""), _ -> numbers);
+        // 1つの引数は 941、1つの戻り値は 1,000 で、どちらも 20,000 まで。
+        assertThat(calls).extracting(call -> call.argumentValues().getFirst() instanceof Fields)
+                .containsExactlyElementsOf(IntStream.range(0, 25).mapToObj(i -> i < 21).toList());
+        assertThat(calls).extracting(call -> call.snapshot() instanceof Items)
+                .containsExactlyElementsOf(IntStream.range(0, 25).mapToObj(i -> i < 20).toList());
     }
 
     @Test

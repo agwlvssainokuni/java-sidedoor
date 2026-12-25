@@ -327,6 +327,239 @@ public class StubScriptGeneratorTest {
         }
     }
 
+    public record Slip(String slipNo, String customerId, int quantity, BigDecimal amount, @Nullable String memo) {
+    }
+
+    public record Mark(char value) {
+    }
+
+    public record Count(long value) {
+    }
+
+    public record Rate(double value) {
+    }
+
+    public record Ratio(Float value) {
+    }
+
+    public record Shipment(LocalDateTime shippedAt, ZoneId zone, Date madeAt) {
+    }
+
+    /** JavaScript にそのまま書けない名前もある。 */
+    public record Named(String 注文番号, int $数量) {
+    }
+
+    /** 取得メソッドの名前は、型によって違う。 */
+    public static class Payment {
+
+        private final boolean paid;
+
+        private final Boolean closed;
+
+        private final String isbn;
+
+        Payment(boolean paid, Boolean closed, String isbn) {
+            this.paid = paid;
+            this.closed = closed;
+            this.isbn = isbn;
+        }
+
+        public boolean isPaid() {
+            return paid;
+        }
+
+        public Boolean isClosed() {
+            return closed;
+        }
+
+        public String getIsbn() {
+            return isbn;
+        }
+    }
+
+    /** 公開の項目。 */
+    public static class Form {
+
+        public final String code;
+
+        public final Status status;
+
+        public final Object value;
+
+        Form(String code, Status status, Object value) {
+            this.code = code;
+            this.status = status;
+            this.value = value;
+        }
+    }
+
+    /** 識別子の型が、継承した側で決まる。 */
+    public abstract static class Identified<T> {
+
+        private final T id;
+
+        Identified(T id) {
+            this.id = id;
+        }
+
+        public T getId() {
+            return id;
+        }
+    }
+
+    public static class Invoice extends Identified<Long> {
+
+        private final String title;
+
+        Invoice(Long id, String title) {
+            super(id);
+            this.title = title;
+        }
+
+        public String getTitle() {
+            return title;
+        }
+    }
+
+    /** 公開されていない親のメソッドも、公開された子のものとして呼べる。 */
+    static class Hidden {
+
+        public final int number;
+
+        private final String code;
+
+        Hidden(String code, int number) {
+            this.code = code;
+            this.number = number;
+        }
+
+        public String getCode() {
+            return code;
+        }
+    }
+
+    public static class Visible extends Hidden {
+
+        Visible(String code, int number) {
+            super(code, number);
+        }
+    }
+
+    static class Enclosing {
+
+        public record Inner(String code) {
+        }
+    }
+
+    /** どの項目も、値と同じ型を返す公開の取得メソッドがない。 */
+    public static class Closed {
+
+        private final String text = "a";
+
+        private final int number = 1;
+
+        private final String secret = "b";
+
+        private final String shared = "c";
+
+        private final String keyed = "d";
+
+        private final String flag = "e";
+
+        private final String silent = "f";
+
+        public Object getText() {
+            return text;
+        }
+
+        public long getNumber() {
+            return number;
+        }
+
+        String getSecret() {
+            return secret;
+        }
+
+        public static String getShared() {
+            return "c";
+        }
+
+        public String getKeyed(String key) {
+            return keyed + key;
+        }
+
+        public String isFlag() {
+            return flag;
+        }
+    }
+
+    /** 取得メソッドがどちらの項目を返すのか分からない。 */
+    public static class Shadowing extends Invoice {
+
+        private final String title = "子";
+
+        Shadowing() {
+            super(1L, "親");
+        }
+    }
+
+    /** 公開されていないクラスでも、公開された親の取得メソッドは呼べる。 */
+    static class Draft extends Invoice {
+
+        Draft(Long id, String title) {
+            super(id, title);
+        }
+    }
+
+    interface Event {
+    }
+
+    public record Placed(String orderNo) implements Event {
+    }
+
+    public record Shipped(String orderNo) implements Event {
+    }
+
+    public record Rope(int length) {
+    }
+
+    /** ほかのクラスと同じ名前の、引数のあるメソッド。 */
+    public static class Numbered implements Event {
+
+        public String orderNo(int branch) {
+            return "A1-" + branch;
+        }
+
+        public String status(int code) {
+            return "S" + code;
+        }
+    }
+
+    interface Store<T> {
+
+        String save(@Nullable T value);
+    }
+
+    interface SlipStore extends Store<Slip> {
+    }
+
+    static class SlipStoreImpl implements SlipStore {
+
+        @Override
+        public String save(@Nullable Slip value) {
+            return "元の処理: " + value;
+        }
+    }
+
+    /** 項目が多く、どれも別の値。 */
+    public record Wide(int a, int b, int c, int d, int e, int f, int g, int h, int i, int j, int k, int l) {
+
+        static Wide from(int first) {
+            return new Wide(first, first + 1, first + 2, first + 3, first + 4, first + 5, first + 6, first + 7,
+                    first + 8, first + 9, first + 10, first + 11);
+        }
+    }
+
     interface Finder<T> {
 
         Optional<T> find(String key);
@@ -455,7 +688,19 @@ public class StubScriptGeneratorTest {
 
         String lookupLong(long key) { return "元の処理: " + key; }
 
-        String describe(Object value) { return "元の処理: " + value; }
+        String describe(@Nullable Object value) { return "元の処理: " + value; }
+
+        String publish(@Nullable Event event) { return "元の処理: " + event; }
+
+        String bill(@Nullable Invoice invoice) { return "元の処理: " + invoice; }
+
+        String enter(@Nullable Slip slip) { return "元の処理: " + slip; }
+
+        String enterAs(@Nullable Slip slip, String key) { return "元の処理: " + slip; }
+
+        String total(@Nullable Wide wide) { return "元の処理: " + wide; }
+
+        String link(@Nullable Object left, @Nullable Object right) { return "元の処理: " + left + ", " + right; }
 
         void accept(String key) { throw new IllegalStateException("元の処理: " + key); }
 
@@ -543,6 +788,13 @@ public class StubScriptGeneratorTest {
     private CallRecord counterpart(String name, @Nullable Object... arguments) {
         start(name, arguments).returned("相手");
         return finish().calls().getFirst();
+    }
+
+    /** 写しが消えた、古い記録のもの。 */
+    private static CallRecord erased(CallRecord call) {
+        return new CallRecord(call.index(), call.depth(), call.finishOrder(), call.target(), call.arguments(),
+                Collections.nCopies(call.arguments().size(), new Omitted("古い記録")), call.result(),
+                new Omitted("古い記録"), null, null, false, false);
     }
 
     private void registerUnconditional(StubScript script) {
@@ -824,6 +1076,10 @@ public class StubScriptGeneratorTest {
         generate(0);
         assertThat(invoke("lookup", attack, "")).isEqualTo("a");
         assertThat(invoke("lookup", "b", "")).isEqualTo(attack);
+
+        start("describe", new Invoice(1L, attack)).returned("a");
+        generate(0);
+        assertThat(invoke("describe", new Invoice(1L, attack))).isEqualTo("a");
         assertThat(Trap.sprung).isFalse();
     }
 
@@ -978,10 +1234,7 @@ public class StubScriptGeneratorTest {
 
     @Test
     void 比べた呼出しの写しが消えていれば要約で比べる() {
-        CallRecord call = counterpart("lookup", "a", "x");
-        CallRecord counterpart = new CallRecord(call.index(), call.depth(), call.finishOrder(), call.target(),
-                call.arguments(), Collections.nCopies(2, new Omitted("古い記録")), call.result(), new Omitted("古い記録"),
-                null, null, false, false);
+        CallRecord counterpart = erased(counterpart("lookup", "a", "x"));
         start("lookup", "a", "y").returned("1");
         StubScript script = generate(0, counterpart);
         assertThat(comments(script)).containsExactly("// arg1 は、比べた呼出しと値が違うので、条件に含めていません");
@@ -1194,6 +1447,428 @@ public class StubScriptGeneratorTest {
         script = generate(0);
         assertThat(body(script)).isEqualTo("\"1\"");
         assertThat(script.notes()).singleElement().asString().startsWith("呼出しが多すぎて途中から記録していない");
+    }
+
+    /** 記録した引数、同じ値の引数、違う値の引数と、条件、使う項目。 */
+    static Stream<Arguments> objects() {
+        LocalDateTime at = LocalDateTime.of(2026, 1, 2, 3, 4);
+        ZoneId zone = ZoneId.of("Asia/Tokyo");
+        String date = "Java.type(\"java.util.Date\").from("
+                + "Java.type(\"java.time.Instant\").parse(\"1970-01-01T00:00:00.001Z\")).equals(arg0?.madeAt?.())";
+        return Stream.of(
+                Arguments.of(new Slip("A1", "C1", 2, new BigDecimal("1.50"), null),
+                        new Slip("A1", "C1", 2, new BigDecimal("1.50"), "ほか"),
+                        new Slip("A1", "C1", 2, new BigDecimal("1.5"), null),
+                        List.of("arg0?.slipNo?.() === \"A1\"", "arg0?.customerId?.() === \"C1\"",
+                                "arg0?.quantity?.() === 2", "String(arg0?.amount?.()) === \"1.50\""),
+                        "slipNo、customerId、quantity、amount"),
+                Arguments.of(new Mark('a'), new Mark('a'), new Mark('b'), List.of("arg0?.value?.() === \"a\""), "value"),
+                Arguments.of(new Count(3), new Count(3), new Count(4), List.of("arg0?.value?.() === 3"), "value"),
+                Arguments.of(new Count((1L << 53) + 1), new Count((1L << 53) + 1), new Count(1L << 53),
+                        List.of("String(arg0?.value?.()) === \"9007199254740993\""), "value"),
+                Arguments.of(new Rate(0.0), new Rate(0.0), new Rate(-0.0), List.of("Object.is(arg0?.value?.(), 0.0)"),
+                        "value"),
+                Arguments.of(new Ratio(0.1f), new Ratio(0.1f), new Ratio(0.2f),
+                        List.of("Object.is(arg0?.value?.(), Math.fround(0.1))"), "value"),
+                Arguments.of(new Shipment(at, zone, new Date(1)), new Shipment(at, zone, new Date(1)),
+                        new Shipment(at, zone, new Date(2)),
+                        List.of("String(arg0?.shippedAt?.()) === \"2026-01-02T03:04\"",
+                                "String(arg0?.zone?.()) === \"Asia/Tokyo\"", date),
+                        "shippedAt、zone、madeAt"),
+                Arguments.of(new Shipment(at, zone, new Date(1)), new Shipment(at, zone, new Date(1)),
+                        new Shipment(at.plusNanos(1), zone, new Date(1)),
+                        List.of("String(arg0?.shippedAt?.()) === \"2026-01-02T03:04\"",
+                                "String(arg0?.zone?.()) === \"Asia/Tokyo\"", date),
+                        "shippedAt、zone、madeAt"),
+                Arguments.of(new Named("A1", 2), new Named("A1", 2), new Named("A1", 3),
+                        List.of("arg0?.[\"注文番号\"]?.() === \"A1\"", "arg0?.[\"$数量\"]?.() === 2"), "注文番号、$数量"),
+                Arguments.of(bob(), bob(), new Customer(1L, "bob", LocalDate.of(2026, 1, 2), Status.CLOSED),
+                        List.of("arg0?.getId?.() === 1", "arg0?.getName?.() === \"bob\"",
+                                "String(arg0?.getSince?.()) === \"2026-01-02\"",
+                                "arg0?.getStatus?.()?.name?.() === \"ACTIVE\""),
+                        "id、name、since、status"),
+                // 親クラスの項目。
+                Arguments.of(new Versioned(1L, 2, "a"), new Versioned(1L, 3, "a"), new Versioned(2L, 2, "a"),
+                        List.of("arg0?.getId?.() === 1", "arg0?.getName?.() === \"bob\"",
+                                "arg0?.getSecret?.() === \"a\""),
+                        "id、name、secret"),
+                Arguments.of(new Invoice(1L, "a"), new Invoice(1L, "a"), new Invoice(2L, "a"),
+                        List.of("arg0?.getId?.() === 1", "arg0?.getTitle?.() === \"a\""), "id、title"),
+                Arguments.of(new Visible("a", 1), new Visible("a", 2), new Visible("b", 1),
+                        List.of("arg0?.getCode?.() === \"a\""), "code"),
+                Arguments.of(new Shadowing(), new Shadowing(), new Invoice(2L, "親"), List.of("arg0?.getId?.() === 1"),
+                        "id"),
+                Arguments.of(new Payment(true, false, "a"), new Payment(true, false, "a"),
+                        new Payment(false, false, "a"),
+                        List.of("arg0?.isPaid?.() === true", "arg0?.isClosed?.() === false",
+                                "arg0?.getIsbn?.() === \"a\""),
+                        "paid、closed、isbn"),
+                Arguments.of(new Form("a", Status.ACTIVE, 1L), new Form("a", Status.ACTIVE, 1L),
+                        new Form("a", Status.CLOSED, 1L),
+                        List.of("arg0?.code === \"a\"", "arg0?.status?.name?.() === \"ACTIVE\"", "arg0?.value === 1"),
+                        "code、status、value"));
+    }
+
+    private static String isInstance(String variable, Class<?> type) {
+        return variable + " instanceof Java.type(\"" + type.getName() + "\")";
+    }
+
+    private static void assertCondition(StubScript script, List<String> conditions) {
+        String line = String.join(" && ", conditions);
+        assertThat(conditions).isNotEmpty();
+        assertThat(body(script))
+                .contains("  if (" + (line.length() <= 80 ? line : String.join("\n      && ", conditions)) + ") return ");
+    }
+
+    @ParameterizedTest
+    @MethodSource("objects")
+    void オブジェクトの引数は中の値が同じときだけ結果を返す(Object recorded, Object same, Object other,
+            List<String> conditions, String items) {
+        start("describe", recorded).returned("記録");
+        StubScript script = generate(0);
+        assertThat(script.conditional()).isTrue();
+        assertThat(script.notes()).isEmpty();
+        assertThat(comments(script)).containsExactly(
+                "// arg0 は、" + recorded.getClass().getSimpleName() + " であることと、" + items + " で見分けています");
+        assertCondition(script, Stream
+                .concat(Stream.of(isInstance("arg0", recorded.getClass())), conditions.stream()).toList());
+        assertThat(invoke("describe", recorded)).isEqualTo("記録");
+        assertThat(invoke("describe", same)).isEqualTo("記録");
+        // null や別のクラスでも、例外にならない。
+        for (Object each : Arrays.asList(other, null, "a", 1, true, Status.ACTIVE, List.of(1), Map.of("a", 1),
+                new Tags(Set.of()), new Object(), new int[] { 1 }, (Runnable) () -> {
+                })) {
+            assertThat(invoke("describe", each)).isEqualTo("元の処理: " + each);
+        }
+        registerUnconditional(script);
+        assertThat(invoke("describe", other)).isEqualTo("記録");
+    }
+
+    /** 中の値が同じでも、別の種類のイベントなら、差し替えてはならない。 */
+    @ParameterizedTest
+    @ValueSource(strings = { "describe", "publish" })
+    void 宣言の型が広い引数ではクラスも条件にして中の値が同じ別のクラスでは元の処理を行う(String method) {
+        start(method, new Placed("A1")).returned("記録");
+        start(method, new Placed("A2")).returned("記録");
+        StubScript script = generate(0);
+        assertThat(script.notes()).isEmpty();
+        assertThat(script.script()).endsWith("""
+                 と同じ結果にする
+                // arg0 は、Placed であることと、orderNo で見分けています
+                const recorded = () => {
+                  if ((arg0 instanceof Java.type("%1$s")
+                          && arg0?.orderNo?.() === "A1")
+                      || (arg0 instanceof Java.type("%1$s")
+                          && arg0?.orderNo?.() === "A2")) return "記録"
+                  return proceed()  // 記録にない引数では、元の処理を行う
+                }
+                recorded()""".formatted(Placed.class.getName()));
+        assertThat(invoke(method, new Placed("A1"))).isEqualTo("記録");
+        assertThat(invoke(method, new Placed("A2"))).isEqualTo("記録");
+        // Numbered は、同じ名前の、引数のあるメソッドを持つ。
+        for (Object other : Arrays.asList(new Placed("A3"), new Shipped("A1"), new Numbered(), null)) {
+            assertThat(invoke(method, other)).isEqualTo("元の処理: " + other);
+        }
+    }
+
+    static Stream<Arguments> impostors() {
+        return Stream.of(
+                // JavaScript の値にも length がある。
+                Arguments.of(new Rope(3), List.of("abc", 3, List.of(1, 2, 3), new int[] { 1, 2, 3 }, Map.of("length", 3))),
+                // status は、列挙型の項目と、引数のあるメソッド。
+                Arguments.of(new Form("a", Status.ACTIVE, 1), List.of(new Numbered(), Map.of("code", "a"))),
+                // 公開されていないクラスは、名前で見分ける。
+                Arguments.of(new Draft(1L, "a"), List.of(new Invoice(1L, "a"), new Numbered(), "a", 'a', 1, 1L, 1.5, true,
+                        BigDecimal.ONE, LocalDate.of(2026, 1, 2), new Date(1), Status.ACTIVE, List.of(1), Map.of(),
+                        Optional.of(1), new int[] { 1 }, new Object(), Draft.class, (Runnable) () -> {
+                        })));
+    }
+
+    @ParameterizedTest
+    @MethodSource("impostors")
+    void 別のクラスの同じ名前のメンバーに当たっても例外にならず元の処理を行う(Object recorded, List<Object> others) {
+        start("describe", recorded).returned("記録");
+        generate(0);
+        assertThat(invoke("describe", recorded)).isEqualTo("記録");
+        assertThat(invoke("describe", new Object[] { null })).isEqualTo("元の処理: null");
+        for (Object other : others) {
+            assertThat(invoke("describe", other)).isEqualTo("元の処理: " + other);
+        }
+    }
+
+    @Test
+    void 宣言の型が記録したクラスならクラスを条件にせず親クラスなら条件にする() {
+        Invoice invoice = new Invoice(1L, "a");
+        Draft draft = new Draft(1L, "a");
+        start("bill", invoice).returned("記録");
+        StubScript script = generate(0);
+        assertThat(comments(script)).containsExactly("// arg0 は、id、title で見分けています");
+        assertCondition(script, List.of("arg0?.getId?.() === 1", "arg0?.getTitle?.() === \"a\""));
+        assertThat(invoke("bill", invoice)).isEqualTo("記録");
+        assertThat(invoke("bill", new Object[] { null })).isEqualTo("元の処理: null");
+
+        start("bill", draft).returned("記録");
+        script = generate(0);
+        assertThat(comments(script)).containsExactly("// arg0 は、Draft であることと、id、title で見分けています");
+        assertCondition(script, List.of("arg0?.getClass?.()?.getName() === \"" + Draft.class.getName() + "\"",
+                "arg0?.getId?.() === 1", "arg0?.getTitle?.() === \"a\""));
+        assertThat(invoke("bill", draft)).isEqualTo("記録");
+        assertThat(invoke("bill", invoice)).isEqualTo("元の処理: " + invoice);
+    }
+
+    /** 記録した呼出しから作り、そのまま登録する。 */
+    private StubScript generateSave(Class<?> store) {
+        CallRecording call = recording.start(new CallTarget(store.getName(), "save(java.lang.Object)"), "", false,
+                false, new Object[] { new Slip("A1", "C1", 2, BigDecimal.ONE, null) });
+        assertThat(call).isNotNull();
+        call.returned("記録");
+        return generate(0);
+    }
+
+    @Test
+    void 総称型の引数は対象のクラスで解決した型が記録したクラスならクラスを条件にしない() {
+        StubScript script = generateSave(SlipStore.class);
+        assertThat(comments(script)).containsExactly("// arg0 は、slipNo、customerId、quantity、amount で見分けています");
+        assertThat(body(script)).doesNotContain("instanceof");
+        AspectJProxyFactory factory = new AspectJProxyFactory(new SlipStoreImpl());
+        factory.addAspect(new StubAspect(new StubInterception(registry, scriptEvaluator, valueConverter)));
+        SlipStore store = factory.getProxy();
+        assertThat(store.save(new Slip("A1", "C1", 2, BigDecimal.ONE, null))).isEqualTo("記録");
+        assertThat(store.save(new Slip("A2", "C1", 2, BigDecimal.ONE, null))).startsWith("元の処理: ");
+        assertThat(store.save(null)).isEqualTo("元の処理: null");
+
+        // 対象のクラスからは、引数の型が分からない。
+        script = generateSave(Store.class);
+        assertThat(comments(script))
+                .containsExactly("// arg0 は、Slip であることと、slipNo、customerId、quantity、amount で見分けています");
+        assertThat(body(script)).contains("  if (" + isInstance("arg0", Slip.class) + "\n      && ");
+    }
+
+    static Stream<Object> unusable() {
+        return Stream.of(new Closed(), new Hidden("a", 1), new Enclosing.Inner("a"),
+                new Tags(Set.of("a")), new Holder(bob()), new Customer(null, null, null, null));
+    }
+
+    @ParameterizedTest
+    @MethodSource("unusable")
+    void 使える項目のないオブジェクトは条件に含めない(Object value) {
+        String comment = "arg0 は、スクリプトから読める単純な値がないので、条件に含めていません";
+        start("describe", value).returned("1");
+        StubScript script = generate(0);
+        assertThat(script.conditional()).isFalse();
+        assertThat(script.notes()).isEmpty();
+        assertThat(script.script()).endsWith(" と同じ結果にする\n// " + comment
+                + "\n// 条件にできる引数がないので、引数によらず、いつもこの結果を返します\n\"1\"");
+
+        start("lookup", value, "x").returned("1");
+        script = generate(0);
+        assertThat(script.conditional()).isTrue();
+        assertThat(script.notes()).isEmpty();
+        assertThat(comments(script)).containsExactly("// " + comment);
+        assertThat(invoke("lookup", null, "x")).isEqualTo("1");
+
+        // 結果が違えば、正しく分けられないおそれがある。
+        start("lookup", value, "x").returned("1");
+        start("lookup", value, "y").returned("2");
+        script = generate(0);
+        assertThat(script.notes()).containsExactly(comment);
+        assertThat(comments(script)).isEmpty();
+    }
+
+    @Test
+    void 型の違うオブジェクトやnullが混ざる引数は条件に含めない() {
+        String comment = "arg0 は、呼出しによって null や別の型になるので、条件に含めていません";
+        for (Object other : Arrays.asList(null, "a", new Count(1))) {
+            start("lookup", new Mark('a'), "x").returned("1");
+            start("lookup", other, "x").returned("1");
+            StubScript script = generate(0);
+            assertThat(comments(script)).containsExactly("// " + comment);
+            assertThat(body(script)).contains("if (arg1 === \"x\") return \"1\"");
+            start("lookup", other, "x").returned("1");
+            start("lookup", new Mark('a'), "y").returned("2");
+            assertThat(generate(0).notes()).containsExactly(comment);
+        }
+    }
+
+    /** 処理の途中で決まる値(ここでは金額)は、ほかのスタブを替えただけで変わる。 */
+    @Test
+    void 最初の呼出しの引数と同じ値の項目があればそれだけを使う() {
+        Slip slip = new Slip("A1", "C1", 2, new BigDecimal("1.50"), null);
+        start("lookup", "C1", "A1").returned("最初");
+        start("enter", slip).returned("記録");
+        StubScript script = generate(1);
+        assertThat(comments(script)).containsExactly("// arg0 は、slipNo、customerId で見分けています");
+        assertCondition(script, List.of("arg0?.slipNo?.() === \"A1\"", "arg0?.customerId?.() === \"C1\""));
+        assertThat(invoke("enter", new Slip("A1", "C1", 9, new BigDecimal("9"), "ほか"))).isEqualTo("記録");
+        assertThat(invoke("enter", new Slip("A2", "C1", 2, new BigDecimal("1.50"), null))).asString()
+                .startsWith("元の処理: ");
+
+        // オブジェクトの中の値とも比べる。
+        start("describe", new Form("C1", Status.ACTIVE, new BigDecimal("1.50"))).returned("最初");
+        start("enterAs", slip, "x").returned("記録");
+        script = generate(1);
+        assertThat(comments(script)).containsExactly("// arg0 は、customerId、amount で見分けています");
+        assertCondition(script, List.of("arg0?.customerId?.() === \"C1\"", "String(arg0?.amount?.()) === \"1.50\"",
+                "arg1 === \"x\""));
+        assertThat(invoke("enterAs", new Slip("A2", "C1", 9, new BigDecimal("1.50"), null), "x")).isEqualTo("記録");
+    }
+
+    @Test
+    void 最初の呼出しの引数と同じ値の項目がなければ宣言の順に10個まで使う() {
+        Wide wide = Wide.from(1);
+        // 型か表記が違えば、同じ値ではない。
+        start("lookup", 1L, "2").returned("最初");
+        start("total", wide).returned("記録");
+        StubScript script = generate(1);
+        assertThat(comments(script)).containsExactly("// arg0 は、a、b、c、d、e、f、g、h、i、j で見分けています");
+        assertThat(invoke("total", new Wide(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0, 0))).isEqualTo("記録");
+        assertThat(invoke("total", new Wide(1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 11, 12))).asString()
+                .startsWith("元の処理: ");
+
+        // どの呼出しでも同じ値のものだけが、リクエストの内容を表す。
+        start("lookup", 1, "").returned("最初");
+        start("total", wide).returned("記録");
+        start("total", Wide.from(21)).returned("記録");
+        assertThat(comments(generate(1))).containsExactly("// arg0 は、a、b、c、d、e、f、g、h、i、j で見分けています");
+    }
+
+    @Test
+    void 結果が違うときは項目を絞り込まずすべて使って分ける() {
+        start("lookup", 1, "").returned("最初");
+        start("total", Wide.from(1)).returned("1");
+        start("total", new Wide(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0)).returned("2");
+        StubScript script = generate(1);
+        assertThat(script.notes()).isEmpty();
+        assertThat(comments(script)).containsExactly("// arg0 は、a、b、c、d、e、f、g、h、i、j、k、l で見分けています");
+        assertThat(invoke("total", Wide.from(1))).isEqualTo("1");
+        assertThat(invoke("total", new Wide(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0))).isEqualTo("2");
+        assertThat(invoke("total", Wide.from(2))).asString().startsWith("元の処理: ");
+    }
+
+    @Test
+    void 比べた呼出しと値の違う項目は条件に含めない() {
+        CallRecord counterpart = counterpart("describe", new Slip("A1", "C1", 3, new BigDecimal("1.5"), null));
+        start("describe", new Slip("A1", "C1", 2, new BigDecimal("1.50"), null)).returned("1");
+        StubScript script = generate(0, counterpart);
+        assertThat(script.notes()).isEmpty();
+        assertThat(comments(script)).containsExactly("// arg0 は、Slip であることと、slipNo、customerId で見分けています");
+        assertThat(invoke("describe", new Slip("A1", "C1", 4, new BigDecimal("4"), null))).isEqualTo("1");
+
+        // 最初の呼出しの引数と同じ値の項目でも、除く。
+        start("lookup", 2, "").returned("最初");
+        start("describe", new Slip("A1", "C1", 2, new BigDecimal("1.50"), null)).returned("1");
+        assertThat(comments(generate(1, counterpart))).containsExactly("// arg0 は、Slip であることと、slipNo、customerId で見分けています");
+
+        for (Object other : Arrays.asList(null, "A1", new Mark('a'),
+                new Slip("A2", "C2", 9, new BigDecimal("9"), null))) {
+            counterpart = counterpart("describe", other);
+            start("describe", new Slip("A1", "C1", 2, new BigDecimal("1.50"), null)).returned("1");
+            script = generate(0, counterpart);
+            assertThat(script.conditional()).isFalse();
+            assertThat(comments(script)).containsExactly("// arg0 は、比べた呼出しと値が違うので、条件に含めていません",
+                    "// 条件にできる引数がないので、引数によらず、いつもこの結果を返します");
+        }
+    }
+
+    @Test
+    void 比べた呼出しの写しが消えていれば引数全体の要約が同じときだけ項目を使う() {
+        CallRecord erased = erased(counterpart("enterAs", new Slip("A1", "C1", 2, BigDecimal.ONE, null), "x"));
+        start("enterAs", new Slip("A1", "C1", 2, BigDecimal.ONE, null), "x").returned("1");
+        assertThat(comments(generate(0, erased)))
+                .containsExactly("// arg0 は、slipNo、customerId、quantity、amount で見分けています");
+
+        start("enterAs", new Slip("A1", "C1", 2, BigDecimal.TWO, null), "x").returned("1");
+        StubScript script = generate(0, erased);
+        assertThat(comments(script)).containsExactly("// arg0 は、比べた呼出しと値が違うので、条件に含めていません");
+        assertThat(body(script)).contains("if (arg1 === \"x\") return");
+    }
+
+    @Test
+    void 二つのオブジェクトの引数では最初の呼出しの引数と同じ値のものだけを使う() {
+        start("lookup", "A1", "C2").returned("最初");
+        start("link", new Slip("A1", "C1", 2, BigDecimal.ONE, null), new Slip("B1", "C2", 3, BigDecimal.TWO, null))
+                .returned("記録");
+        StubScript script = generate(1);
+        assertThat(comments(script)).containsExactly("// arg0 は、Slip であることと、slipNo で見分けています",
+                "// arg1 は、Slip であることと、customerId で見分けています");
+        assertCondition(script, List.of(isInstance("arg0", Slip.class), "arg0?.slipNo?.() === \"A1\"",
+                isInstance("arg1", Slip.class), "arg1?.customerId?.() === \"C2\""));
+
+        start("lookup", "A1", "").returned("最初");
+        start("link", new Mark('a'), new Slip("A1", "C1", 2, BigDecimal.ONE, null)).returned("記録");
+        script = generate(1);
+        assertThat(comments(script)).containsExactly("// arg0 は、ほかの引数の項目で見分けているので、条件に含めていません",
+                "// arg1 は、Slip であることと、slipNo で見分けています");
+        assertCondition(script, List.of(isInstance("arg1", Slip.class), "arg1?.slipNo?.() === \"A1\""));
+        assertThat(invoke("link", null, new Slip("A1", "C1", 9, BigDecimal.ONE, null))).isEqualTo("記録");
+        assertThat(invoke("link", new Mark('a'), null)).asString().startsWith("元の処理: ");
+
+        // 10個までの数え方は、引数を通して続ける。
+        start("lookup", "", "").returned("最初");
+        start("link", Wide.from(1), new Mark('a')).returned("記録");
+        assertThat(comments(generate(1))).containsExactly("// arg0 は、Wide であることと、a、b、c、d、e、f、g、h、i、j で見分けています",
+                "// arg1 は、ほかの引数の項目で見分けているので、条件に含めていません");
+    }
+
+    @Test
+    void オブジェクトの引数でも呼出しごとに分け長い条件は読みやすく改行する() {
+        start("enterAs", new Slip("A1", "長い顧客の番号", 1, BigDecimal.ONE, null), "x").returned("1");
+        start("enterAs", new Slip("A2", "長い顧客の番号", 2, BigDecimal.ONE, null), "x").returned("1");
+        start("enterAs", new Slip("A3", "C1", 3, BigDecimal.ONE, null), "x").returned("2");
+        StubScript script = generate(0);
+        assertThat(script.notes()).isEmpty();
+        assertThat(body(script)).isEqualTo("""
+                const recorded = () => {
+                  if ((arg0?.slipNo?.() === "A1"
+                          && arg0?.customerId?.() === "長い顧客の番号"
+                          && arg0?.quantity?.() === 1
+                          && String(arg0?.amount?.()) === "1"
+                          && arg1 === "x")
+                      || (arg0?.slipNo?.() === "A2"
+                          && arg0?.customerId?.() === "長い顧客の番号"
+                          && arg0?.quantity?.() === 2
+                          && String(arg0?.amount?.()) === "1"
+                          && arg1 === "x")) return "1"
+                  if (arg0?.slipNo?.() === "A3"
+                      && arg0?.customerId?.() === "C1"
+                      && arg0?.quantity?.() === 3
+                      && String(arg0?.amount?.()) === "1"
+                      && arg1 === "x") return "2"
+                  return proceed()  // 記録にない引数では、元の処理を行う
+                }
+                recorded()""");
+        assertThat(invoke("enterAs", new Slip("A2", "長い顧客の番号", 2, BigDecimal.ONE, null), "x")).isEqualTo("1");
+        assertThat(invoke("enterAs", new Slip("A3", "C1", 3, BigDecimal.ONE, null), "x")).isEqualTo("2");
+        assertThat(invoke("enterAs", new Slip("A3", "C1", 2, BigDecimal.ONE, null), "x")).asString()
+                .startsWith("元の処理: ");
+    }
+
+    @Test
+    void 結果が違うときに見分けに使えない項目があれば注意を示す() {
+        start("enter", new Slip("A1", "C1", 1, BigDecimal.ONE, "a")).returned("1");
+        start("enter", new Slip("A2", "C1", 1, BigDecimal.ONE, null)).returned("2");
+        StubScript script = generate(0);
+        assertThat(script.notes()).containsExactly("arg0 の memo は、見分けに使えないので、条件に含めていません");
+        assertThat(comments(script)).containsExactly("// arg0 は、slipNo、customerId、quantity、amount で見分けています");
+
+        Customer bob = bob();
+        start("describe", bob).returned("1");
+        start("describe", bob).returned("2");
+        assertThat(generate(0).notes()).containsExactly("arg0 の orders は、見分けに使えないので、条件に含めていません",
+                "引数で区別できない呼出しに、結果の違うものがあります。そのうちの1つの結果を返します");
+
+        start("describe", new Form("a", Status.ACTIVE, 1)).returned("1");
+        start("describe", new Form("a", Status.ACTIVE, 1L)).returned("2");
+        assertThat(generate(0).notes())
+                .containsExactly("arg0 の value の型が呼出しによって違うので、正しく分けられないことがあります");
+    }
+
+    @Test
+    void 項目の組が多すぎれば見分けに使う項目を示さずいつも返す() {
+        IntStream.range(0, 51).forEach(i -> start("describe", new Count(i)).returned("1"));
+        StubScript script = generate(0);
+        assertThat(script.conditional()).isFalse();
+        assertThat(comments(script)).containsExactly("// 引数の組が 51 あるので、引数によらず、いつもこの結果を返します");
     }
 
     /** ラムダ式のクラスのメソッドには、総称型の情報がない。 */

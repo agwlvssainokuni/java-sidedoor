@@ -174,6 +174,29 @@ class CallRecorderTest {
                 .allSatisfy(call -> assertThat(call.snapshot()).isInstanceOf(ValueSnapshot.Items.class));
     }
 
+    record Item(String code, int quantity) {
+    }
+
+    /** 戻り値だけなら、ちょうど上限に収まる。 */
+    @Test
+    void 引数の写しもすべての記録の上限に含めて数え写しを消すときはともに消す() {
+        List<Integer> numbers = IntStream.range(0, 999).boxed().toList();
+        for (int i = 0; i < 25; i++) {
+            RequestRecording recording = recorder.start("GET /" + i);
+            for (int j = 0; j < 20; j++) {
+                CallRecording call = recording.start(new CallTarget("a.B", "c(a.Item)"), "a.B.c", false, false,
+                        new Object[] { new Item("A" + j, j) });
+                assertThat(call).isNotNull();
+                call.returned(numbers);
+            }
+            recorder.finish(recording, 200);
+        }
+        assertThat(recorder.records().getLast().calls()).allSatisfy(
+                call -> assertThat(call.argumentValues()).singleElement().isInstanceOf(ValueSnapshot.Omitted.class));
+        assertThat(recorder.records().get(23).calls()).allSatisfy(
+                call -> assertThat(call.argumentValues()).singleElement().isInstanceOf(ValueSnapshot.Fields.class));
+    }
+
     @Test
     void リクエストを処理しているスレッドでだけ記録の対象になる() throws Exception {
         RequestRecording recording = recorder.start("GET /");

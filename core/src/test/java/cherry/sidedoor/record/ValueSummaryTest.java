@@ -471,6 +471,8 @@ class ValueSummaryTest {
         Object value = loader.loadClass(Dependent.class.getName()).getConstructor().newInstance();
         assertThat(text(value)).isEqualTo("ValueSummaryTest$Dependent(要約できません: NoClassDefFoundError)");
         assertThat(text(List.of(1, value))).startsWith("[1, ValueSummaryTest$Dependent(");
+        assertThat(new SnapshotReader(10).readArgument(value))
+                .isEqualTo(new ValueSnapshot.Omitted("ValueSummaryTest$Dependent(NoClassDefFoundError)"));
     }
 
     static Stream<Arguments> 値の有無() {

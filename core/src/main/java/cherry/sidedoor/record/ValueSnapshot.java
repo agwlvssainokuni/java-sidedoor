@@ -101,6 +101,13 @@ public sealed interface ValueSnapshot {
     /** アプリやフレームワークのクラスのオブジェクトと、その項目。 */
     record Fields(Class<?> type, Map<String, ValueSnapshot> values) implements ValueSnapshot {
 
+        static final String HIDDEN = "(親クラスの)";
+
+        /** 親のクラスにも同じ名前の項目があるか。あれば、取得メソッドがどちらの値を返すのか分からない。 */
+        public boolean isHiding(String name) {
+            return values.containsKey(HIDDEN + name);
+        }
+
         @Override
         public String kind() {
             return TypeNames.of(type);

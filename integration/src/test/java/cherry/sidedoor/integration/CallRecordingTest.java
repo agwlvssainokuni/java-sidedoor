@@ -38,6 +38,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import cherry.sidedoor.integration.ApiClient.Response;
+import cherry.sidedoor.integration.app.domain.Customer;
 import cherry.sidedoor.integration.app.domain.CustomerJdbcRepository;
 import cherry.sidedoor.integration.app.domain.CustomerRepository;
 import cherry.sidedoor.integration.app.domain.PurchaseOrderRepository;
@@ -270,6 +271,25 @@ class CallRecordingTest {
 
             putStub(script, script.get("script").stringValue());
             assertThat(user.send("POST", "/api/customers/alice/orders", "[]").status()).isEqualTo(200);
+        }
+
+        /** 登録する前のエンティティには、識別子がない。登録日は、リクエストの内容ではない。 */
+        @Test
+        void エンティティの引数は中の値で見分けるので作ったスクリプトを残しても別の顧客は登録される() {
+            assertThat(user.send("POST", "/api/customers/bob", null).status()).isEqualTo(200);
+            JsonNode record = records(1).getFirst();
+            JsonNode save = calls(record).get(1);
+            assertTarget(save, CustomerRepository.class, "save(java.lang.Object)");
+            JsonNode script = recordScript(record, save);
+            assertThat(script.get("conditional").booleanValue()).isTrue();
+            assertThat(script.get("script").stringValue()).contains("// arg0 は、name で見分けています\n",
+                    "  if (arg0?.getName?.() === \"bob\") return {id: ");
+
+            putStub(script, script.get("script").stringValue());
+            assertThat(user.send("POST", "/api/customers/bob", null).status()).isEqualTo(200);
+            assertThat(user.send("POST", "/api/customers/carol", null).status()).isEqualTo(200);
+            assertThat(customers.findAll()).extracting(Customer::getName).containsExactlyInAnyOrder("alice", "bob",
+                    "carol");
         }
 
         @Test
