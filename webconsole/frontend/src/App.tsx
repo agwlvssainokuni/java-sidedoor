@@ -35,6 +35,8 @@ import { reveal } from './reveal'
 import { buildScriptFile, downloadText, scriptFileName } from './scriptFile'
 import { toShortMethod } from './targets'
 import type { Failure, StubInfo } from './types'
+import { sameJson } from './sameJson'
+import { useStubs } from './useStubs'
 import { useTarget } from './useTarget'
 
 type TabKey = 'invoke' | 'stub' | 'record'
@@ -81,10 +83,10 @@ export function App() {
   const [result, setResult] = useState<ResultState>({ kind: 'idle' })
   const [history, setHistory] = useState<HistoryEntry[]>(loadHistory)
 
-  const [stubs, setStubs] = useState<StubInfo[]>([])
-  const [stubsLoaded, setStubsLoaded] = useState(false)
-  const [stubsFailure, setStubsFailure] = useState<Failure | null>(null)
-  const [reg, setReg] = useState<KeyedReg | null>(null)
+  const [reg, setRegState] = useState<KeyedReg | null>(null)
+  // 再描画の前に届いた応答とも比べられるよう、同期的に更新する参照も持つ。
+  const regRef = useRef(reg)
+  const setReg = (r: KeyedReg) => { regRef.current = r; setRegState(r) }
   const [stubMsg, setStubMsg] = useState<KeyedMsg>({ key: '', msg: NO_MSG })
   /** エディタを置き換える。前の内容についての案内は残さない。 */
   const replaceStub = (text: string) => {
@@ -101,35 +103,31 @@ export function App() {
   const running = result.kind === 'running'
   const runningRef = useRef(false)
   const invokeCtl = useRef<AbortController | null>(null)
-  const stubsCtl = useRef<AbortController | null>(null)
-  const lookupRef = useRef<{ key: string; ctl: AbortController } | null>(null)
+  // quiet は、一覧の中身が変わったときの取り直し(「確認中…」には戻さない)。
+  const lookupRef = useRef<{ key: string; ctl: AbortController; quiet: boolean } | null>(null)
   const stubBusyRef = useRef(false)
+  // 操作の最中で見送った取り直しがある。操作が終わってから行う。
+  const recheckRef = useRef(false)
   const [stubBusy, setStubBusy] = useState(false)
+  const targetRef = useRef({ committed, method })
+  targetRef.current = { committed, method }
 
   // ---- スタブ一覧 ----
-  const reloadStubs = useCallback(async () => {
-    stubsCtl.current?.abort()
-    const c = new AbortController()
-    stubsCtl.current = c
-    const r = await api.fetchStubs(c.signal)
-    if (c.signal.aborted) return
-    if (r.ok) {
-      setStubs(r.data)
-      setStubsFailure(null)
-      setStubsLoaded(true)
-    } else if (r.failure.type !== 'aborted') {
-      setStubsFailure(r.failure)
-      setStubsLoaded(true)
-    }
-  }, [])
-
-  useEffect(() => {
-    void reloadStubs()
-    return () => {
-      stubsCtl.current?.abort()
-      invokeCtl.current?.abort()
-    }
-  }, [reloadStubs])
+  const {
+    stubs,
+    loaded: stubsLoaded,
+    failure: stubsFailure,
+    reload: reloadStubs,
+    dropAuto,
+  } = useStubs(stubBusyRef, recheck)
+  /** 一覧の中身が変わったので、選択中の対象の登録状況も合わせる。 */
+  function recheck() {
+    recheckRef.current = stubBusyRef.current
+    if (stubBusyRef.current) return
+    const { committed: cn, method: m } = targetRef.current
+    if (cn && m) void lookup(cn, m, true)
+  }
+  useEffect(() => () => invokeCtl.current?.abort(), [])
 
   // 別のタブでの履歴の変更を取り込む。
   useEffect(() => {
@@ -141,18 +139,30 @@ export function App() {
   }, [])
 
   // ---- 対象の登録状況 ----
-  const lookup = useCallback(async (className: string, m: string) => {
+  const lookup = useCallback(async (className: string, m: string, quiet = false) => {
     const key = keyOf(className, m)
+    // 手動の確認の最中は、その応答に任せる(取り直しで「確認中…」のまま残さない)。
+    const running = lookupRef.current
+    if (quiet && running && !running.quiet && !running.ctl.signal.aborted) return
     lookupRef.current?.ctl.abort()
     const ctl = new AbortController()
-    lookupRef.current = { key, ctl }
-    setReg({ key, status: { state: 'checking' } })
+    lookupRef.current = { key, ctl, quiet }
+    if (!quiet) setReg({ key, status: { state: 'checking' } })
     const r = await api.fetchStub(className, m, ctl.signal)
     if (ctl.signal.aborted) return // 古い応答は捨てる
-    if (r.ok) setReg({ key, status: { state: 'found', stub: r.data } })
-    else if (r.failure.type === 'http' && r.failure.error.code === 'STUB_NOT_FOUND')
-      setReg({ key, status: { state: 'none' } })
-    else if (r.failure.type !== 'aborted') setReg({ key, status: { state: 'error', failure: r.failure } })
+    lookupRef.current = null
+    let status: Registered
+    if (r.ok) status = { state: 'found', stub: r.data }
+    else if (r.failure.type === 'http' && r.failure.error.code === 'STUB_NOT_FOUND') status = { state: 'none' }
+    else if (r.failure.type === 'aborted' || quiet) return // 取り直しの失敗では、前の状況を残す
+    else status = { state: 'error', failure: r.failure }
+    if (quiet) {
+      const prev = regRef.current
+      if (prev?.key === key && sameJson(prev.status, status)) return
+      // 登録状況が替わったので、その対象についてタブに残る「登録しました。」などは、もう事実と違う。
+      setStubMsg((p) => (p.key === key ? { key: '', msg: NO_MSG } : p))
+    }
+    setReg({ key, status })
   }, [])
 
   useEffect(() => {
@@ -223,12 +233,19 @@ export function App() {
     if (stubBusyRef.current) return
     stubBusyRef.current = true
     setStubBusy(true)
+    // 操作より前に出した取得の応答で、操作の結果を上書きしない。
+    dropAuto()
+    if (lookupRef.current?.quiet) {
+      lookupRef.current.ctl.abort()
+      recheckRef.current = true
+    }
     setMsg({ kind: 'busy', text })
     try {
       await op()
     } finally {
       stubBusyRef.current = false
       setStubBusy(false)
+      if (recheckRef.current) recheck()
     }
   }
   const tabMsg = (key: string) => (msg: OpMessage) => setStubMsg({ key, msg })

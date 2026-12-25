@@ -17,7 +17,7 @@
 import { mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '../helpers/fixtures'
-import { startStack, type Stack } from '../helpers/stack'
+import { root, startStack, type Stack } from '../helpers/stack'
 import { EXPECTED_SECURITY_HEADERS, SAMPLE, securityHeaders, selectTarget, setScript } from '../helpers/ui'
 
 const INT_STUB = 'toBeStubbed1(java.lang.Integer,java.lang.Integer)'
@@ -194,6 +194,24 @@ for (const keyed of [false, true]) {
       await expect(page.getByText('1 件のスタブを解除しました。')).toBeVisible()
       expect(await stubbed1()).toBe('1234')
       await expect(list.getByText('登録済みのスタブはありません。')).toBeVisible()
+    })
+
+    test('画面: CLI で登録・解除したスタブが、再読込みなしで一覧と登録状況に現れる', async ({ page }) => {
+      await page.goto(stack.consoleUrl)
+      await selectTarget(page, SAMPLE, INT_STUB)
+      await page.getByRole('tab', { name: 'スタブ' }).click()
+      const list = page.getByRole('region', { name: 'スタブ一覧' })
+      const panel = page.getByRole('tabpanel', { name: 'スタブ' })
+      await expect(list.getByText('登録済みのスタブはありません。')).toBeVisible()
+      await expect(panel.getByText('この対象のスタブは登録されていません。')).toBeVisible()
+
+      expect((await stack.runCli(['stub', 'put', path.join(root, 'demo', 'stub-samples')])).code).toBe(0)
+      await expect(list.getByRole('listitem')).toHaveCount(3, { timeout: 10_000 })
+      await expect(panel.getByText('登録済み', { exact: true })).toBeVisible()
+
+      expect((await stack.runCli(['stub', 'clear'])).code).toBe(0)
+      await expect(list.getByText('登録済みのスタブはありません。')).toBeVisible({ timeout: 10_000 })
+      await expect(panel.getByText('この対象のスタブは登録されていません。')).toBeVisible()
     })
 
     test('画面: 例外を投げるスタブを登録でき、呼び出すと例外が表示される', async ({ page }) => {

@@ -386,26 +386,62 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
     expect(checkedOf('基準にする')).toHaveLength(1)
   })
 
-  it('基準を手で選んだあとは、一覧が更新されても、比較先もそのまま動かさない', async () => {
+  it('基準だけ手で選んだあとは、基準は動かず、比較先は同じリクエストの最も新しい失敗に替わる', async () => {
+    const user = userEvent.setup()
+    await open(user)
+    await user.click(baseRadio(11)) // 同じリクエストの失敗がないので、比較先は未選択
+    expect(checkedOf('比較先にする')).toHaveLength(0)
+    await user.click(baseRadio(12))
+    expect(targetRadio(13)).toBeChecked()
+    const NEWER_BOB = [summary(16, 'POST /api/customers/bob', 500), summary(15, 'GET /api/new', 500)]
+    records = [...NEWER_BOB, ...RECORDS]
+    await reload(user)
+    await waitFor(() => expect(targetRadio(16)).toBeChecked())
+    expect(baseRadio(12)).toBeChecked()
+    expect(checkedOf('比較先にする')).toHaveLength(1)
+  })
+
+  it('比較先だけ手で選んだあとは、比較先は動かず、基準はそれより古い同じリクエストの最も新しい成功に替わる', async () => {
+    const user = userEvent.setup()
+    await open(user)
+    await user.click(targetRadio(11)) // 同じリクエストの古い成功がないので、基準は未選択
+    expect(checkedOf('基準にする')).toHaveLength(0)
+    expect(compareButton()).toHaveAttribute('aria-disabled', 'true')
+    await user.click(targetRadio(13))
+    expect(baseRadio(12)).toBeChecked()
+    // #13 より新しい成功は基準にならない。#13 と #12 の間に成功が現れれば、基準はそちらに替わる
+    records = [summary(15, 'POST /api/customers/bob', 201), RECORDS[0]!, summary(14, 'POST /api/customers/bob', 200), ...RECORDS.slice(1)]
+    await reload(user)
+    await waitFor(() => expect(baseRadio(14)).toBeChecked())
+    expect(targetRadio(13)).toBeChecked()
+  })
+
+  it('別のリクエストの失敗を比較先に選ぶと、基準もそのリクエストの成功に合う。相手がなければ未選択で「比べる」を押せない', async () => {
+    const list = [summary(15, 'GET /api/new', 500), summary(14, 'GET /api/new', 200), ...RECORDS]
+    records = list
+    const user = userEvent.setup()
+    await open(user)
+    expect(baseRadio(14)).toBeChecked()
+    await user.click(targetRadio(13))
+    expect(baseRadio(12)).toBeChecked()
+    expect(compareButton()).toHaveAttribute('aria-disabled', 'false')
+    await user.click(targetRadio(11))
+    expect(checkedOf('基準にする')).toHaveLength(0)
+    expect(compareButton()).toHaveAttribute('aria-disabled', 'true')
+    await user.click(compareButton())
+    expect(count('GET', '/comparison')).toBe(0)
+  })
+
+  it('両方を手で選べば、一覧が更新されても動かない', async () => {
     const user = userEvent.setup()
     await open(user)
     await user.click(baseRadio(11))
+    await user.click(targetRadio(13))
     records = [...NEWER, ...RECORDS]
     await reload(user)
     await waitFor(() => expect(inRec().getAllByRole('listitem')).toHaveLength(5))
     expect(baseRadio(11)).toBeChecked()
     expect(targetRadio(13)).toBeChecked()
-  })
-
-  it('比較先を手で選んだあとは、一覧が更新されても、基準もそのまま動かさない', async () => {
-    const user = userEvent.setup()
-    await open(user)
-    await user.click(targetRadio(11))
-    records = [...NEWER, ...RECORDS]
-    await reload(user)
-    await waitFor(() => expect(inRec().getAllByRole('listitem')).toHaveLength(5))
-    expect(targetRadio(11)).toBeChecked()
-    expect(baseRadio(12)).toBeChecked()
   })
 
   it('比べている間に提案が替わっても、比較は中断せず、結果が出る', async () => {
@@ -467,6 +503,7 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
     const user = userEvent.setup()
     await open(user)
     await user.click(baseRadio(11))
+    await user.click(targetRadio(13)) // 基準を手で選ぶと比較先は未選択になるので、両方選ぶ
     const g = deferred()
     gate['GET /comparison'] = g.p
     await user.click(compareButton())
@@ -492,13 +529,20 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
     expect(targetRadio(13)).toBeChecked()
   })
 
-  it('手で選んだ記録の片方が一覧から消えても、残った方は選んだまま。両方消えたら提案に戻る', async () => {
+  it('手で選んだ記録が一覧から消えたら、そちらは手で選んでいない扱いに戻る。両方消えたら提案に戻る', async () => {
     const user = userEvent.setup()
     await open(user)
     await user.click(baseRadio(11))
+    await user.click(targetRadio(13))
     records = [RECORDS[0]!, RECORDS[1]!] // #11 が消えた
     await reload(user)
     await waitFor(() => expect(inRec().getAllByRole('listitem')).toHaveLength(2))
+    expect(baseRadio(12)).toBeChecked() // 手で選んでいない基準は、一覧から求め直す
+    expect(targetRadio(13)).toBeChecked()
+
+    records = [RECORDS[0]!] // #12 も、手で選んだ #13 以外は何もない
+    await reload(user)
+    await waitFor(() => expect(inRec().getAllByRole('listitem')).toHaveLength(1))
     expect(checkedOf('基準にする')).toHaveLength(0)
     expect(targetRadio(13)).toBeChecked()
     expect(compareButton()).toHaveAttribute('aria-disabled', 'true')
@@ -507,6 +551,7 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
     await reload(user)
     await waitFor(() => expect(targetRadio(21)).toBeChecked())
     expect(baseRadio(20)).toBeChecked()
+    expect(resuggestButton()).not.toBeInTheDocument()
   })
 
   it('対象アプリが再起動して同じ番号の別の記録が現れても、前に手で選んだ選択は戻らない', async () => {
@@ -531,7 +576,8 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
     const note = inRec().getByText('基準 #12 と比較先 #13 を比べます。')
     expect(note).toHaveClass('muted')
     await user.click(baseRadio(11))
-    expect(inRec().getByText(/手で選んだあとは、一覧が更新されても変わりません。/)).toBeInTheDocument()
+    await user.click(targetRadio(13))
+    expect(inRec().getByText(/手で選んだ記録は、一覧が更新されても変わりません。/)).toBeInTheDocument()
     expect(inRec().queryByText(/選んであります|自動で選びます/)).not.toBeInTheDocument()
     expect(inRec().getByText('基準 #11 と比較先 #13 を比べます。')).toBeInTheDocument()
     await user.click(compareButton())
@@ -867,13 +913,13 @@ describe('記録のタブ: 遅れて届いた応答', () => {
     render(<App />)
     await openRecording(user)
     await inRec().findAllByRole('listitem')
-    await user.click(baseRadio(12))
+    await user.click(baseRadio(11))
     await user.click(targetRadio(13))
     const g = deferred()
     gate['GET /comparison'] = g.p
     ignoreAbort = true
     await user.click(compareButton())
-    await user.click(baseRadio(11))
+    await user.click(baseRadio(12))
     comparison = (b, t) => json(200, { base: Number(b), target: Number(t), differences: [], rollbackPoints: [] })
     await user.click(compareButton())
     expect(await inRec().findByText(/結果の違いはありません/)).toBeInTheDocument()
@@ -1227,6 +1273,8 @@ describe('記録のタブ: 一覧の自動更新', () => {
     // 提案と同じ選択は手で選んだことにならないので、別の記録を経て選び直す
     await user.click(baseRadio(11))
     await user.click(baseRadio(12))
+    await user.click(targetRadio(11))
+    await user.click(targetRadio(13)) // 比較先も手で選ぶ(基準が消えても比較先は動かない)
     await user.click(compareButton())
     await user.click(inRec().getByRole('button', { name: '内容: #12 POST /api/customers/bob' }))
     expect(inRec().getByRole('region', { name: '記録の内容' })).toBeInTheDocument()

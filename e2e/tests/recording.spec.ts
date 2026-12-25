@@ -47,6 +47,17 @@ test.describe('呼出しの記録と比較', () => {
     await stack.clearStubs()
   }
 
+  /** 2回目だけ失敗するアプリの代わりに、2回目の前に例外を投げるスタブを登録する。 */
+  async function failStubbed1() {
+    const stub = `/sidedoor/v1/stub?${new URLSearchParams({ className: SAMPLE, method: STUBBED1 })}`
+    const put = await stack.demoFetch(stub, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ script: `throw new (Java.type('java.lang.IllegalStateException'))('2回目')` }),
+    })
+    expect(put.status).toBe(200)
+  }
+
   /**
    * 記録を始め、同じ要求の1回目(成功)と2回目(例外のスタブで失敗)を記録して、画面で比べる。
    *
@@ -59,15 +70,8 @@ test.describe('呼出しの記録と比較', () => {
     await page.getByRole('button', { name: '記録を始める' }).click()
     await expect(page.getByText('記録中', { exact: true })).toBeVisible()
 
-    // 2回目だけ失敗するアプリの代わりに、2回目の前に例外を投げるスタブを登録する。
     expect((await stack.demoFetch(STUBBED1_URL)).status).toBe(200)
-    const stub = `/sidedoor/v1/stub?${new URLSearchParams({ className: SAMPLE, method: STUBBED1 })}`
-    const put = await stack.demoFetch(stub, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ script: `throw new (Java.type('java.lang.IllegalStateException'))('2回目')` }),
-    })
-    expect(put.status).toBe(200)
+    await failStubbed1()
     expect((await stack.demoFetch(STUBBED1_URL)).status).toBe(500)
 
     // 「再読込み」を押さなくても、記録中は一覧に現れる。
@@ -154,6 +158,28 @@ test.describe('呼出しの記録と比較', () => {
     await expect(target(0)).toBeChecked()
     await expect(base(3)).toBeChecked()
     await expect(auto).toBeHidden()
+  })
+
+  test('比較先に別のリクエストの失敗を選ぶと、基準もそのリクエストの成功に替わる', async ({ page }) => {
+    await reset()
+    await recording(true)
+    const urls = [STUBBED1_URL, `${STUBBED1_URL}&n=other`]
+    for (const u of urls) expect((await stack.demoFetch(u)).status).toBe(200)
+    await failStubbed1()
+    for (const u of urls) expect((await stack.demoFetch(u)).status).toBe(500)
+
+    await page.goto(stack.consoleUrl)
+    await page.getByRole('tab', { name: '記録' }).click()
+    const list = page.getByRole('region', { name: '記録の一覧' })
+    const items = list.getByRole('listitem')
+    await expect(items).toHaveCount(4)
+    await expect(items.nth(0).getByRole('radio', { name: /^比較先/ })).toBeChecked()
+    await expect(items.nth(2).getByRole('radio', { name: /^基準/ })).toBeChecked()
+
+    await items.nth(1).getByRole('radio', { name: /^比較先/ }).check()
+    await expect(items.nth(3).getByRole('radio', { name: /^基準/ })).toBeChecked()
+    await list.getByRole('button', { name: '比べる' }).click()
+    await expect(page.getByRole('region', { name: 'スタブの候補' })).toContainText('例外が違う')
   })
 
   test('「記録」のタブでは対象の欄を隠し、タブの位置は変わらない', async ({ page }) => {

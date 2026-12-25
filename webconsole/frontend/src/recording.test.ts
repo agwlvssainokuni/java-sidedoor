@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { isUnsupported, kindLabel, ROLLBACK_SCRIPT, startedTransaction, stubTarget, suggestPair } from './recording'
+import { isUnsupported, kindLabel, ROLLBACK_SCRIPT, selectPair, startedTransaction, stubTarget, suggestPair } from './recording'
 
 describe('recording', () => {
   it('経路がない 404 だけを、記録に対応していない応答とみなす', () => {
@@ -92,5 +92,54 @@ describe('suggestPair', () => {
     expect(suggestPair([rec(2, POST, 400), rec(1, POST, 302)])).toEqual({ baseId: 1, targetId: 2 })
     expect(suggestPair([rec(2, POST, 399), rec(1, POST, 200)])).toBeNull()
     expect(suggestPair([rec(2, POST, 500), rec(1, POST, 400)])).toBeNull()
+  })
+})
+
+describe('selectPair', () => {
+  const rec = (id: number, request: string, status: number) => ({
+    id, startedAt: '2026-12-24T10:00:00+09:00', request, status, callCount: 1,
+  })
+  const NONE = { baseId: null, targetId: null }
+  const A = 'POST /a'
+  const B = 'GET /b'
+  // 新しい順
+  const list = [
+    rec(8, B, 500), rec(7, A, 500), rec(6, A, 201), rec(5, B, 200), rec(4, A, 500), rec(3, A, 200), rec(2, B, 404), rec(1, A, 201),
+  ]
+
+  it('どちらも手で選んでいなければ、suggestPair と同じ。組がなければ両方未選択', () => {
+    expect(selectPair(list, NONE)).toEqual({ baseId: 5, targetId: 8 })
+    expect(selectPair([rec(2, A, 201), rec(1, A, 500)], NONE)).toEqual(NONE)
+    expect(selectPair([], NONE)).toEqual(NONE)
+  })
+
+  it('比較先だけなら、基準はそれより古い同じリクエストの成功のうち最も新しいもの', () => {
+    expect(selectPair(list, { baseId: null, targetId: 7 })).toEqual({ baseId: 6, targetId: 7 })
+    expect(selectPair(list, { baseId: null, targetId: 4 })).toEqual({ baseId: 3, targetId: 4 })
+    expect(selectPair(list, { baseId: null, targetId: 8 })).toEqual({ baseId: 5, targetId: 8 })
+  })
+
+  it('比較先が成功でも、それより古い同じリクエストの成功を基準にする', () => {
+    expect(selectPair(list, { baseId: null, targetId: 6 })).toEqual({ baseId: 3, targetId: 6 })
+  })
+
+  it('比較先だけで、より古い同じリクエストの成功がなければ基準は未選択', () => {
+    expect(selectPair(list, { baseId: null, targetId: 2 })).toEqual({ baseId: null, targetId: 2 })
+    expect(selectPair(list, { baseId: null, targetId: 1 })).toEqual({ baseId: null, targetId: 1 })
+  })
+
+  it('基準だけなら、比較先は同じリクエストの失敗のうち最も新しいもの(基準より古くてもよい)', () => {
+    expect(selectPair(list, { baseId: 3, targetId: null })).toEqual({ baseId: 3, targetId: 7 })
+    expect(selectPair(list, { baseId: 7, targetId: null })).toEqual({ baseId: 7, targetId: 4 }) // 基準自身は除く
+    expect(selectPair(list, { baseId: 5, targetId: null })).toEqual({ baseId: 5, targetId: 8 })
+  })
+
+  it('基準だけで、同じリクエストの失敗がなければ比較先は未選択', () => {
+    expect(selectPair([rec(2, A, 201), rec(1, A, 200)], { baseId: 1, targetId: null })).toEqual({ baseId: 1, targetId: null })
+    expect(selectPair([rec(2, A, 500), rec(1, B, 200)], { baseId: 1, targetId: null })).toEqual({ baseId: 1, targetId: null })
+  })
+
+  it('両方を手で選んだら、その2つ(一覧に関係なく)', () => {
+    expect(selectPair(list, { baseId: 1, targetId: 8 })).toEqual({ baseId: 1, targetId: 8 })
   })
 })
