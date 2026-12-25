@@ -83,6 +83,7 @@ let records: RecordSummary[]
 let details: Record<number, any>
 let comparison: (base: string, target: string) => Response
 let recordScript: (id: string, call: string) => Response
+let stubList: unknown[]
 let recordingStatus: (() => Response) | null
 let recordsResponse: (() => Response) | null
 let gate: Record<string, Promise<void> | undefined>
@@ -102,6 +103,7 @@ beforeEach(() => {
   details = { 13: detail13, 12: detail12 }
   comparison = () => json(200, COMPARISON)
   recordScript = () => json(200, SCRIPT_OK)
+  stubList = []
   recordingStatus = null
   recordsResponse = null
   gate = {}
@@ -125,7 +127,7 @@ beforeEach(() => {
           const m = cn === SVC ? REGISTER : FIND
           return json(200, { methods: [{ method: m, shortMethod: m.replace('java.lang.', ''), returnType: 'void', declaringClass: cn }] })
         }
-        case 'GET /stubs': return json(200, { stubs: [] })
+        case 'GET /stubs': return json(200, { stubs: stubList })
         case 'GET /stub': return json(404, { code: 'STUB_NOT_FOUND', message: 'none' })
         case 'PUT /stub': return json(200, { className: 'x', method: 'y', script: call.body.script })
         case 'GET /recording': return recordingStatus ? recordingStatus() : json(200, { enabled })
@@ -1556,5 +1558,249 @@ describe('記録のタブ: 結果を見える位置へ寄せる', () => {
     await flush()
     expect(reveal).toHaveBeenCalledTimes(1)
     expect(revealedEl(0)).toBe(inRec().getByRole('region', { name: '記録の内容' }))
+  })
+})
+
+describe('記録のタブ: スクリプトの形(引数の条件)', () => {
+  const FROM_BASE = '基準と同じ結果のスタブを用意'
+  const TO_UNCONDITIONAL = '引数によらず返す形にする'
+  const TO_CONDITIONAL = '同じ引数のときだけ返す形にする'
+  const COND_TEXT = '記録と同じ引数のときだけこの結果を返し、ほかの引数では元の処理を行います。'
+  const ALWAYS_TEXT = '引数によらず、いつもこの結果を返します。'
+  const COND = {
+    ...SCRIPT_OK,
+    script: '// cond\nrecorded()',
+    conditional: true,
+    unconditional: { script: '// uncond\n({id: 1})', notes: [] as string[] },
+  }
+  const candidate = () => within(inRec().getByRole('region', { name: 'スタブの候補' }))
+  const msgOf = () => document.querySelector<HTMLElement>('#op-panel-stub .op-status')!
+  const toUncond = () => screen.queryByRole('button', { name: TO_UNCONDITIONAL })
+  const toCond = () => screen.queryByRole('button', { name: TO_CONDITIONAL })
+  const sentScript = () => calls.filter((c) => c.path === '/record-script').at(-1)!.params
+
+  async function prepare(user: User) {
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+    await compare(user)
+    await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
+    await screen.findByRole('button', { name: TO_UNCONDITIONAL })
+  }
+  const typeInStub = async (user: User, text: string) => {
+    await user.click(screen.getByRole('textbox', { name: '戻り値のスクリプト' }))
+    await user.keyboard(text)
+  }
+
+  it('比較の結果からは、比較先の記録と呼出しの index も送る', async () => {
+    recordScript = () => json(200, COND)
+    const user = userEvent.setup()
+    await prepare(user)
+    expect(Object.fromEntries(sentScript())).toEqual({ id: '12', call: '1', target: '13', targetCall: '1' })
+  })
+
+  it('比較先の呼出しが別のメソッドなら、target は送らない', async () => {
+    recordScript = () => json(200, COND)
+    comparison = () =>
+      json(200, { ...COMPARISON, differences: [{ ...diffPresence, target: { ...diffPresence.target, method: REGISTER } }] })
+    const user = userEvent.setup()
+    await prepare(user)
+    expect(Object.fromEntries(sentScript())).toEqual({ id: '12', call: '1' })
+  })
+
+  it('比較先の呼出しがなければ、target は送らない', async () => {
+    recordScript = () => json(200, COND)
+    comparison = () => json(200, { ...COMPARISON, differences: [{ kind: 'PRESENCE', base: diffPresence.base }] })
+    const user = userEvent.setup()
+    await prepare(user)
+    expect(Object.fromEntries(sentScript())).toEqual({ id: '12', call: '1' })
+  })
+
+  it('記録の内容からは、target を送らない', async () => {
+    recordScript = () => json(200, COND)
+    const user = userEvent.setup()
+    render(<App />)
+    await openRecording(user)
+    await user.click(await inRec().findByRole('button', { name: /^内容: #13/ }))
+    const buttons = await inRec().findAllByRole('button', { name: /^同じ結果のスタブを用意/ })
+    await user.click(buttons[1]!)
+    await screen.findByRole('button', { name: TO_UNCONDITIONAL })
+    expect(Object.fromEntries(sentScript())).toEqual({ id: '13', call: '1' })
+  })
+
+  it('条件つきの形では、その説明を示し、「引数によらず返す形にする」を文言の外に出す', async () => {
+    recordScript = () => json(200, COND)
+    const user = userEvent.setup()
+    await prepare(user)
+    expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${COND_TEXT}「登録」を押すと効きます。`)
+    expect(msgOf()).not.toContainElement(toUncond())
+    expect(toCond()).not.toBeInTheDocument()
+    expect(stubEditorText()).toBe(COND.script)
+  })
+
+  it('スクリプトを入れたとき・切り替えたときは、「登録」と説明を見える位置へ寄せる。対象を選ぶだけなら動かさない', async () => {
+    recordScript = () => json(200, COND)
+    const user = userEvent.setup()
+    await prepare(user)
+    const op = () => vi.mocked(reveal).mock.calls.map((c) => c[0] as HTMLElement).filter((e) => e.closest('#op-panel-stub'))
+    await waitFor(() => expect(op()).toHaveLength(1))
+    expect(op()[0]).toContainElement(screen.getByRole('button', { name: '登録' }))
+    expect(op()[0]).toContainElement(msgOf())
+    expect(op()[0]).toContainElement(toUncond())
+    await user.click(toUncond()!)
+    await waitFor(() => expect(op()).toHaveLength(2))
+    await user.click(screen.getByRole('tab', { name: '記録' }))
+    await user.click(candidate().getByRole('button', { name: /^スタブを用意/ }))
+    await settle()
+    expect(op()).toHaveLength(2)
+  })
+
+  it('notes のある条件つきの形では、注意の文言に説明を加える', async () => {
+    recordScript = () => json(200, { ...COND, notes: ['orders は含めていません'] })
+    const user = userEvent.setup()
+    await prepare(user)
+    expect(msgOf()).toHaveTextContent(`注意があります。${COND_TEXT}`)
+    expect(msgOf().querySelector('.notice')).toHaveClass('warn')
+  })
+
+  it('切り替えるとエディタと文言が替わり、フォーカスはボタンに残り、往復できる。登録はしない', async () => {
+    recordScript = () => json(200, COND)
+    const user = userEvent.setup()
+    await prepare(user)
+    const b = toUncond()!
+    await user.click(b)
+    await waitFor(() => expect(stubEditorText()).toBe(COND.unconditional.script))
+    expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${ALWAYS_TEXT}`)
+    expect(msgOf()).not.toHaveTextContent('ほかの引数')
+    const back = await screen.findByRole('button', { name: TO_CONDITIONAL })
+    expect(back).toHaveFocus()
+    expect(toUncond()).not.toBeInTheDocument()
+    await user.click(back)
+    await waitFor(() => expect(stubEditorText()).toBe(COND.script))
+    expect(msgOf()).toHaveTextContent(COND_TEXT)
+    expect(await screen.findByRole('button', { name: TO_UNCONDITIONAL })).toHaveFocus()
+    await settle()
+    expect(count('PUT', '/stub')).toBe(0)
+  })
+
+  it('引数によらず返す形に notes があれば、注意の文言に替わる', async () => {
+    recordScript = () => json(200, { ...COND, unconditional: { script: '// u', notes: ['orders は含めていません'] } })
+    const user = userEvent.setup()
+    await prepare(user)
+    await user.click(toUncond()!)
+    await waitFor(() => expect(msgOf()).toHaveTextContent(`注意があります。${ALWAYS_TEXT}`))
+    expect(msgOf().querySelector('.notice')).toHaveClass('warn')
+    await user.click(await screen.findByRole('button', { name: TO_CONDITIONAL }))
+    await waitFor(() => expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${COND_TEXT}`))
+  })
+
+  it('エディタを直したら、ボタンを出さない。直した内容を元に戻せば、また出る', async () => {
+    recordScript = () => json(200, COND)
+    const user = userEvent.setup()
+    await prepare(user)
+    await typeInStub(user, 'x')
+    await waitFor(() => expect(toUncond()).not.toBeInTheDocument())
+    await user.keyboard('{Backspace}')
+    expect(await screen.findByRole('button', { name: TO_UNCONDITIONAL })).toBeInTheDocument()
+  })
+
+  it('切り替えた形を直したときも、ボタンを出さない', async () => {
+    recordScript = () => json(200, COND)
+    const user = userEvent.setup()
+    await prepare(user)
+    await user.click(toUncond()!)
+    await screen.findByRole('button', { name: TO_CONDITIONAL })
+    await typeInStub(user, 'x')
+    await waitFor(() => expect(toCond()).not.toBeInTheDocument())
+  })
+
+  it('引数のあるメソッドで条件のない形なら、「いつも返す」と示し、ボタンは出さない', async () => {
+    recordScript = () => json(200, { ...SCRIPT_OK, conditional: false })
+    const user = userEvent.setup()
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+    await compare(user)
+    await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
+    await waitFor(() => expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${ALWAYS_TEXT}「登録」を押すと効きます。`))
+    expect(toUncond()).not.toBeInTheDocument()
+    expect(toCond()).not.toBeInTheDocument()
+  })
+
+  it('引数のないメソッドと、conditional のない古い応答では、形の説明を加えない', async () => {
+    recordScript = () => json(200, { ...SCRIPT_OK, method: 'findAll()', conditional: false })
+    const user = userEvent.setup()
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+    await compare(user)
+    await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
+    await waitFor(() => expect(msgOf()).toHaveTextContent('確かめたスクリプトを入れました。「登録」を押すと効きます。'))
+    expect(msgOf()).not.toHaveTextContent('引数')
+  })
+
+  it('対象が替わると、ボタンは消える', async () => {
+    recordScript = () => json(200, COND)
+    const user = userEvent.setup()
+    await prepare(user)
+    // 別の対象のスタブを用意する(前の対象の形のボタンは、新しい対象には出さない)。
+    await user.click(screen.getByRole('tab', { name: '記録' }))
+    await user.click(await inRec().findByRole('button', { name: /^内容: #13/ }))
+    const view = () => within(inRec().getByRole('region', { name: '記録の内容' }))
+    await user.click(await view().findByRole('button', { name: /^スタブを用意: CustomerService#/ }))
+    await waitFor(() => expect(screen.getByLabelText('クラス')).toHaveValue(SVC))
+    expect(toUncond()).not.toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: '記録' }))
+    await user.click(await view().findByRole('button', { name: /^スタブを用意: CustomerRepository#/ }))
+    await waitFor(() => expect(screen.getByLabelText('クラス')).toHaveValue(REPO))
+    expect(toUncond()).not.toBeInTheDocument()
+  })
+
+  it('登録すると、ボタンは消える', async () => {
+    recordScript = () => json(200, COND)
+    const user = userEvent.setup()
+    await prepare(user)
+    await waitFor(() => expect(screen.getByRole('button', { name: '登録' })).toHaveAttribute('aria-disabled', 'false'))
+    await user.click(screen.getByRole('button', { name: '登録' }))
+    expect(await screen.findByText('登録しました。')).toBeInTheDocument()
+    expect(toUncond()).not.toBeInTheDocument()
+  })
+
+  it('一覧から別のスタブを選ぶと、ボタンは消える', async () => {
+    recordScript = () => json(200, COND)
+    stubList = [{ className: SVC, method: REGISTER, script: '1' }]
+    const user = userEvent.setup()
+    await prepare(user)
+    await user.click(await within(screen.getByRole('region', { name: 'スタブ一覧' })).findByTitle(`${SVC}#${REGISTER}`))
+    await waitFor(() => expect(stubEditorText()).toBe('1'))
+    expect(toUncond()).not.toBeInTheDocument()
+  })
+
+  it('記録の内容から別のスクリプトを入れると、ボタンは新しい形のものになる', async () => {
+    recordScript = () => json(200, COND)
+    const user = userEvent.setup()
+    await prepare(user)
+    recordScript = () => json(200, SCRIPT_OK)
+    await user.click(screen.getByRole('tab', { name: '記録' }))
+    await user.click(await inRec().findByRole('button', { name: /^内容: #13/ }))
+    await user.click((await inRec().findAllByRole('button', { name: /^同じ結果のスタブを用意/ }))[1]!)
+    await waitFor(() => expect(stubEditorText()).toBe(SCRIPT_OK.script))
+    expect(toUncond()).not.toBeInTheDocument()
+  })
+
+  it('スクリーンリーダー向けの通知(role=status)に、ボタンを含めない', async () => {
+    recordScript = () => json(200, COND)
+    const user = userEvent.setup()
+    await prepare(user)
+    expect(toUncond()!.closest('[role="status"]')).toBeNull()
+  })
+
+  it('比べるの案内は、同じ引数のときに結果を返すと説明する', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+    await compare(user)
+    expect(candidate().getByText(/基準と同じ引数のときに、基準の結果を返すスクリプトを作ります。「スタブを用意」は、対象を選ぶだけで、スクリプトは変えません。/)).toBeInTheDocument()
   })
 })

@@ -24,6 +24,14 @@ export type OpMessage =
   | { kind: 'warn'; text: string }
   | { kind: 'failed'; failure: Failure }
 
+/** 入れたスクリプトの、もう一方の形。切り替えると、いまの形が「もう一方」になる。 */
+export interface ScriptAlt {
+  script: string
+  message: OpMessage
+  /** 切り替えた先が、引数によらず返す形か */
+  unconditional: boolean
+}
+
 /** 登録・解除などの操作結果。スクリーンリーダーにも通知する。 */
 export function OpStatus({ message }: { message: OpMessage }) {
   return (

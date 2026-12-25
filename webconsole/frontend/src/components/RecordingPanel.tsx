@@ -16,7 +16,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { firstCallLabel, formatStarted, isFailedStatus, pairWarnings, ROLLBACK_SCRIPT } from '../recording'
-import type { OpMessage } from './OpStatus'
+import type { OpMessage, ScriptAlt } from './OpStatus'
 import type { RecordScript, RecordSummary } from '../types'
 import { reveal } from '../reveal'
 import { openId, useRecording } from '../useRecording'
@@ -31,14 +31,34 @@ interface Props {
   /** 記録のタブが選ばれている。初めて true になったときから API を呼ぶ。 */
   active: boolean
   /** 対象を選んでスタブのタブを開く。script があれば戻り値のスクリプトも置き換える(登録はしない)。 */
-  onPrepareStub: (className: string, method: string, script?: string, message?: OpMessage) => void
+  onPrepareStub: (className: string, method: string, script?: string, message?: OpMessage, alt?: ScriptAlt) => void
 }
 
 /** 記録から作ったスクリプトを入れたあとに、スタブのタブへ示す文言。notes はスクリプトの先頭のコメントにもあるので、並べない。 */
-function scriptMessage(s: RecordScript): OpMessage {
-  return s.notes.length === 0
-    ? { kind: 'ok', text: '記録と同じ結果になることを確かめたスクリプトを入れました。「登録」を押すと効きます。' }
-    : { kind: 'warn', text: '作ったスクリプトには注意があります。先頭のコメントを確かめ、必要なら直してから登録してください。' }
+function scriptMessage(s: RecordScript, notes: string[], conditional: boolean | undefined): OpMessage {
+  // 引数のないメソッドは、形を分ける意味がないので触れない。
+  const hasArgs = !s.method.endsWith('()')
+  const shape =
+    conditional === true
+      ? '記録と同じ引数のときだけこの結果を返し、ほかの引数では元の処理を行います。'
+      : conditional === false && hasArgs
+        ? '引数によらず、いつもこの結果を返します。'
+        : ''
+  return notes.length === 0
+    ? { kind: 'ok', text: `記録と同じ結果になることを確かめたスクリプトを入れました。${shape}「登録」を押すと効きます。` }
+    : { kind: 'warn', text: `作ったスクリプトには注意があります。${shape}先頭のコメントを確かめ、必要なら直してから登録してください。` }
+}
+
+/** 作ったスクリプトを入れる。引数によらず返す形があれば、切り替えられるようにする。 */
+function applyScript(s: RecordScript, prepare: Props['onPrepareStub']) {
+  const u = s.unconditional
+  prepare(
+    s.className,
+    s.method,
+    s.script,
+    scriptMessage(s, s.notes, s.conditional),
+    u && { script: u.script, message: scriptMessage(s, u.notes, false), unconditional: true },
+  )
 }
 
 function RecordItem({
@@ -124,8 +144,7 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
   }, [rec.detail])
   const script: ScriptOps = {
     state: rec.script,
-    run: (key, id, call) =>
-      void rec.makeScript(key, id, call, (s) => onPrepareStub(s.className, s.method, s.script, scriptMessage(s))),
+    run: (key, id, call, target) => void rec.makeScript(key, id, call, target, (s) => applyScript(s, onPrepareStub)),
   }
 
   let body

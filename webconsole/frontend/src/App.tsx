@@ -23,7 +23,7 @@ import { FailureView } from './components/FailureView'
 import { HistoryList } from './components/HistoryList'
 import { RecordingPanel } from './components/RecordingPanel'
 import { OpStatus } from './components/OpStatus'
-import type { OpMessage } from './components/OpStatus'
+import type { OpMessage, ScriptAlt } from './components/OpStatus'
 import { ResultView } from './components/ResultView'
 import type { ResultState } from './components/ResultView'
 import { StubList } from './components/StubList'
@@ -57,7 +57,8 @@ const keyOf = (className: string, method: string) => `${className}#${method}`
 // 登録状況と操作結果は、どの対象についてのものかを key で持つ。
 // 表示は現在の対象と key が一致するものだけにして、別の対象に前の結果が出ないようにする。
 interface KeyedReg { key: string; status: Registered }
-interface KeyedMsg { key: string; msg: OpMessage }
+/** shown は、alt を出してよい間のエディタの内容(入れたスクリプトのまま)。 */
+interface KeyedMsg { key: string; msg: OpMessage; shown?: string; alt?: ScriptAlt }
 const NO_MSG: OpMessage = { kind: 'none' }
 
 export function App() {
@@ -94,10 +95,34 @@ export function App() {
     setStubDoc(replaced(text))
     setStubMsg({ key: '', msg: NO_MSG })
   }
+  const stubOpEl = useRef<HTMLDivElement>(null)
+  // 記録から作ったスクリプトを入れた回数。長いスクリプトでも、「登録」と説明が見える位置へ寄せる。
+  const [inserted, setInserted] = useState(0)
+  useEffect(() => {
+    if (inserted > 0) reveal(stubOpEl.current)
+  }, [inserted])
+  /** 入れたスクリプトの、もう一方の形に替える。 */
+  const switchScript = () => {
+    if (!stubAlt || stubMsg.shown === undefined) return
+    stubText.current = stubAlt.script
+    setStubDoc(replaced(stubAlt.script))
+    setStubMsg({
+      key: stubMsg.key,
+      msg: stubAlt.message,
+      shown: stubAlt.script,
+      alt: { script: stubMsg.shown, message: stubMsg.msg, unconditional: !stubAlt.unconditional },
+    })
+    setInserted((n) => n + 1)
+  }
+  // 別の対象になったら、形の切替えは戻っても出さない(エディタは前の対象のスクリプトのままなので、取り違えやすい)。
+  useEffect(() => {
+    setStubMsg((p) => (p.alt && p.key !== targetKey ? { ...p, alt: undefined } : p))
+  }, [targetKey])
   const [listMsg, setListMsg] = useState<OpMessage>(NO_MSG)
 
   const registered: Registered | null = reg && reg.key === targetKey ? reg.status : null
   const shownStubMsg = stubMsg.key === targetKey ? stubMsg.msg : NO_MSG
+  const stubAlt = stubMsg.key === targetKey ? stubMsg.alt : undefined
 
   const resultEl = useRef<HTMLDivElement>(null)
   const running = result.kind === 'running'
@@ -327,10 +352,13 @@ export function App() {
   }
 
   /** 記録のタブから、対象を選んでスタブのタブを開く。script があるときだけエディタを置き換える。 */
-  function prepareStub(className: string, m: string, script?: string, message?: OpMessage) {
+  function prepareStub(className: string, m: string, script?: string, message?: OpMessage, alt?: ScriptAlt) {
     target.applyTarget({ className, method: m, beanName: '' })
-    if (script !== undefined) replaceStub(script)
-    if (message) setStubMsg({ key: keyOf(className, m), msg: message })
+    if (script !== undefined) {
+      replaceStub(script)
+      setInserted((n) => n + 1)
+    }
+    if (message) setStubMsg({ key: keyOf(className, m), msg: message, shown: script, alt })
     setTab('stub')
     // 押したボタンは隠れるので、キーボードの位置を見失わないようにする。
     document.getElementById('op-tab-stub')?.focus()
@@ -440,19 +468,29 @@ export function App() {
                 最後の式の値が戻り値になります。元の引数は <span className="mono">arg0</span>、
                 <span className="mono">arg1</span>…、元の処理は <span className="mono">proceed()</span> で使えます。
               </div>
-              <div className="actions bar">
-                <Button
-                  className="primary"
-                  onClick={() => void doRegister()}
-                  disabled={!ready || stubBusy || stubScript.trim() === ''}
-                >
-                  登録
-                </Button>
-                <Button onClick={() => void doUnregister()} disabled={!ready || stubBusy}>
-                  解除
-                </Button>
+              <div ref={stubOpEl}>
+                <div className="actions bar">
+                  <Button
+                    className="primary"
+                    onClick={() => void doRegister()}
+                    disabled={!ready || stubBusy || stubScript.trim() === ''}
+                  >
+                    登録
+                  </Button>
+                  <Button onClick={() => void doUnregister()} disabled={!ready || stubBusy}>
+                    解除
+                  </Button>
+                </div>
+                <OpStatus message={shownStubMsg} />
+                {/* 人が直した内容を消さないよう、入れたスクリプトのままの間だけ出す。 */}
+                {shownStubMsg.kind !== 'none' && stubAlt && stubScript === stubMsg.shown && (
+                  <div className="actions bar">
+                    <Button className="small" onClick={switchScript}>
+                      {stubAlt.unconditional ? '引数によらず返す形にする' : '同じ引数のときだけ返す形にする'}
+                    </Button>
+                  </div>
+                )}
               </div>
-              <OpStatus message={shownStubMsg} />
               {SavePane}
             </div>
 

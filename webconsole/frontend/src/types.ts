@@ -152,10 +152,20 @@ export interface Comparison {
   rollbackPoints: RollbackPoint[]
 }
 
+/** 記録とその中の呼出し(index)。 */
+export interface CallRef {
+  id: number
+  call: number
+}
+
 /** 記録した呼出しと同じ結果になる、スタブのスクリプト。notes が空なら、同じ結果になることを確かめてある。 */
 export interface RecordScript {
   className: string
   method: string
   script: string
   notes: string[]
+  /** 記録と同じ引数のときだけ結果を返す形なら true。古い対象アプリの応答には付かない。 */
+  conditional?: boolean
+  /** conditional が true のときだけ付く、引数によらず返す形。 */
+  unconditional?: { script: string; notes: string[] }
 }
