@@ -1,0 +1,118 @@
+/*
+ * Copyright 2026 agwlvssainokuni
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import path from 'node:path'
+import { expect, test } from '../helpers/fixtures'
+import { root, startStack, type Stack } from '../helpers/stack'
+
+const SHOP = 'cherry.sidedoor.demo.shop'
+const SHOP_STUBS = path.join(root, 'demo', 'shop-stubs')
+
+test.describe('注文のシナリオ', () => {
+  let stack: Stack
+  test.beforeAll(async () => {
+    stack = await startStack({ demoKey: 'order-key', consoleKey: 'order-key', cliKey: 'order-key' })
+  })
+  test.afterAll(async () => {
+    await stack?.stop()
+  })
+
+  const post = async (url: string, body: unknown) =>
+    (await stack.demoFetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })).status
+  const order = (orderNo: string, productCode: string) =>
+    post('/api/orders', { orderNo, customerId: 'C001', productCode, quantity: 1 })
+  const ship = (orderNo: string) => post('/api/shipments', { orderNo })
+
+  test('同じ注文の失敗の原因を、候補のスタブで1つずつ解消する', async ({ page }) => {
+    await page.goto(stack.consoleUrl)
+    await page.getByRole('tab', { name: '記録' }).click()
+    await page.getByRole('button', { name: '記録を始める' }).click()
+    await expect(page.getByText('記録中', { exact: true })).toBeVisible()
+    expect(await order('E-001', 'P001')).toBe(201)
+
+    const items = page.getByRole('region', { name: '記録の一覧' }).getByRole('listitem')
+    const candidate = page.getByRole('region', { name: 'スタブの候補' })
+    const causes = [
+      'StockRepository#decrease(String,int)',
+      'PaymentGateway#charge(String,BigDecimal)',
+      'OrderRepository#insert(Order)',
+    ]
+    for (const [i, cause] of causes.entries()) {
+      expect(await order('E-001', 'P001')).toBe(409)
+      await page.getByRole('tab', { name: '記録' }).click()
+      await expect(items).toHaveCount(i + 2)
+      await expect(page.getByText(`基準 #1 と比較先 #${i + 2} を比べます。`)).toBeVisible()
+      await page.getByRole('button', { name: '比べる' }).click()
+      await expect(page.getByText(`基準 #1 と比較先 #${i + 2} を比べました。`)).toBeVisible()
+      await expect(candidate).toContainText(cause)
+
+      await candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
+      await expect(page.getByText('記録と同じ結果になることを確かめたスクリプトを入れました。')).toBeVisible()
+      await page.getByRole('button', { name: '登録' }).click()
+      await expect(page.getByText('登録しました。')).toBeVisible()
+    }
+    expect(await order('E-001', 'P001')).toBe(201)
+  })
+
+  test('当てる場所を変えても、同じ注文を送り直せる', async () => {
+    const put = async (dir: string) => {
+      await stack.clearStubs()
+      expect((await stack.runCli(['stub', 'put', path.join(SHOP_STUBS, dir)])).code).toBe(0)
+    }
+    await stack.clearStubs()
+    expect(await order('E-002', 'P002')).toBe(201)
+    expect(await order('E-002', 'P002')).toBe(409)
+    for (const dir of ['leaf', 'service']) {
+      await put(dir)
+      expect(await order('E-002', 'P002')).toBe(201)
+    }
+
+    // 更新を取り消すので、初めての注文を何度送っても成功し、データベースには残らない。
+    await put('rollback')
+    for (let i = 0; i < 3; i++) expect(await order('E-003', 'P002')).toBe(201)
+    expect((await stack.demoFetch('/api/orders/E-003')).status).toBe(404)
+  })
+
+  test('出荷では、例外を投げたサービスでなく、原因になった末端が候補になる', async ({ page }) => {
+    await stack.clearStubs()
+    expect(await order('E-004', 'P002')).toBe(201)
+    await page.goto(stack.consoleUrl)
+    await page.getByRole('tab', { name: '記録' }).click()
+    await expect(page.getByText('記録中', { exact: true })).toBeVisible()
+    expect(await ship('E-004')).toBe(201)
+    expect(await ship('E-004')).toBe(409)
+
+    await expect(page.getByRole('region', { name: '記録の一覧' }).getByRole('listitem').first()).toContainText('/api/shipments')
+    await expect(page.getByText(/^基準 #\d+ と比較先 #\d+ を比べます。$/)).toBeVisible()
+    await page.getByRole('button', { name: '比べる' }).click()
+    const candidate = page.getByRole('region', { name: 'スタブの候補' })
+    await expect(candidate).toContainText('OrderRepository#findByOrderNo(String)')
+    await candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
+    await expect(page.getByLabel('クラス')).toHaveValue(`${SHOP}.repository.OrderRepository`)
+    await page.getByRole('button', { name: '登録' }).click()
+    await expect(page.getByText('登録しました。')).toBeVisible()
+    // 注文の状態の確認は通り、次は配送業者への二重の依頼で失敗する。
+    expect(await ship('E-004')).toBe(409)
+    await page.getByRole('tab', { name: '記録' }).click()
+    await expect(page.getByRole('region', { name: '記録の一覧' }).getByRole('listitem').first()).toContainText('409')
+    await page.getByRole('button', { name: '比べる' }).click()
+    await expect(candidate).toContainText('CarrierClient#book(String,String)')
+  })
+})
