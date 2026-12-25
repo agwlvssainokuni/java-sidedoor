@@ -213,7 +213,8 @@
 | `arguments`、`result` | 値の要約。戻り値のない(`void`)メソッドと、例外を投げた呼出しでは、`result` を省略する |
 | `outcome`、`exception` | `RETURNED` または `THREW` と、投げた例外の型・メッセージ |
 | `transaction` | 呼出しの時点で動いていたトランザクションの名前。`@Transactional` なら、始めたメソッドの `<クラス名>.<メソッド名>`。なければ省略 |
-| `stubbed` | スタブが動いたとき `true`(それ以外は省略)。リクエストに付くときは、どれかの呼出しでスタブが動いたことを表す |
+| `stubbed` | スタブのスクリプトが動いたとき `true`(それ以外は省略)。リクエストに付くときは、どれかの呼出しで動いたことを表す |
+| `replaced` | スタブが結果を差し替えたか。スクリプトが `proceed()` の結果(例外を含む)をそのまま返したときは `false`。`stubbed` が付くときだけ付く。リクエストに付くときは、どれかの呼出しで差し替えたことを表す |
 
 `GET /comparison?base=&target=`: 2つの記録(`id`)の呼出しを、終わった順に突き合わせる。`base` には成功した1回目、`target` には失敗した2回目を指定することを想定する。
 
@@ -252,7 +253,8 @@
   "conditional": true,
   "unconditional": {
     "script": "// 記録 #12 の findByName(String) と同じ結果にする\n// 注意: orders は含めていません(PersistentBag)\n({id: 1, name: \"bob\"})",
-    "notes": [ "orders は含めていません(PersistentBag)" ] } }
+    "notes": [ "orders は含めていません(PersistentBag)" ] },
+  "registered": false }
 ```
 
 | 項目 | 内容 |
@@ -262,6 +264,8 @@
 | `notes` | 記録と同じにならない点と、そのままでは使えない理由。空なら、同じ結果になることを確かめてある |
 | `conditional` | `script` が、記録と同じ引数のときだけ結果を返す形なら `true`。引数によらず、いつも返す形なら `false`(引数がない、条件にできる引数がない、結果がすべて同じで引数の組が50を超える、のどれかのとき) |
 | `unconditional` | 引数によらず、いつも結果を返す形の `script` と `notes`。`conditional` が `true` のときだけ付く |
+| `registered` | 同じクラス名とメソッドのスタブが、いま登録されているか。`script` を登録すると置き換わる |
+| `combined` | 登録済みのスクリプトに、`script` の条件を書き足した形の `script` と `notes`。`conditional` が `true` で、登録済みのスクリプトが、記録から作った条件付きの形のときだけ付く |
 
 比べるのは、戻り値か、投げた例外(型、メッセージ、原因の型、独自の項目)である。メソッドが引数のオブジェクトを書き換えることなど、ほかの作用は含まない。
 

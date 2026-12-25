@@ -77,16 +77,50 @@ test.describe('注文のシナリオ', () => {
     expect(other.status).toBe(200)
     expect(await other.json()).toMatchObject({ orderNo: 'E-006', productCode: 'P002', paymentNo: 'PAY-E-006' })
 
-    // スタブの動いた成功(#5)と、別の注文の成功(#8)があっても、同じ注文の本物の成功(#1)を基準に選ぶ。
+    // スタブで差し替えた成功(#5)と、別の注文の成功(#8)があっても、同じ注文の本物の成功(#1)を基準に選ぶ。
     await page.getByRole('tab', { name: '記録' }).click()
     await stack.clearStubs()
     expect(await order('E-005', 'P002')).toBe(201)
     expect(await order('E-001', 'P001')).toBe(409)
     await expect(items).toHaveCount(9)
     await expect(items.first()).toContainText('OrderService#place("E-001", "C001", "P001", 1)')
-    await expect(items.nth(4)).toContainText('スタブが動いた')
-    await expect(items.nth(1)).not.toContainText('スタブが動いた')
+    await expect(items.nth(4)).toContainText('スタブで差し替え')
+    // スタブが動いても、元の処理の結果をそのまま返した注文(#6)と、スタブのない注文(#8)には、印を付けない。
+    for (const i of [3, 1]) await expect(items.nth(i)).not.toContainText('スタブで差し替え')
     await expect(page.getByText('基準 #1 と比較先 #9 を比べます。')).toBeVisible()
+  })
+
+  test('2つの注文のスタブを、1つのメソッドにまとめられる', async ({ page }) => {
+    await stack.clearStubs()
+    await page.goto(stack.consoleUrl)
+    await page.getByRole('tab', { name: '記録' }).click()
+    await expect(page.getByText('記録中', { exact: true })).toBeVisible()
+    const candidate = page.getByRole('region', { name: 'スタブの候補' })
+    const editor = page.getByRole('textbox', { name: '戻り値のスクリプト' })
+    const addTo = page.getByRole('radio', { name: '登録済みのスクリプトに書き足す' })
+    for (const orderNo of ['F-001', 'F-002']) {
+      expect(await order(orderNo, 'P002')).toBe(201)
+      expect(await order(orderNo, 'P002')).toBe(409)
+      await page.getByRole('tab', { name: '記録' }).click()
+      await expect(page.getByRole('region', { name: '記録の一覧' }).getByRole('listitem').first()).toContainText(`409`)
+      await expect(page.getByRole('region', { name: '記録の一覧' }).getByRole('listitem').first()).toContainText(`"${orderNo}"`)
+      await page.getByRole('button', { name: '比べる' }).click()
+      await expect(candidate).toContainText(`"${orderNo}"`)
+      await candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
+      await expect(editor).toContainText(`if (arg0 === "${orderNo}"`)
+      if (orderNo === 'F-001') await expect(addTo).toHaveCount(0)
+      else await expect(addTo).toBeChecked()
+      await page.getByRole('button', { name: '登録' }).click()
+      await expect(page.getByText('登録しました。')).toBeVisible()
+    }
+    await expect(editor).toContainText('if (arg0 === "F-001"')
+
+    // どちらの注文も、決済では失敗しなくなり、次の原因(注文番号の重複)に進む。
+    for (const orderNo of ['F-001', 'F-002']) {
+      const r = await send('/api/orders', { orderNo, customerId: 'C001', productCode: 'P002', quantity: 1 })
+      expect(r.status).toBe(409)
+      expect((await r.json()).detail).not.toContain('決済')
+    }
   })
 
   test('当てる場所を変えても、同じ注文を送り直せる', async () => {
@@ -126,7 +160,7 @@ test.describe('注文のシナリオ', () => {
     await expect(page.getByLabel('クラス')).toHaveValue(`${SHOP}.repository.OrderRepository`)
     // 長いスクリプトでも、「登録」と、形の切替えが画面の中にある。
     await expect(page.getByRole('button', { name: '登録' })).toBeInViewport({ ratio: 1 })
-    await expect(page.getByRole('button', { name: '引数によらず返す形にする' })).toBeInViewport({ ratio: 1 })
+    await expect(page.getByRole('radio', { name: 'いつも返す' })).toBeInViewport({ ratio: 1 })
     await page.getByRole('button', { name: '登録' }).click()
     await expect(page.getByText('登録しました。')).toBeVisible()
     // 注文の状態の確認は通り、次は配送業者への二重の依頼で失敗する。

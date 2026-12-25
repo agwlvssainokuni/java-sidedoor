@@ -174,6 +174,23 @@ class CallRecorderTest {
                 .allSatisfy(call -> assertThat(call.snapshot()).isInstanceOf(ValueSnapshot.Items.class));
     }
 
+    @Test
+    void 写しを消してもスタブの印は残る() {
+        RequestRecording recording = recorder.start("GET /");
+        for (boolean stubbed : List.of(false, true, true)) {
+            CallRecording call = recording.start(INNER, "a.Own.tx", false, stubbed, new Object[] { 1 });
+            if (recording.toRecord(1, 200).calls().size() == 1) {
+                call.passedThrough();
+            }
+            call.returned("result");
+        }
+        RequestRecord record = recording.toRecord(1, 200);
+        for (RequestRecord each : List.of(record, record.withoutSnapshots())) {
+            assertThat(each.calls()).extracting(CallRecord::stubbed).containsExactly(false, true, true);
+            assertThat(each.calls()).extracting(CallRecord::replaced).containsExactly(false, false, true);
+        }
+    }
+
     record Item(String code, int quantity) {
     }
 

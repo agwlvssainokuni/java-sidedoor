@@ -97,6 +97,8 @@ export interface RecordSummary {
   callCount: number
   /** どれかの呼出しでスタブが動いた。古い対象アプリでは付かない。 */
   stubbed?: boolean
+  /** どれかの呼出しでスタブが結果を差し替えた。古い対象アプリでは付かない(そのときは stubbed で代える)。 */
+  replaced?: boolean
   /** 最初の呼出し。本文の違うリクエストを見分ける手がかり。古い対象アプリでは付かない。 */
   firstCall?: RecordFirstCall
 }
@@ -118,6 +120,8 @@ export interface RecordCall {
   exception?: { type: string; message?: string }
   transaction?: string
   stubbed?: boolean
+  /** スタブが結果を差し替えたか。stubbed のときだけ付く。古い対象アプリでは付かない。 */
+  replaced?: boolean
 }
 
 export interface RecordDetail extends RecordSummary {
@@ -168,4 +172,8 @@ export interface RecordScript {
   conditional?: boolean
   /** conditional が true のときだけ付く、引数によらず返す形。 */
   unconditional?: { script: string; notes: string[] }
+  /** 同じメソッドのスタブがいま登録されているか。登録すると置き換わる。古い対象アプリの応答には付かない。 */
+  registered?: boolean
+  /** 登録済みのスクリプトに、この引数の分を書き足した形。 */
+  combined?: { script: string; notes: string[] }
 }

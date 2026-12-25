@@ -264,6 +264,8 @@ details > summary { cursor: pointer; color: var(--fg-muted); font-size: 0.88em; 
 .rec-pick { display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; }
 .pick { display: inline-flex; align-items: center; gap: 0.3rem; min-height: 2rem; cursor: pointer; }
 .pick input { width: auto; min-height: 0; margin: 0; }
+.shapes { display: flex; flex-wrap: wrap; gap: 0.1rem 1rem; margin: 0.4rem 0; padding: 0; border: 0; min-width: 0; }
+.shapes legend { padding: 0; margin-bottom: 0.1rem; font-size: 0.86em; color: var(--fg-muted); }
 .rec-detail { margin-top: 0.8rem; border-top: 1px solid var(--border); padding-top: 0.6rem; }
 
 .comparison { margin-top: 0.8rem; border-top: 1px solid var(--border); padding-top: 0.6rem; }

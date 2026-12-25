@@ -406,6 +406,109 @@ public class InterceptedCallRecordTest {
         });
     }
 
+    private static final String NEW_EXCEPTION = "new (Java.type('java.lang.IllegalStateException'))('x')";
+
+    /** スクリプトと、結果を差し替えたか。元の処理は {@code new User(1, "bob")} を返す。 */
+    static Stream<Arguments> 値を返すスクリプト() {
+        return Stream.of(
+                Arguments.of("proceed()", false),
+                Arguments.of("const user = proceed(); arg0.length; user", false),
+                Arguments.of("proceed(); proceed()", false),
+                Arguments.of("arg0 === 'bob' ? proceed() : null", false),
+                Arguments.of("null", true),
+                Arguments.of("proceed(); null", true),
+                Arguments.of("({id: 1, name: 'bob'})", true),
+                // 中身が同じでも、作り直したものは差し替えである。
+                Arguments.of("const user = proceed(); ({id: user.id(), name: user.name()})", true),
+                Arguments.of("proceed(); throw " + NEW_EXCEPTION, true),
+                // スクリプトと変換の誤り。
+                Arguments.of("proceed(); missing", true),
+                Arguments.of("proceed(); 5", true),
+                Arguments.of("proceed(1)", true));
+    }
+
+    @ParameterizedTest
+    @MethodSource("値を返すスクリプト")
+    void 元の処理の値をそのまま返したときだけ差し替えていないとする(String script, boolean replaced) {
+        registry.register(UserService.class.getName(), "register", script);
+        CallRecord call = record(() -> service.register("bob")).getFirst();
+        assertThat(call.stubbed()).isTrue();
+        assertThat(call.replaced()).isEqualTo(replaced);
+    }
+
+    static Stream<Arguments> 値を返さないスクリプト() {
+        return Stream.of(
+                Arguments.of("proceed()", false),
+                // 更新だけを取り消すスタブの形。
+                Arguments.of("const result = proceed(); arg0 + 1; result", false),
+                Arguments.of("proceed(); proceed(); 1", false),
+                Arguments.of("undefined", true),
+                Arguments.of("arg0 === 2 ? proceed() : 1", true),
+                Arguments.of("proceed(); throw " + NEW_EXCEPTION, true),
+                Arguments.of("proceed(); missing", true));
+    }
+
+    @ParameterizedTest
+    @MethodSource("値を返さないスクリプト")
+    void 戻り値のないメソッドでは元の処理を行って正常に終わったときだけ差し替えていないとする(String script, boolean replaced) {
+        registry.register(UserService.class.getName(), "nothing", script);
+        assertThat(record(() -> service.nothing(1))).singleElement().satisfies(call -> {
+            assertThat(call.stubbed()).isTrue();
+            assertThat(call.replaced()).isEqualTo(replaced);
+        });
+    }
+
+    static Stream<Arguments> 例外を受け取るスクリプト() {
+        return Stream.of(
+                Arguments.of("proceed()", false),
+                Arguments.of("try { proceed() } catch (e) { throw e }", false),
+                Arguments.of("Java.type('java.util.List').of(1).forEach(x => proceed())", false),
+                Arguments.of("let first; try { proceed() } catch (e) { first = e };"
+                        + " try { proceed() } catch (e) { throw first }", false),
+                Arguments.of("try { proceed() } catch (e) { throw " + NEW_EXCEPTION + " }", true),
+                Arguments.of("try { proceed() } catch (e) { throw e.getCause() }", true),
+                Arguments.of("try { proceed() } catch (e) { 'x' }", true),
+                Arguments.of("try { proceed() } catch (e) { missing }", true),
+                Arguments.of("throw " + NEW_EXCEPTION, true));
+    }
+
+    @ParameterizedTest
+    @MethodSource("例外を受け取るスクリプト")
+    void 元の処理の例外をそのまま伝えたときだけ差し替えていないとする(String script, boolean replaced) {
+        for (String method : List.of("fail", "failInside")) {
+            registry.clear(null);
+            registry.register(UserService.class.getName(), method, script);
+            // 最後のものは、呼び出すたびに、別の例外に包まれて投げられる。
+            for (Exception e : List.of(new IOException("checked", new IOException("原因")),
+                    new IllegalStateException("x", new IllegalStateException("x")), new Exception("x"))) {
+                List<CallRecord> calls = record(() -> {
+                    if (method.equals("fail")) {
+                        service.fail(e);
+                    } else {
+                        service.failInside(e);
+                    }
+                });
+                assertThat(calls.getFirst().stubbed()).isTrue();
+                assertThat(calls.getFirst().replaced()).as("%s %s", method, e).isEqualTo(replaced);
+            }
+        }
+    }
+
+    @Test
+    void 内側で差し替えても外側はその結果をそのまま返せば差し替えていないとする() {
+        registry.register(UserService.class.getName(), "register", "proceed()");
+        registry.register(UserRepository.class.getName(), "save", "({id: 99, name: arg0.name()})");
+        List<CallRecord> calls = record(() -> assertThat(service.register("bob").id()).isEqualTo(99));
+        assertThat(calls).extracting(CallRecord::stubbed).containsExactly(true, false, true);
+        assertThat(calls).extracting(CallRecord::replaced).containsExactly(false, false, true);
+
+        // 内側のスタブの失敗も、外側からは元の処理の例外に見える。
+        registry.register(UserRepository.class.getName(), "save", "missing");
+        calls = record(() -> service.register("bob"));
+        assertThat(calls).extracting(call -> call.exception() == null).containsExactly(false, true, false);
+        assertThat(calls).extracting(CallRecord::replaced).containsExactly(false, false, true);
+    }
+
     @Test
     void 記録の対象のリクエストの外では記録しない() {
         recorder.setEnabled(true);

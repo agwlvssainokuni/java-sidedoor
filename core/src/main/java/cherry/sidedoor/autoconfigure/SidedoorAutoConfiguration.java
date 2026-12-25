@@ -45,6 +45,7 @@ import cherry.sidedoor.script.ValueConverter;
 import cherry.sidedoor.stub.StubFileLoader;
 import cherry.sidedoor.stub.StubInterception;
 import cherry.sidedoor.stub.StubRegistry;
+import cherry.sidedoor.stub.StubScriptCombiner;
 import cherry.sidedoor.stub.StubScriptGenerator;
 import cherry.sidedoor.web.ApiJson;
 import cherry.sidedoor.web.RecordingFilter;
@@ -118,6 +119,11 @@ public class SidedoorAutoConfiguration {
         return new StubScriptGenerator(classResolver, scriptEvaluator, valueConverter);
     }
 
+    @Bean
+    StubScriptCombiner sidedoorStubScriptCombiner(ScriptEvaluator scriptEvaluator) {
+        return new StubScriptCombiner(scriptEvaluator);
+    }
+
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(ProceedingJoinPoint.class)
     static class InterceptionConfiguration {
@@ -154,9 +160,9 @@ public class SidedoorAutoConfiguration {
         @Bean
         ServletRegistrationBean<SidedoorServlet> sidedoorServlet(ClassResolver classResolver,
                 BeanResolver beanResolver, MethodInvoker methodInvoker, StubRegistry stubRegistry,
-                CallRecorder recorder, StubScriptGenerator scriptGenerator) {
+                CallRecorder recorder, StubScriptGenerator scriptGenerator, StubScriptCombiner scriptCombiner) {
             return new ServletRegistrationBean<>(new SidedoorServlet(classResolver, beanResolver, methodInvoker,
-                    stubRegistry, recorder, scriptGenerator, guard, json), MAPPING);
+                    stubRegistry, recorder, scriptGenerator, scriptCombiner, guard, json), MAPPING);
         }
 
         @Bean

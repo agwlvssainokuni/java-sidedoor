@@ -160,6 +160,12 @@ class CallRecordingTest {
                 assertThat(user.send("POST", "/api/customers/carol", null).status()).isEqualTo(200);
                 assertThat(customers.findByName("carol")).isEmpty();
             }
+            // 更新は取り消しても、結果は差し替えていない。
+            assertThat(records(5).subList(0, 3)).allSatisfy(record -> {
+                assertThat(record.get("stubbed").booleanValue()).isTrue();
+                assertThat(record.get("replaced").booleanValue()).isFalse();
+                assertThat(calls(record).get(0).get("replaced").booleanValue()).isFalse();
+            });
         }
 
         @Test
@@ -213,7 +219,9 @@ class CallRecordingTest {
 
             putStub(save, "({id: -1, name: 'stub'})");
             assertThat(user.send("POST", "/api/customers/bob", null).body()).isEqualTo("{\"id\":-1,\"name\":\"stub\"}");
-            assertThat(calls(records(2).getFirst()).get(1).get("stubbed").booleanValue()).isTrue();
+            JsonNode stubbed = calls(records(2).getFirst()).get(1);
+            assertThat(stubbed.get("stubbed").booleanValue()).isTrue();
+            assertThat(stubbed.get("replaced").booleanValue()).isTrue();
         }
 
         /** 要求の間 EntityManager が開いている({@code spring.jpa.open-in-view})ので、触れれば読込みが起きてしまう。 */

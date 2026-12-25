@@ -66,12 +66,6 @@ public class StubScriptGenerator {
 
     private static final int MAX_NOTE = 300;
 
-    /** 引数で分ける文の字下げ。 */
-    private static final int BRANCH_INDENT = 2;
-
-    /** 条件の途中で改行した行の字下げ。 */
-    private static final int CONTINUATION = 6;
-
     private final ClassResolver classResolver;
 
     private final ScriptEvaluator scriptEvaluator;
@@ -118,7 +112,7 @@ public class StubScriptGenerator {
 
         /** 引数で分けるときの文。 */
         String statement() {
-            String code = text.apply(BRANCH_INDENT);
+            String code = text.apply(ConditionalScript.INDENT);
             return thrown ? code : "return " + code;
         }
 
@@ -219,8 +213,7 @@ public class StubScriptGenerator {
                 .collect(Collectors.groupingBy(Map.Entry::getValue, LinkedHashMap::new,
                         Collectors.mapping(entry -> keys.conditions(entry.getKey()),
                                 Collectors.toCollection(LinkedHashSet::new))));
-        List<String> lines = new ArrayList<>();
-        lines.add("const recorded = () => {");
+        List<String> branches = new ArrayList<>();
         conditions.forEach((outcome, alternatives) -> {
             String reason = outcome.unavailable();
             if (reason != null) {
@@ -229,23 +222,20 @@ public class StubScriptGenerator {
             }
             Code code = write.apply(outcome);
             notes.addAll(code.notes());
-            lines.add("  if (%s) %s".formatted(anyOf(alternatives), code.statement()));
+            branches.add(ConditionalScript.branch(anyOf(alternatives), code.statement()));
         });
-        lines.add("  return proceed()  // 記録にない引数では、元の処理を行う");
-        lines.add("}");
-        lines.add("recorded()");
-        return String.join("\n", lines);
+        return ConditionalScript.of(branches).text();
     }
 
     /** どれかの引数の組に当てはまるかを調べる式。 */
     private static String anyOf(Set<List<String>> alternatives) {
         if (alternatives.size() == 1) {
-            return join(alternatives.iterator().next(), "&&", CONTINUATION);
+            return join(alternatives.iterator().next(), "&&", ConditionalScript.CONTINUATION);
         }
         return join(alternatives.stream()
                 .map(conditions -> conditions.size() == 1 ? conditions.getFirst()
-                        : "(" + join(conditions, "&&", CONTINUATION + 4) + ")")
-                .toList(), "||", CONTINUATION);
+                        : "(" + join(conditions, "&&", ConditionalScript.CONTINUATION + 4) + ")")
+                .toList(), "||", ConditionalScript.CONTINUATION);
     }
 
     /** 短ければ1行に、長ければ1つずつ改行してつなぐ。 */

@@ -49,11 +49,14 @@ import cherry.sidedoor.resolve.MethodNotation;
 import cherry.sidedoor.resolve.MethodResolver;
 import cherry.sidedoor.stub.Stub;
 import cherry.sidedoor.stub.StubRegistry;
+import cherry.sidedoor.stub.StubScript;
+import cherry.sidedoor.stub.StubScriptCombiner;
 import cherry.sidedoor.stub.StubScriptGenerator;
 import cherry.sidedoor.web.RecordViews.ComparisonView;
 import cherry.sidedoor.web.RecordViews.RecordView;
 import cherry.sidedoor.web.RecordViews.RecordingView;
 import cherry.sidedoor.web.RecordViews.RecordsView;
+import cherry.sidedoor.web.RecordViews.ScriptView;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -85,6 +88,8 @@ public class SidedoorServlet extends HttpServlet {
     private final transient CallRecorder recorder;
 
     private final transient StubScriptGenerator scriptGenerator;
+
+    private final transient StubScriptCombiner scriptCombiner;
 
     private final transient RequestGuard guard;
 
@@ -129,14 +134,15 @@ public class SidedoorServlet extends HttpServlet {
     }
 
     public SidedoorServlet(ClassResolver classResolver, BeanResolver beanResolver, MethodInvoker methodInvoker,
-            StubRegistry stubRegistry, CallRecorder recorder, StubScriptGenerator scriptGenerator, RequestGuard guard,
-            ApiJson json) {
+            StubRegistry stubRegistry, CallRecorder recorder, StubScriptGenerator scriptGenerator,
+            StubScriptCombiner scriptCombiner, RequestGuard guard, ApiJson json) {
         this.classResolver = classResolver;
         this.beanResolver = beanResolver;
         this.methodInvoker = methodInvoker;
         this.stubRegistry = stubRegistry;
         this.recorder = recorder;
         this.scriptGenerator = scriptGenerator;
+        this.scriptCombiner = scriptCombiner;
         this.guard = guard;
         this.json = json;
     }
@@ -275,7 +281,11 @@ public class SidedoorServlet extends HttpServlet {
     private Object writeScript(HttpServletRequest request) {
         RequestRecord record = record(requiredId(request, "id"));
         CallRecord call = call(record, requiredId(request, "call"));
-        return scriptGenerator.generate(record, call, counterpart(request, call));
+        StubScript made = scriptGenerator.generate(record, call, counterpart(request, call));
+        // 途中で登録や解除があっても食い違わないよう、1度だけ得る。
+        Stub registered = stubRegistry.find(made.className(), made.method());
+        return new ScriptView(made, registered != null,
+                registered == null ? null : scriptCombiner.combine(made, registered.script()));
     }
 
     /** 比べた相手の呼出し。指定がなければ null。 */
