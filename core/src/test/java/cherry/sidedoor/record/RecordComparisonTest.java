@@ -196,7 +196,8 @@ class RecordComparisonTest {
     }
 
     private static CallRecord call(int index, CallTarget target, boolean startsTransaction) {
-        return new CallRecord(index, 0, index, target, List.of(), List.of(), null, null, null, "tx", startsTransaction, false);
+        return new CallRecord(index, 0, index, target, List.of(), List.of(), null, null, null, "tx", startsTransaction, false,
+                false);
     }
 
     @Test

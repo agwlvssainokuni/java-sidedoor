@@ -78,9 +78,11 @@ class StubRegistryTest {
     @Test
     void 取得と解除() {
         assertFails(ErrorCode.STUB_NOT_FOUND, () -> registry.get(A.class.getName(), "run()"));
+        assertThat(registry.find(A.class.getName(), "run()")).isNull();
         assertThat(registry.remove(A.class.getName(), "run()")).isFalse();
         registry.register(A.class.getName(), "run()", "1");
         assertThat(registry.get(A.class.getName(), "run()").script()).isEqualTo("1");
+        assertThat(registry.find(A.class.getName(), "run()")).isSameAs(registry.get(A.class.getName(), "run()"));
         assertThat(registry.remove(A.class.getName(), "run()")).isTrue();
     }
 

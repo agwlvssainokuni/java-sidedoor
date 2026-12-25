@@ -78,6 +78,11 @@ public class StubRegistry {
         return stub;
     }
 
+    /** スタブを得る。未登録なら null。 */
+    public @Nullable Stub find(String className, String method) {
+        return stubs.get(key(className, method));
+    }
+
     /** スタブを解除する。 */
     public boolean remove(String className, String method) {
         return stubs.remove(key(className, method)) != null;

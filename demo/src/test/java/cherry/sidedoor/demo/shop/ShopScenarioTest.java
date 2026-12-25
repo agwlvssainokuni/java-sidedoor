@@ -284,14 +284,20 @@ class ShopScenarioTest {
         assertThat(place().status()).isEqualTo(201);
     }
 
-    /** 記録の中の、名前で指定した呼出しから作ったスクリプトのスタブを登録し、そのスクリプトを返す。 */
-    private String register(JsonNode record, String name) {
+    /** 記録の中の、名前で指定した呼出しから、スクリプトを作る。 */
+    private JsonNode recordScript(JsonNode record, String name) {
         long id = record.get("id").asLong();
         JsonNode call = get("/sidedoor/v1/record?id={id}", id).body().get("calls").valueStream()
                 .filter(each -> name(each).equals(name)).findFirst().orElseThrow();
         JsonNode script = get("/sidedoor/v1/record-script?id={id}&call={call}", id, call.get("index").asInt()).body();
         assertThat(script.get("conditional").booleanValue()).isTrue();
         assertThat(script.get("notes")).isEmpty();
+        return script;
+    }
+
+    /** {@link #recordScript} のスタブを登録し、そのスクリプトを返す。 */
+    private String register(JsonNode record, String name) {
+        JsonNode script = recordScript(record, name);
         putStub(script.get("className").stringValue(), script.get("method").stringValue(),
                 script.get("script").stringValue());
         return script.get("script").stringValue();
@@ -323,8 +329,7 @@ class ShopScenarioTest {
 
         String otherNo = orderNo + "-2";
         String otherCode = productCode + "-2";
-        jdbc.sql("insert into stock (product_code, name, unit_price, quantity) values (:code, 'ほかの商品', 200.00, 1)")
-                .param("code", otherCode).update();
+        addStock(otherCode, 1);
         assertThat(place(otherNo, "C001", otherCode).status()).isEqualTo(201);
         Result found = get("/api/orders/{no}", otherNo);
         assertThat(found.status()).isEqualTo(200);
@@ -333,6 +338,75 @@ class ShopScenarioTest {
         assertThat(get("/api/stocks/{code}", otherCode).body().get("quantity").asInt()).isZero();
         // 本当に登録したので、もう一度送れば失敗する。
         assertThat(place(otherNo, "C001", otherCode).status()).isEqualTo(409);
+    }
+
+    private void addStock(String code, int quantity) {
+        jdbc.sql("insert into stock (product_code, name, unit_price, quantity) values (:code, 'ほかの商品', 200.00, :quantity)")
+                .param("code", code).param("quantity", quantity).update();
+    }
+
+    @Test
+    void 二つの注文の決済のスタブを書き足してまとめるとどちらの注文も次へ進む() {
+        String code = productCode + "-many";
+        addStock(code, 100);
+        List<String> orders = List.of(orderNo, orderNo + "-2");
+        record(true);
+        for (String no : orders) {
+            assertThat(place(no, "C001", code).status()).isEqualTo(201);
+        }
+        JsonNode records = records(2);
+        record(false);
+        for (String no : orders) {
+            assertThat(place(no, "C001", code).body().get("detail").stringValue()).contains("決済を受け付け済みです");
+        }
+
+        for (String name : List.of("PaymentGateway.charge", "OrderRepository.insert")) {
+            assertThat(recordScript(records.get(1), name).get("registered").booleanValue()).isFalse();
+            register(records.get(1), name);
+            JsonNode script = recordScript(records.get(0), name);
+            assertThat(script.get("registered").booleanValue()).isTrue();
+            assertThat(script.at("/combined/notes")).isEmpty();
+            putStub(script.get("className").stringValue(), script.get("method").stringValue(),
+                    script.at("/combined/script").stringValue());
+            for (String no : orders) {
+                Result result = place(no, "C001", code);
+                if (name.equals("PaymentGateway.charge")) {
+                    assertThat(result.status()).isEqualTo(409);
+                    assertThat(result.body().get("detail").stringValue()).doesNotContain("決済");
+                } else {
+                    assertThat(result.status()).isEqualTo(201);
+                    assertThat(result.body().get("paymentNo").stringValue()).isEqualTo("PAY-" + no);
+                }
+            }
+        }
+
+        // ほかの注文は、本当に登録される。
+        assertThat(place(orderNo + "-3", "C001", code).status()).isEqualTo(201);
+        assertThat(get("/api/orders/{no}", orderNo + "-3").status()).isEqualTo(200);
+        assertThat(place(orderNo + "-3", "C001", code).status()).isEqualTo(409);
+    }
+
+    @Test
+    void 条件付きのスタブが元の処理に任せた別の注文は差し替えていないと記録する() {
+        String otherCode = productCode + "-2";
+        addStock(otherCode, 1);
+        record(true);
+        assertThat(place().status()).isEqualTo(201);
+        JsonNode first = records(1).get(0);
+        assertThat(first.has("stubbed")).isFalse();
+        assertThat(first.has("replaced")).isFalse();
+        for (String name : List.of("StockRepository.decrease", "PaymentGateway.charge", "OrderRepository.insert")) {
+            register(first, name);
+        }
+
+        assertThat(place().status()).isEqualTo(201);
+        assertThat(place(orderNo + "-2", "C001", otherCode).status()).isEqualTo(201);
+        JsonNode records = records(3);
+        JsonNode other = records.get(0);
+        assertThat(other.at("/firstCall/arguments/0").stringValue()).contains(orderNo + "-2");
+        assertThat(other.get("stubbed").booleanValue()).isTrue();
+        assertThat(other.get("replaced").booleanValue()).isFalse();
+        assertThat(records.get(1).get("replaced").booleanValue()).isTrue();
     }
 
     @Test

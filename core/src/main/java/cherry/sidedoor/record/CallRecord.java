@@ -33,17 +33,18 @@ import org.jspecify.annotations.Nullable;
  * @param transaction 呼出しの時点で動いていたトランザクションの名前。なければ null
  * @param startsTransaction そのトランザクションを始めたメソッドの呼出しか
  * @param stubbed スタブが動いたか
+ * @param replaced スタブが結果を差し替えたか。スタブが動いても、元の処理の結果をそのまま渡したときは false
  */
 public record CallRecord(int index, int depth, int finishOrder, CallTarget target, List<String> arguments,
         List<ValueSnapshot> argumentValues, @Nullable ValueSummary result, @Nullable ValueSnapshot snapshot,
         @Nullable ThrownException exception, @Nullable String transaction, boolean startsTransaction,
-        boolean stubbed) {
+        boolean stubbed, boolean replaced) {
 
     /** 写しを消したもの。 */
     CallRecord withoutSnapshots() {
         ValueSnapshot omitted = new ValueSnapshot.Omitted("古い記録なので、写しを消しました");
         return new CallRecord(index, depth, finishOrder, target, arguments,
                 argumentValues.stream().map(_ -> omitted).toList(), result, snapshot == null ? null : omitted,
-                exception, transaction, startsTransaction, stubbed);
+                exception, transaction, startsTransaction, stubbed, replaced);
     }
 }

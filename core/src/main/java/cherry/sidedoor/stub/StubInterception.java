@@ -85,11 +85,11 @@ public class StubInterception {
         Stub stub = invocation == null ? null : invocation.nearest(stubs);
         CallRecording call = recording == null ? null : startCall(recording, pjp, signature, stub != null);
         if (call == null) {
-            return proceed(pjp, invocation, stub);
+            return proceed(pjp, invocation, stub, null);
         }
         Object result;
         try {
-            result = proceed(pjp, invocation, stub);
+            result = proceed(pjp, invocation, stub, call);
         } catch (Throwable e) {
             call.threw(e);
             throw e;
@@ -102,10 +102,10 @@ public class StubInterception {
         return Invocation.of(signature.getMethod(), pjp.getTarget(), pjp.getThis());
     }
 
-    private @Nullable Object proceed(ProceedingJoinPoint pjp, @Nullable Invocation invocation, @Nullable Stub stub)
-            throws Throwable {
+    private @Nullable Object proceed(ProceedingJoinPoint pjp, @Nullable Invocation invocation, @Nullable Stub stub,
+            @Nullable CallRecording call) throws Throwable {
         return invocation == null || stub == null ? pjp.proceed()
-                : execute(stub, invocation, pjp::proceed, pjp.getArgs());
+                : execute(stub, invocation, pjp::proceed, pjp.getArgs(), call);
     }
 
     /** 記録を始める。何が起きても、記録しないだけで、元の処理は続ける。 */
@@ -124,20 +124,29 @@ public class StubInterception {
         }
     }
 
+    /** @param call 記録しないときは null */
     private @Nullable Object execute(Stub stub, Invocation invocation, OriginalCall original,
-            @Nullable Object[] args) throws Throwable {
+            @Nullable Object[] args, @Nullable CallRecording call) throws Throwable {
         String name = stub.className() + "#" + stub.notation();
         LOG.trace("スタブを実行します: {} args={}", name, args);
+        RecordedProceed recorded = call == null ? null : new RecordedProceed(original, call);
+        OriginalCall proceed = recorded == null ? original : recorded;
         try {
             MethodParameter returnType = invocation.returnType(stub);
             Object result = null;
             if (isVoid(returnType.getParameterType())) {
-                scriptEvaluator.execute(stub.script(), original, args);
+                scriptEvaluator.execute(stub.script(), proceed, args);
+                if (recorded != null) {
+                    recorded.finished();
+                }
             } else {
-                ScriptResult scripted = scriptEvaluator.evaluate(stub.script(), original, args);
+                ScriptResult scripted = scriptEvaluator.evaluate(stub.script(), proceed, args);
                 if (scripted.original()) {
                     // 遅延読込みを起こさないよう、変換せず、ログにも値を出さない。
                     LOG.trace("元の処理の値をそのまま返します: {}", name);
+                    if (recorded != null) {
+                        recorded.passedValue();
+                    }
                     return scripted.value();
                 }
                 result = valueConverter.convert(scripted.value(), returnType);
@@ -148,6 +157,9 @@ public class StubInterception {
             Throwable hostException = e.hostException();
             if (hostException != null) {
                 LOG.trace("スタブが例外を投げました: {}", name, hostException);
+                if (recorded != null) {
+                    recorded.threw(hostException);
+                }
                 throw hostException;
             }
             throw new StubExecutionException("スタブを実行できません: %s: %s".formatted(name, e.getMessage()), e);

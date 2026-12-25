@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -162,12 +163,88 @@ class RecordingApiTest {
         assertThat(response.body()).isEqualTo("{\"className\":\"" + ITEMS + "\",\"method\":\"find(int)\","
                 + "\"script\":\"" + title + "const recorded = () => {\\n  if (arg0 === 1) return \\\"item1\\\"\\n"
                 + "  return proceed()  // 記録にない引数では、元の処理を行う\\n}\\nrecorded()\",\"notes\":[],"
-                + "\"conditional\":true,\"unconditional\":{\"script\":\"" + title + "\\\"item1\\\"\",\"notes\":[]}}");
+                + "\"conditional\":true,\"unconditional\":{\"script\":\"" + title + "\\\"item1\\\"\",\"notes\":[]},"
+                + "\"registered\":false}");
         assertThat(client.get("/stubs").body()).isEqualTo("{\"stubs\":[]}");
 
         assertError(client.get("/record-script?id=" + id + "&call=2"), 404, "RECORD_NOT_FOUND");
         assertError(client.get("/record-script?id=" + (id + 1) + "&call=0"), 404, "RECORD_NOT_FOUND");
         assertError(client.get("/record-script?id=" + id), 400, "INVALID_REQUEST");
+    }
+
+    private JsonNode script(long id) {
+        Response response = client.get("/record-script?id=" + id + "&call=1");
+        assertThat(response.status()).as(response.body()).isEqualTo(200);
+        return response.json();
+    }
+
+    private void putItemStub(String script) {
+        assertThat(client.put(query("/stub", "className", ITEMS, "method", "find"),
+                ApiClient.json(Map.of("script", script))).status()).isEqualTo(200);
+    }
+
+    @Test
+    void 登録済みのスタブがあればregisteredを真にし書き足せればcombinedを付ける() {
+        long first = recorded("/items/1").get("id").longValue();
+        app.get("/items/2");
+        long second = records(2).getFirst().get("id").longValue();
+        enable(false);
+
+        putItemStub("9999");
+        JsonNode script = script(first);
+        assertThat(script.propertyNames()).containsExactly("className", "method", "script", "notes", "conditional",
+                "unconditional", "registered");
+        assertThat(script.get("registered").booleanValue()).isTrue();
+
+        putItemStub(script.get("script").stringValue());
+        script = script(second);
+        assertThat(script.propertyNames()).containsExactly("className", "method", "script", "notes", "conditional",
+                "unconditional", "registered", "combined");
+        assertThat(script.get("registered").booleanValue()).isTrue();
+        assertThat(script.get("script").stringValue()).doesNotContain("arg0 === 1");
+        assertThat(script.get("combined").propertyNames()).containsExactly("script", "notes");
+        assertThat(script.at("/combined/notes").toString()).isEqualTo("[]");
+        assertThat(script.at("/combined/script").stringValue()).isEqualTo("""
+                // 記録 #%d の find(int) と同じ結果にする
+                // 記録 #%d の find(int) と同じ結果にする
+                const recorded = () => {
+                  if (arg0 === 2) return "item2"
+                  if (arg0 === 1) return "item1"
+                  return proceed()  // 記録にない引数では、元の処理を行う
+                }
+                recorded()""".formatted(first, second));
+        // 作るだけで、登録は変えない。
+        assertThat(client.get("/stubs").json().at("/stubs/0/script").stringValue()).doesNotContain("arg0 === 2");
+
+        client.delete("/stubs");
+        assertThat(script(second).get("registered").booleanValue()).isFalse();
+        assertThat(script(second).has("combined")).isFalse();
+    }
+
+    /** 応答を作る間に登録や解除があっても、失敗せず、項目が食い違わない。 */
+    @Test
+    void 登録と解除が続いていてもスクリプトを返す() throws Exception {
+        long id = recorded("/items/1").get("id").longValue();
+        enable(false);
+        String made = script(id).get("script").stringValue();
+        AtomicBoolean finished = new AtomicBoolean();
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            Future<?> changing = executor.submit(() -> {
+                while (!finished.get()) {
+                    putItemStub(made);
+                    client.delete("/stubs");
+                }
+            });
+            try {
+                for (int i = 0; i < 100; i++) {
+                    JsonNode script = script(id);
+                    assertThat(script.has("combined")).isEqualTo(script.get("registered").booleanValue());
+                }
+            } finally {
+                finished.set(true);
+            }
+            changing.get();
+        }
     }
 
     @Test
@@ -181,7 +258,7 @@ class RecordingApiTest {
                 + "\"script\":\"// 記録 #" + id + " の find(int) と同じ結果にする\\n"
                 + "// arg0 は、比べた呼出しと値が違うので、条件に含めていません\\n"
                 + "// 条件にできる引数がないので、引数によらず、いつもこの結果を返します\\n\\\"item1\\\"\","
-                + "\"notes\":[],\"conditional\":false}");
+                + "\"notes\":[],\"conditional\":false,\"registered\":false}");
         assertThat(client.get("/record-script?id=" + id + "&call=1&target=" + id + "&targetCall=1").json()
                 .get("conditional").booleanValue()).isTrue();
 
@@ -202,8 +279,9 @@ class RecordingApiTest {
         client.put(query("/stub", "className", SERVICE, "method", "nothing()"), "{\"script\": \"1\"}");
         JsonNode call = recorded("/void").at("/calls/0");
         assertThat(call.propertyNames()).containsExactly("index", "depth", "className", "method", "arguments",
-                "outcome", "stubbed");
+                "outcome", "stubbed", "replaced");
         assertThat(call.get("stubbed").booleanValue()).isTrue();
+        assertThat(call.get("replaced").booleanValue()).isTrue();
         assertThat(call.get("arguments")).isEmpty();
     }
 
@@ -218,17 +296,19 @@ class RecordingApiTest {
         JsonNode plain = records.get(1);
 
         assertThat(stubbed.propertyNames()).containsExactly("id", "startedAt", "request", "status", "callCount",
-                "stubbed", "firstCall");
+                "stubbed", "replaced", "firstCall");
         assertThat(stubbed.get("stubbed").booleanValue()).isTrue();
+        assertThat(stubbed.get("replaced").booleanValue()).isTrue();
         assertThat(stubbed.get("firstCall").toString())
                 .isEqualTo("{\"className\":\"" + SERVICE + "\",\"method\":\"nothing()\",\"arguments\":[]}");
         assertThat(plain.has("stubbed")).isFalse();
+        assertThat(plain.has("replaced")).isFalse();
         assertThat(plain.at("/firstCall/method").stringValue()).isEqualTo("load(int)");
         assertThat(plain.at("/firstCall/arguments").toString()).isEqualTo("[\"2\"]");
 
         JsonNode detail = detail(stubbed);
         assertThat(detail.propertyNames()).containsExactly("id", "startedAt", "request", "status", "callCount",
-                "stubbed", "firstCall", "calls");
+                "stubbed", "replaced", "firstCall", "calls");
         assertThat(detail.get("firstCall")).isEqualTo(stubbed.get("firstCall"));
     }
 
@@ -243,6 +323,28 @@ class RecordingApiTest {
         JsonNode calls = detail(record).get("calls");
         assertThat(calls.get(0).has("stubbed")).isFalse();
         assertThat(calls.get(1).get("stubbed").booleanValue()).isTrue();
+    }
+
+    @Test
+    void 元の処理の結果をそのまま返した呼出しにはreplacedを偽で付ける() {
+        client.put(query("/stub", "className", SERVICE, "method", "load(int)"), "{\"script\": \"proceed()\"}");
+        putItemStub("arg0 === 1 ? 'x' : proceed()");
+        enable(true);
+        app.get("/items/1");
+        app.get("/items/2");
+        app.get("/items/0");
+        awaitCalls(records(3).getFirst(), 3);
+        for (JsonNode record : records(3)) {
+            boolean replaced = record.get("request").stringValue().equals("GET /ctx/items/1");
+            assertThat(record.get("stubbed").booleanValue()).isTrue();
+            assertThat(record.get("replaced").booleanValue()).as(record.toString()).isEqualTo(replaced);
+            JsonNode detail = detail(record);
+            assertThat(detail.get("replaced").booleanValue()).isEqualTo(replaced);
+            assertThat(detail.at("/calls/0/replaced").booleanValue()).isFalse();
+            assertThat(detail.at("/calls/1/replaced").booleanValue()).isEqualTo(replaced);
+        }
+        assertThat(detail(records(3).getLast()).at("/calls/1").propertyNames()).containsExactly("index", "depth",
+                "className", "method", "arguments", "outcome", "result", "stubbed", "replaced");
     }
 
     @Test
@@ -324,11 +426,15 @@ class RecordingApiTest {
 
     /** 記録が1つあり、その呼出しが指定した件数になるまで待つ。 */
     private JsonNode awaitCalls(int count) {
+        return awaitCalls(records(1).getFirst(), count);
+    }
+
+    /** 記録の呼出しが、指定した件数になるまで待つ。 */
+    private JsonNode awaitCalls(JsonNode record, int count) {
         Instant deadline = Instant.now().plus(Duration.ofSeconds(10));
         while (true) {
-            JsonNode record = records(1).getFirst();
-            if (record.get("callCount").intValue() >= count || Instant.now().isAfter(deadline)) {
-                JsonNode detail = detail(record);
+            JsonNode detail = detail(record);
+            if (detail.get("callCount").intValue() >= count || Instant.now().isAfter(deadline)) {
                 assertThat(detail.get("calls")).as(detail.toString()).hasSize(count);
                 return detail;
             }

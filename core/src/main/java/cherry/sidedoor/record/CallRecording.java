@@ -44,6 +44,9 @@ public final class CallRecording {
 
     private final boolean stubbed;
 
+    /** スタブが結果を差し替えたか。 */
+    private boolean replaced;
+
     /** 終わった順。終わっていなければ -1。 */
     private int finishOrder = -1;
 
@@ -66,6 +69,12 @@ public final class CallRecording {
         this.transaction = transaction;
         this.startsTransaction = startsTransaction;
         this.stubbed = stubbed;
+        this.replaced = stubbed;
+    }
+
+    /** スタブが、元の処理の結果をそのまま渡した。{@link #returned} か {@link #threw} より先に呼ぶ。 */
+    public void passedThrough() {
+        replaced = false;
     }
 
     /** 正常に戻った。 */
@@ -112,6 +121,6 @@ public final class CallRecording {
 
     CallRecord toRecord(int index) {
         return new CallRecord(index, depth, finishOrder, target, arguments, argumentValues, result, snapshot,
-                exception, transaction, startsTransaction, stubbed);
+                exception, transaction, startsTransaction, stubbed, replaced);
     }
 }
