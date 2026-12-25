@@ -38,8 +38,14 @@ public class ShopExceptionHandler {
     }
 
     @ExceptionHandler({ OutOfStockException.class, DuplicatePaymentException.class, AlreadyShippedException.class,
-            AlreadyBookedException.class, DuplicateKeyException.class })
+            AlreadyBookedException.class })
     public ProblemDetail conflict(RuntimeException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+    }
+
+    /** 元のメッセージには SQL が含まれるので、応答には出さない。 */
+    @ExceptionHandler(DuplicateKeyException.class)
+    public ProblemDetail duplicateKey(DuplicateKeyException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "注文番号が重複しています");
     }
 }

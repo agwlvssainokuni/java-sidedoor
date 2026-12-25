@@ -44,7 +44,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * 注文のシナリオを、実際の HTTP で確かめる。
  *
- * <p>データベースと決済のメモリはテスト間で共有されるので、テストごとに別の注文番号と、在庫1の別の商品を使う。
+ * <p>データベースと決済のメモリはテスト間で共有されるので、テストの前に初期の状態へ戻し、テストごとに別の注文番号と、在庫1の別の商品を使う。
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
 class ShopScenarioTest {
@@ -83,6 +83,7 @@ class ShopScenarioTest {
     void setUp() {
         client = RestClient.create("http://localhost:" + port);
         reset();
+        client.post().uri("/api/shop/reset").retrieve().toBodilessEntity();
         int n = SEQUENCE.incrementAndGet();
         orderNo = "ORD-" + n;
         productCode = "T" + n;
@@ -188,7 +189,7 @@ class ShopScenarioTest {
 
         Result duplicateKey = place();
         assertThat(duplicateKey.status()).isEqualTo(409);
-        assertThat(duplicateKey.body().get("detail").stringValue()).isNotEmpty();
+        assertThat(duplicateKey.body().get("detail").stringValue()).isEqualTo("注文番号が重複しています");
         putStub(PACKAGE + "repository.OrderRepository", "insert", "null");
 
         assertThat(place().status()).isEqualTo(201);
@@ -440,26 +441,61 @@ class ShopScenarioTest {
         return stubFileLoader.load(Path.of("shop-stubs", directory)).size();
     }
 
+    /** 登録された注文の、金額と決済番号と商品を確かめる。 */
+    private void assertRegistered(String no, String code, int amount) {
+        Result found = get("/api/orders/{no}", no);
+        assertThat(found.status()).isEqualTo(200);
+        assertThat(found.body().get("productCode").stringValue()).isEqualTo(code);
+        assertThat(found.body().get("amount").decimalValue()).isEqualByComparingTo(String.valueOf(amount));
+        assertThat(found.body().get("paymentNo").stringValue()).isEqualTo("PAY-" + no);
+    }
+
     @Test
-    void leafのスタブでは同じ注文を何度送っても成功する() throws IOException {
+    void leafのスタブでは初めての注文が本当に登録され送り直しも成功する() throws IOException {
         assertThat(load("leaf")).isEqualTo(3);
-        for (int i = 0; i < 3; i++) {
+        Result first = place();
+        assertThat(first.status()).isEqualTo(201);
+        assertThat(first.body().get("amount").decimalValue()).isEqualByComparingTo("100");
+        assertRegistered(orderNo, productCode, 100);
+        assertThat(stock()).isZero();
+        for (int i = 0; i < 2; i++) {
             assertThat(place().status()).isEqualTo(201);
         }
+        // 送り直しでは、在庫は減らず、注文も増えない。
+        assertThat(stock()).isZero();
+        assertRegistered(orderNo, productCode, 100);
+        assertThat(get("/api/shop").body().get("orders")).hasSize(1);
+    }
+
+    @Test
+    void leafのスタブは別の例外をそのまま投げる() throws IOException {
+        assertThat(load("leaf")).isEqualTo(3);
+        assertThat(place(orderNo, "C001", "X999").status()).isEqualTo(404);
+        assertThat(place(orderNo, "C999", productCode).status()).isEqualTo(404);
         assertThat(stock()).isEqualTo(1);
     }
 
     @Test
-    void serviceのスタブでは同じ注文を何度送っても成功する() throws IOException {
+    void serviceのスタブでは初めての注文が正しい商品と金額で登録され在庫と決済は動かず送り直しも成功する()
+            throws IOException {
         assertThat(load("service")).isEqualTo(3);
-        for (int i = 0; i < 3; i++) {
+        Result first = place();
+        assertThat(first.status()).isEqualTo(201);
+        assertThat(first.body().get("amount").decimalValue()).isEqualByComparingTo("100");
+        assertRegistered(orderNo, productCode, 100);
+        // reserve は在庫を減らさない。
+        assertThat(stock()).isEqualTo(1);
+        for (int i = 0; i < 2; i++) {
             assertThat(place().status()).isEqualTo(201);
         }
         assertThat(stock()).isEqualTo(1);
+        assertThat(get("/api/shop").body().get("orders")).hasSize(1);
+        // 別の注文番号でも、同じ商品を登録できる(在庫は減らない)。
+        assertThat(place(orderNo + "-b", "C001", productCode).status()).isEqualTo(201);
     }
 
     @Test
-    void rollbackのスタブでは何度送っても成功し在庫も注文も変わらない() throws IOException {
+    void rollbackのスタブでは初めての注文も送り直しも成功し在庫も注文も変わらない() throws IOException {
         assertThat(load("rollback")).isEqualTo(2);
         for (int i = 0; i < 3; i++) {
             Result placed = place();

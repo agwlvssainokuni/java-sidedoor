@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -55,6 +56,17 @@ class PropertiesTest {
             assertThat(con.readTimeout()).isEqualTo(Duration.ofMinutes(5));
             assertThat(con.users()).isEmpty();
         });
+    }
+
+    @Test
+    void 待受けの既定は手元のマシンだけで引数で広げられる() {
+        runner.withInitializer(new ConfigDataApplicationContextInitializer()).run(c -> {
+            assertThat(c.getEnvironment().getProperty("server.address")).isEqualTo("127.0.0.1");
+            assertThat(c.getEnvironment().getProperty("server.port")).isEqualTo("9090");
+        });
+        runner.withInitializer(new ConfigDataApplicationContextInitializer())
+                .withPropertyValues("server.address=0.0.0.0")
+                .run(c -> assertThat(c.getEnvironment().getProperty("server.address")).isEqualTo("0.0.0.0"));
     }
 
     @Test

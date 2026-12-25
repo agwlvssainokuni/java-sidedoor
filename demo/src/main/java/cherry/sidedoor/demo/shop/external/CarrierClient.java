@@ -18,16 +18,20 @@ package cherry.sidedoor.demo.shop.external;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 import org.springframework.stereotype.Component;
+
+import cherry.sidedoor.demo.shop.memory.BookedOrders;
 
 /** 運送会社の代わり。予約した注文番号をメモリに持つ。トランザクションを取り消しても戻らない。 */
 @Component
 public class CarrierClient {
 
-    private final Set<String> booked = ConcurrentHashMap.newKeySet();
+    private final BookedOrders booked;
+
+    public CarrierClient(BookedOrders booked) {
+        this.booked = booked;
+    }
 
     /**
      * 集荷を予約する。

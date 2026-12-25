@@ -19,16 +19,20 @@ package cherry.sidedoor.demo.shop.external;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 import org.springframework.stereotype.Component;
+
+import cherry.sidedoor.demo.shop.memory.AcceptedPayments;
 
 /** 決済サービスの代わり。受け付けた注文番号をメモリに持つ。トランザクションを取り消しても戻らない。 */
 @Component
 public class PaymentGateway {
 
-    private final Set<String> accepted = ConcurrentHashMap.newKeySet();
+    private final AcceptedPayments accepted;
+
+    public PaymentGateway(AcceptedPayments accepted) {
+        this.accepted = accepted;
+    }
 
     /**
      * 決済する。

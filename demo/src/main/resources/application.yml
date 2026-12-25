@@ -7,6 +7,8 @@ spring:
       encoding: UTF-8
 
 server:
+  # 既定は手元のマシンだけで待ち受ける。ほかのマシンから使うには、--server.address=0.0.0.0 か環境変数 SERVER_ADDRESS で広げる。
+  address: 127.0.0.1
   port: 8080
 
 # HTTP API を共有キーで保護するには、環境変数 SIDEDOOR_API_KEY を設定する。

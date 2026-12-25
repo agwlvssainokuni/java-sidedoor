@@ -38,6 +38,7 @@ flowchart LR
 | `sidedoor.console.read-timeout` | | `5m` | webconsole | 応答待ちの時間切れ |
 | `sidedoor.console.users[].username` / `.password` | | (なし) | webconsole | Basic 認証の利用者 |
 | — | `SIDEDOOR_URL` | `http://localhost:8080` | cli | 接続先(`--url` が優先) |
+| `server.address` | `SERVER_ADDRESS` | `127.0.0.1` | webconsole・demo | 待ち受けるアドレス。ほかのマシンから使うときに `0.0.0.0` などにする |
 
 cli は Spring を使わないため、環境変数だけを読む。cli では、共有キーの空文字は未設定として扱い、空白のみを引数エラーとする(CI で未定義の変数が空文字になるため。キーが必要な対象アプリは 401 を返すので、無防備にはならない)。
 
@@ -516,6 +517,7 @@ JSON 出力は、次の1つの文書だけを標準出力に出す。
 | `GET /api/orders/{orderNo}` | `OrderService.find` |
 | `POST /api/shipments`(`orderNo`) | `ShipmentService.ship` |
 | `GET /api/stocks/{productCode}` | `StockService.find` |
+| `GET /api/shop`(在庫と注文の一覧)、`POST /api/shop/reset`(初期の状態に戻す) | 横取り点を通らない(記録に残さず、スタブの影響も受けない) |
 
 ```text
 OrderService.place(トランザクション)
@@ -544,14 +546,18 @@ ShipmentService.ship(トランザクション)
 | 3 | `OrderRepository.insert` | `DuplicateKeyException` | 例外 |
 
 - 同じ出荷を2回送ると、`ShipmentService.ship` が `AlreadyShippedException` を投げる。原因は、末端の `OrderRepository.findByOrderNo` が返す注文の状態の違いで、候補にはこちらが挙がる(例外を投げたメソッドが候補になるとは限らない例)。解消すると、次は `CarrierClient.book` が `AlreadyBookedException` で失敗する。
-- 業務上の失敗は、未検出を 404、それ以外を 409 とし、本文は `ProblemDetail` とする。
-- 外部サービスの代わりは、受け付けた番号をメモリに持つ。トランザクションを取り消しても戻らない。
+- 業務上の失敗は、未検出を 404、それ以外を 409 とし、本文は `ProblemDetail` とする。注文番号の重複では、SQL を含む元のメッセージを応答に出さない。
+- 外部サービスの代わりは、受け付けた番号をメモリに持つ。トランザクションを取り消しても戻らない。番号は横取り点の外のクラスに持ち、初期の状態に戻すときに消す。
+- `http://localhost:8080/` に、注文と出荷を送る画面を置く。Web コンソールと並べて使う。
+  - 注文は、送ったあとも入力を残し、同じ注文をそのまま送り直せる。新しい注文番号は、ボタンで作る。
+  - 送った要求と結果(ステータスと文言)を、新しい順に並べる。在庫と注文の一覧は、送るたびに取り直す。
+  - 初期の状態に戻しても、sidedoor のスタブと記録は消えない。画面にそのことを書く。
 - スタブの例は `demo/shop-stubs` に、当てる場所ごとに分けて置く。
 
 | ディレクトリ | 当てる場所 | 同じ注文を何度送っても |
 | :--- | :--- | :--- |
-| `leaf` | 末端(`StockRepository.decrease`、`PaymentGateway.charge`、`OrderRepository.insert`) | 成功する。サービスのコードはすべて通る |
-| `service` | 途中のサービス(`StockService.reserve`、`PaymentService.pay`)と `OrderRepository.insert` | 成功する。差し替えたサービスの中は通らない |
+| `leaf` | 末端(`StockRepository.decrease`、`PaymentGateway.charge`、`OrderRepository.insert`) | 成功する。サービスのコードはすべて通る。まず元の処理を動かし、在庫不足・二重決済・重複のときだけ成功とみなすので、初めての注文は本当に登録される |
+| `service` | 途中のサービス(`StockService.reserve`、`PaymentService.pay`)と `OrderRepository.insert` | 成功する。差し替えたサービスの中は通らず、在庫は減らず、決済もしない。商品は本物を調べ、注文は、重複のときだけ成功とみなす |
 | `rollback` | `OrderService.place`(元の処理を動かし、更新だけを取り消す)と `PaymentGateway.charge` | 初めての注文なら成功する。データベースは変わらない。決済はデータベースの外なので、別に差し替える |
 
 ### 6.3 起動時の登録とサンプル
