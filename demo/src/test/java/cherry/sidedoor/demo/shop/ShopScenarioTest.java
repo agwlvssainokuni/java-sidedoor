@@ -284,6 +284,57 @@ class ShopScenarioTest {
         assertThat(place().status()).isEqualTo(201);
     }
 
+    /** 記録の中の、名前で指定した呼出しから作ったスクリプトのスタブを登録し、そのスクリプトを返す。 */
+    private String register(JsonNode record, String name) {
+        long id = record.get("id").asLong();
+        JsonNode call = get("/sidedoor/v1/record?id={id}", id).body().get("calls").valueStream()
+                .filter(each -> name(each).equals(name)).findFirst().orElseThrow();
+        JsonNode script = get("/sidedoor/v1/record-script?id={id}&call={call}", id, call.get("index").asInt()).body();
+        assertThat(script.get("conditional").booleanValue()).isTrue();
+        assertThat(script.get("notes")).isEmpty();
+        putStub(script.get("className").stringValue(), script.get("method").stringValue(),
+                script.get("script").stringValue());
+        return script.get("script").stringValue();
+    }
+
+    @Test
+    void 記録から作ったスタブを残しても別の注文は登録され同じ注文だけが登録を飛ばす() {
+        record(true);
+        assertThat(place().status()).isEqualTo(201);
+        JsonNode record = records(1).get(0);
+        register(record, "StockRepository.decrease");
+        register(record, "PaymentGateway.charge");
+        // 金額や注文の日時のように、処理の途中で決まる値では見分けない。
+        assertThat(register(record, "OrderRepository.insert")).endsWith("""
+                // arg0 は、orderNo、customerId、productCode、quantity で見分けています
+                const recorded = () => {
+                  if (arg0?.orderNo?.() === "%s"
+                      && arg0?.customerId?.() === "C001"
+                      && arg0?.productCode?.() === "%s"
+                      && arg0?.quantity?.() === 1) return undefined
+                  return proceed()  // 記録にない引数では、元の処理を行う
+                }
+                recorded()""".formatted(orderNo, productCode));
+
+        // 登録を飛ばしたことが分かるよう、注文を消しておく。
+        jdbc.sql("delete from orders where order_no = :orderNo").param("orderNo", orderNo).update();
+        assertThat(place().status()).isEqualTo(201);
+        assertThat(get("/api/orders/{no}", orderNo).status()).isEqualTo(404);
+
+        String otherNo = orderNo + "-2";
+        String otherCode = productCode + "-2";
+        jdbc.sql("insert into stock (product_code, name, unit_price, quantity) values (:code, 'ほかの商品', 200.00, 1)")
+                .param("code", otherCode).update();
+        assertThat(place(otherNo, "C001", otherCode).status()).isEqualTo(201);
+        Result found = get("/api/orders/{no}", otherNo);
+        assertThat(found.status()).isEqualTo(200);
+        assertThat(found.body().get("productCode").stringValue()).isEqualTo(otherCode);
+        assertThat(found.body().get("paymentNo").stringValue()).isEqualTo("PAY-" + otherNo);
+        assertThat(get("/api/stocks/{code}", otherCode).body().get("quantity").asInt()).isZero();
+        // 本当に登録したので、もう一度送れば失敗する。
+        assertThat(place(otherNo, "C001", otherCode).status()).isEqualTo(409);
+    }
+
     @Test
     void 記録を比べると出荷では候補が末端のfindByOrderNoになりshipは違いの一覧に現れる() {
         assertThat(place().status()).isEqualTo(201);

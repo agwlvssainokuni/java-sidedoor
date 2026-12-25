@@ -38,9 +38,12 @@ public final class RequestRecording {
     private static final int MAX_REQUEST = 1000;
 
     /** 1つの戻り値の写しの、大きさの上限。 */
-    private static final int MAX_SNAPSHOT = 2_000;
+    private static final int MAX_RESULT = 2_000;
 
-    /** リクエストの全体で残す写しの、大きさの上限。 */
+    /** 1つの引数の写しの、大きさの上限。項目の中をたどらないので、{@link #MAX_RESULT} より小さくてよい。 */
+    private static final int MAX_ARGUMENT = 1_000;
+
+    /** リクエストの全体で残す写しの、大きさの上限。戻り値と引数を、別々に数える。 */
     private static final int MAX_SNAPSHOTS = 20_000;
 
     private static final int INTERNAL_SERVER_ERROR = 500;
@@ -56,8 +59,10 @@ public final class RequestRecording {
 
     private int finishedCount;
 
-    /** 残した写しの大きさ。 */
-    private int snapshotSize;
+    private final Snapshots results = new Snapshots(MAX_RESULT);
+
+    /** 引数の写しのために、戻り値を写せなくならないようにする。 */
+    private final Snapshots argumentValues = new Snapshots(MAX_ARGUMENT);
 
     private boolean truncated;
 
@@ -65,6 +70,29 @@ public final class RequestRecording {
 
     /** 保持されている記録の番号。まだ保持されていなければ 0。{@link CallRecorder} だけが使う。 */
     long id;
+
+    /** 残した写しの大きさを数え、上限を超えるものを写さない。 */
+    private static final class Snapshots {
+
+        /** 1つの写しの上限。 */
+        private final int limit;
+
+        /** 残した写しの大きさ。 */
+        private int size;
+
+        Snapshots(int limit) {
+            this.limit = limit;
+        }
+
+        ValueSnapshot take(Function<SnapshotReader, ValueSnapshot> read) {
+            SnapshotReader reader = new SnapshotReader(Math.min(limit, MAX_SNAPSHOTS - size));
+            ValueSnapshot snapshot = read.apply(reader);
+            if (!(snapshot instanceof ValueSnapshot.Omitted)) {
+                size += reader.size();
+            }
+            return snapshot;
+        }
+    }
 
     RequestRecording(String request) {
         this.request = SummaryWriter.limit(request, MAX_REQUEST);
@@ -99,7 +127,7 @@ public final class RequestRecording {
                 && !(innermost != null && ownTransaction.equals(innermost.transaction()));
         List<String> texts = Stream.of(arguments).map(argument -> ValueSummary.of(argument).text()).toList();
         List<ValueSnapshot> values = Stream.of(arguments)
-                .map(argument -> snapshot(reader -> reader.readScalar(argument))).toList();
+                .map(argument -> argumentValues.take(reader -> reader.readArgument(argument))).toList();
         CallRecording call = new CallRecording(this, innermost, target, texts, values, returnsVoid, transaction,
                 startsTransaction, stubbed);
         calls.add(call);
@@ -108,20 +136,11 @@ public final class RequestRecording {
     }
 
     synchronized ValueSnapshot snapshot(@Nullable Object value) {
-        return snapshot(reader -> reader.read(value));
+        return results.take(reader -> reader.read(value));
     }
 
     synchronized ValueSnapshot snapshotThrown(Throwable thrown) {
-        return snapshot(reader -> reader.readThrown(thrown));
-    }
-
-    private ValueSnapshot snapshot(Function<SnapshotReader, ValueSnapshot> read) {
-        SnapshotReader reader = new SnapshotReader(Math.min(MAX_SNAPSHOT, MAX_SNAPSHOTS - snapshotSize));
-        ValueSnapshot snapshot = read.apply(reader);
-        if (!(snapshot instanceof ValueSnapshot.Omitted)) {
-            snapshotSize += reader.size();
-        }
-        return snapshot;
+        return results.take(reader -> reader.readThrown(thrown));
     }
 
     synchronized void finish(CallRecording call, @Nullable ValueSummary result, @Nullable ValueSnapshot snapshot,
@@ -147,6 +166,6 @@ public final class RequestRecording {
         List<CallRecording> finished = calls.stream().filter(CallRecording::isFinished).toList();
         return new RequestRecord(id, startedAt, request, exception == null ? status : INTERNAL_SERVER_ERROR, exception,
                 truncated, IntStream.range(0, finished.size()).mapToObj(i -> finished.get(i).toRecord(i)).toList(),
-                snapshotSize);
+                results.size + argumentValues.size);
     }
 }

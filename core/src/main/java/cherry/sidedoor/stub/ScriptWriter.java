@@ -16,6 +16,7 @@
 
 package cherry.sidedoor.stub;
 
+import java.lang.reflect.Modifier;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.net.URI;
@@ -184,7 +185,24 @@ record ScriptWriter(boolean explicit, Set<Property> excluded) {
         return factory == null ? text : javaType + "." + factory + "(" + text + ")";
     }
 
-    /** 変数の値が、写した値({@link Scalar} か {@link Null})と同じかを調べる式。変数が null や、ほかの型の値でもよい。 */
+    /** 変数の値のメンバーを読む式。変数が null でもよい。 */
+    static String member(String variable, String name) {
+        return variable + "?." + (IDENTIFIER.matcher(name).matches() ? name : "[" + quote(name) + "]");
+    }
+
+    /** 変数の値が、そのクラスのオブジェクトかを調べる式。変数が null や、ほかの型の値でもよい。 */
+    static String instance(String variable, Class<?> type) {
+        String name = quote(type.getName());
+        // 公開されていないクラスは、Java.type で得ようとすると例外になる。
+        return Modifier.isPublic(type.getModifiers()) ? variable + " instanceof Java.type(" + name + ")"
+                : variable + "?.getClass?.()?.getName() === " + name;
+    }
+
+    /**
+     * 変数の値が、写した値({@link Scalar} か {@link Null})と同じかを調べる式。変数が null や、ほかの型の値でもよい。
+     *
+     * @param variable 変数か、{@link #member} で値を得る式
+     */
     static String condition(String variable, ValueSnapshot value) {
         if (!(value instanceof Scalar scalar)) {
             return variable + " === null";

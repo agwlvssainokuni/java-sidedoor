@@ -28,7 +28,6 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
@@ -41,10 +40,10 @@ import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.record.ThrownException;
 import cherry.sidedoor.record.ValueSnapshot;
 import cherry.sidedoor.record.ValueSnapshot.Omitted;
-import cherry.sidedoor.record.ValueSnapshot.Scalar;
 import cherry.sidedoor.resolve.ClassResolver;
 import cherry.sidedoor.resolve.MethodNotation;
 import cherry.sidedoor.resolve.MethodResolver;
+import cherry.sidedoor.resolve.MethodSelection;
 import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ScriptException;
 import cherry.sidedoor.script.ValueConverter;
@@ -70,7 +69,8 @@ public class StubScriptGenerator {
     /** 引数で分ける文の字下げ。 */
     private static final int BRANCH_INDENT = 2;
 
-    private static final String UNREADABLE = "arg%d は、写せない値なので、条件に含めていません";
+    /** 条件の途中で改行した行の字下げ。 */
+    private static final int CONTINUATION = 6;
 
     private final ClassResolver classResolver;
 
@@ -136,7 +136,7 @@ public class StubScriptGenerator {
      * 呼出しは、すべて1つにまとめる。スタブはメソッドごとに1つしか登録できないためである。
      *
      * @param call {@code record} の中の呼出し
-     * @param counterpart 比べた相手の、同じメソッドの呼出し。値の違う引数は、毎回変わるとみなして条件に含めない
+     * @param counterpart 比べた相手の、同じメソッドの呼出し。値の違う引数や項目は、毎回変わるとみなして条件に含めない
      */
     public StubScript generate(RequestRecord record, CallRecord call, @Nullable CallRecord counterpart) {
         Outcome requested = Outcome.of(call);
@@ -155,11 +155,12 @@ public class StubScriptGenerator {
         List<CallRecord> calls = Stream.concat(Stream.of(call), record.calls().stream()
                 .filter(each -> each.index() != call.index() && each.target().equals(call.target()))).toList();
         boolean uniform = calls.stream().map(Outcome::of).distinct().count() == 1;
-        List<String> comments = new ArrayList<>();
-        List<Integer> positions = usable(calls, counterpart, comments);
+        ArgumentKeys keys = new ArgumentKeys(MethodSelection.resolvedParameterTypes(method, type), record, calls,
+                counterpart, uniform);
         Map<List<ValueSnapshot>, Outcome> outcomes = new LinkedHashMap<>();
-        calls.forEach(each -> outcomes.putIfAbsent(key(each, positions), Outcome.of(each)));
-        boolean conditional = !positions.isEmpty() && (!uniform || outcomes.size() <= MAX_BRANCHES);
+        calls.forEach(each -> outcomes.putIfAbsent(keys.values(each), Outcome.of(each)));
+        boolean conditional = !keys.isEmpty() && (!uniform || outcomes.size() <= MAX_BRANCHES);
+        List<String> comments = new ArrayList<>(keys.comments(conditional));
 
         String title = "// 記録 #%d の %s と同じ結果にする".formatted(record.id(), MethodNotation.shortened(method));
         Set<String> notes = new LinkedHashSet<>();
@@ -174,16 +175,19 @@ public class StubScriptGenerator {
         unconditionalNotes.addAll(code.notes());
         if (!conditional) {
             if (!call.argumentValues().isEmpty()) {
-                comments.add("%sので、引数によらず、いつもこの結果を返します".formatted(positions.isEmpty()
+                comments.add("%sので、引数によらず、いつもこの結果を返します".formatted(keys.isEmpty()
                         ? "条件にできる引数がない" : "引数の組が %d ある".formatted(outcomes.size())));
             }
             Form form = compose(title, unconditionalNotes, comments, code.script());
             return new StubScript(className, call.target().method(), form.script(), form.notes(), false, null);
         }
         if (!uniform) {
-            noteUnreliable(calls, positions, outcomes, notes);
+            notes.addAll(keys.doubts());
+            if (calls.stream().anyMatch(each -> !Outcome.of(each).equals(outcomes.get(keys.values(each))))) {
+                notes.add("引数で区別できない呼出しに、結果の違うものがあります。そのうちの1つの結果を返します");
+            }
         }
-        String body = branches(outcomes, positions,
+        String body = branches(outcomes, keys,
                 outcome -> outcome.equals(requested) ? code : write(outcome, returnType), notes);
         Form form = compose(title, notes, comments, body);
         return new StubScript(className, call.target().method(), form.script(), form.notes(), true,
@@ -198,73 +202,22 @@ public class StubScriptGenerator {
     private static Form compose(String title, Set<String> notes, List<String> comments, String body) {
         List<String> lines = limit(notes);
         return new Form(Stream.of(Stream.of(title), lines.stream().map(note -> "// 注意: " + note),
-                comments.stream().filter(comment -> !notes.contains(comment)).map(comment -> "// " + comment),
+                comments.stream().filter(comment -> !notes.contains(comment))
+                        .map(comment -> "// " + singleLine(comment)),
                 Stream.of(body)).flatMap(Function.identity()).collect(Collectors.joining("\n")), lines);
     }
 
-    /**
-     * 条件に使う引数の位置を選ぶ。
-     *
-     * @param comments 使わない引数があれば、理由を加える
-     */
-    private static List<Integer> usable(List<CallRecord> calls, @Nullable CallRecord counterpart,
-            List<String> comments) {
-        List<Integer> positions = new ArrayList<>();
-        for (int i = 0; i < calls.getFirst().argumentValues().size(); i++) {
-            if (values(calls, i).anyMatch(Omitted.class::isInstance)) {
-                comments.add(UNREADABLE.formatted(i));
-            } else if (counterpart != null && !isSameArgument(calls.getFirst(), counterpart, i)) {
-                comments.add("arg%d は、比べた呼出しと値が違うので、条件に含めていません".formatted(i));
-            } else {
-                positions.add(i);
-            }
-        }
-        return positions;
-    }
-
-    private static boolean isSameArgument(CallRecord call, CallRecord counterpart, int position) {
-        ValueSnapshot value = counterpart.argumentValues().get(position);
-        // 古い記録からは、写しが消えている。
-        return value instanceof Omitted
-                ? call.arguments().get(position).equals(counterpart.arguments().get(position))
-                : call.argumentValues().get(position).equals(value);
-    }
-
-    private static Stream<ValueSnapshot> values(List<CallRecord> calls, int position) {
-        return calls.stream().map(call -> call.argumentValues().get(position));
-    }
-
-    private static List<ValueSnapshot> key(CallRecord call, List<Integer> positions) {
-        return positions.stream().map(call.argumentValues()::get).toList();
-    }
-
-    /** 結果の違う呼出しを、引数で正しく分けられないことがあれば、注意に加える。 */
-    private static void noteUnreliable(List<CallRecord> calls, List<Integer> positions,
-            Map<List<ValueSnapshot>, Outcome> outcomes, Set<String> notes) {
-        for (int i = 0; i < calls.getFirst().argumentValues().size(); i++) {
-            if (values(calls, i).anyMatch(Omitted.class::isInstance)) {
-                notes.add(UNREADABLE.formatted(i));
-            } else if (positions.contains(i) && values(calls, i).filter(Scalar.class::isInstance)
-                    .map(value -> ((Scalar) value).type()).distinct().count() > 1) {
-                notes.add("arg%d の型が呼出しによって違うので、正しく分けられないことがあります".formatted(i));
-            }
-        }
-        if (calls.stream().anyMatch(call -> !Outcome.of(call).equals(outcomes.get(key(call, positions))))) {
-            notes.add("引数で区別できない呼出しに、結果の違うものがあります。そのうちの1つの結果を返します");
-        }
-    }
-
     /** 引数で分ける。同じ結果になる引数の組は、1つの条件にまとめる。 */
-    private static String branches(Map<List<ValueSnapshot>, Outcome> outcomes, List<Integer> positions,
+    private static String branches(Map<List<ValueSnapshot>, Outcome> outcomes, ArgumentKeys keys,
             Function<Outcome, Code> write, Set<String> notes) {
         if (outcomes.size() > MAX_BRANCHES) {
             notes.add("引数の組が %d あるので、%d だけを書いています。ほかの引数では、元の処理を行います"
                     .formatted(outcomes.size(), MAX_BRANCHES));
         }
         // 1 と 1L のように、違う値でも同じ条件になることがある。
-        Map<Outcome, Set<String>> conditions = outcomes.entrySet().stream().limit(MAX_BRANCHES)
+        Map<Outcome, Set<List<String>>> conditions = outcomes.entrySet().stream().limit(MAX_BRANCHES)
                 .collect(Collectors.groupingBy(Map.Entry::getValue, LinkedHashMap::new,
-                        Collectors.mapping(entry -> condition(positions, entry.getKey()),
+                        Collectors.mapping(entry -> keys.conditions(entry.getKey()),
                                 Collectors.toCollection(LinkedHashSet::new))));
         List<String> lines = new ArrayList<>();
         lines.add("const recorded = () => {");
@@ -276,7 +229,7 @@ public class StubScriptGenerator {
             }
             Code code = write.apply(outcome);
             notes.addAll(code.notes());
-            lines.add("  if (%s) %s".formatted(anyOf(alternatives, positions.size() > 1), code.statement()));
+            lines.add("  if (%s) %s".formatted(anyOf(alternatives), code.statement()));
         });
         lines.add("  return proceed()  // 記録にない引数では、元の処理を行う");
         lines.add("}");
@@ -284,18 +237,22 @@ public class StubScriptGenerator {
         return String.join("\n", lines);
     }
 
-    private static String condition(List<Integer> positions, List<ValueSnapshot> values) {
-        return IntStream.range(0, positions.size())
-                .mapToObj(i -> ScriptWriter.condition("arg" + positions.get(i), values.get(i)))
-                .collect(Collectors.joining(" && "));
+    /** どれかの引数の組に当てはまるかを調べる式。 */
+    private static String anyOf(Set<List<String>> alternatives) {
+        if (alternatives.size() == 1) {
+            return join(alternatives.iterator().next(), "&&", CONTINUATION);
+        }
+        return join(alternatives.stream()
+                .map(conditions -> conditions.size() == 1 ? conditions.getFirst()
+                        : "(" + join(conditions, "&&", CONTINUATION + 4) + ")")
+                .toList(), "||", CONTINUATION);
     }
 
-    /** @param compound それぞれの条件が、複数の条件からなるか */
-    private static String anyOf(Set<String> conditions, boolean compound) {
-        List<String> parts = conditions.stream()
-                .map(condition -> compound && conditions.size() > 1 ? "(" + condition + ")" : condition).toList();
-        String line = String.join(" || ", parts);
-        return line.length() <= ScriptWriter.MAX_WIDTH ? line : String.join("\n      || ", parts);
+    /** 短ければ1行に、長ければ1つずつ改行してつなぐ。 */
+    private static String join(List<String> conditions, String operator, int indent) {
+        String line = String.join(" " + operator + " ", conditions);
+        return line.length() <= ScriptWriter.MAX_WIDTH && line.indexOf('\n') < 0 ? line
+                : String.join("\n" + " ".repeat(indent) + operator + " ", conditions);
     }
 
     private Code write(Outcome outcome, MethodParameter returnType) {

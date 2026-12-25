@@ -162,7 +162,7 @@ public final class MethodSelection {
     }
 
     /** 引数型を、指定されたクラスで型変数を解決した型にしたもの。解決できない引数は、消去した型のままとする。 */
-    static List<Class<?>> resolvedParameterTypes(Method method, Class<?> type) {
+    public static List<Class<?>> resolvedParameterTypes(Method method, Class<?> type) {
         try {
             return resolveParameterTypes(method, type);
         } catch (LinkageError | TypeNotPresentException | MalformedParameterizedTypeException e) {

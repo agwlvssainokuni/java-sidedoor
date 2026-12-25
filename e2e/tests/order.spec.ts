@@ -71,16 +71,22 @@ test.describe('注文のシナリオ', () => {
     }
     expect(await order('E-001', 'P001')).toBe(201)
 
-    // スタブの動いた成功(#5)と、別の注文の成功(#6)があっても、同じ注文の本物の成功(#1)を基準に選ぶ。
+    // スタブを残したまま別の注文を送っても、その注文として登録される。
+    expect(await order('E-006', 'P002')).toBe(201)
+    const other = await stack.demoFetch('/api/orders/E-006')
+    expect(other.status).toBe(200)
+    expect(await other.json()).toMatchObject({ orderNo: 'E-006', productCode: 'P002', paymentNo: 'PAY-E-006' })
+
+    // スタブの動いた成功(#5)と、別の注文の成功(#8)があっても、同じ注文の本物の成功(#1)を基準に選ぶ。
     await page.getByRole('tab', { name: '記録' }).click()
     await stack.clearStubs()
     expect(await order('E-005', 'P002')).toBe(201)
     expect(await order('E-001', 'P001')).toBe(409)
-    await expect(items).toHaveCount(7)
+    await expect(items).toHaveCount(9)
     await expect(items.first()).toContainText('OrderService#place("E-001", "C001", "P001", 1)')
-    await expect(items.nth(2)).toContainText('スタブが動いた')
+    await expect(items.nth(4)).toContainText('スタブが動いた')
     await expect(items.nth(1)).not.toContainText('スタブが動いた')
-    await expect(page.getByText('基準 #1 と比較先 #7 を比べます。')).toBeVisible()
+    await expect(page.getByText('基準 #1 と比較先 #9 を比べます。')).toBeVisible()
   })
 
   test('当てる場所を変えても、同じ注文を送り直せる', async () => {

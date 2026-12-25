@@ -1566,7 +1566,7 @@ describe('記録のタブ: スクリプトの形(引数の条件)', () => {
   const TO_UNCONDITIONAL = '引数によらず返す形にする'
   const TO_CONDITIONAL = '同じ引数のときだけ返す形にする'
   const COND_TEXT = '記録と同じ引数のときだけこの結果を返し、ほかの引数では元の処理を行います。'
-  const ALWAYS_TEXT = '引数によらず、いつもこの結果を返します。'
+  const ALWAYS_TEXT = '引数によらず、いつもこの結果を返すので、ほかの処理でも、元の処理を行わなくなります。'
   const COND = {
     ...SCRIPT_OK,
     script: '// cond\nrecorded()',
@@ -1672,12 +1672,14 @@ describe('記録のタブ: スクリプトの形(引数の条件)', () => {
     await waitFor(() => expect(stubEditorText()).toBe(COND.unconditional.script))
     expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${ALWAYS_TEXT}`)
     expect(msgOf()).not.toHaveTextContent('ほかの引数')
+    expect(msgOf().querySelector('.notice')).toHaveClass('warn') // ほかの処理に影響するので、注意の色にする
     const back = await screen.findByRole('button', { name: TO_CONDITIONAL })
     expect(back).toHaveFocus()
     expect(toUncond()).not.toBeInTheDocument()
     await user.click(back)
     await waitFor(() => expect(stubEditorText()).toBe(COND.script))
     expect(msgOf()).toHaveTextContent(COND_TEXT)
+    expect(msgOf().querySelector('.notice')).toHaveClass('ok')
     expect(await screen.findByRole('button', { name: TO_UNCONDITIONAL })).toHaveFocus()
     await settle()
     expect(count('PUT', '/stub')).toBe(0)
@@ -1723,6 +1725,7 @@ describe('記録のタブ: スクリプトの形(引数の条件)', () => {
     await compare(user)
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
     await waitFor(() => expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${ALWAYS_TEXT}「登録」を押すと効きます。`))
+    expect(msgOf().querySelector('.notice')).toHaveClass('warn')
     expect(toUncond()).not.toBeInTheDocument()
     expect(toCond()).not.toBeInTheDocument()
   })
@@ -1737,6 +1740,7 @@ describe('記録のタブ: スクリプトの形(引数の条件)', () => {
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
     await waitFor(() => expect(msgOf()).toHaveTextContent('確かめたスクリプトを入れました。「登録」を押すと効きます。'))
     expect(msgOf()).not.toHaveTextContent('引数')
+    expect(msgOf().querySelector('.notice')).toHaveClass('ok')
   })
 
   it('対象が替わると、ボタンは消える', async () => {
