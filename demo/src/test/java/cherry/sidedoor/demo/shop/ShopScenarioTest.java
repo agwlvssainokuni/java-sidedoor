@@ -1,0 +1,359 @@
+/*
+ * Copyright 2026 agwlvssainokuni
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package cherry.sidedoor.demo.shop;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.web.client.RestClient;
+
+import cherry.sidedoor.stub.StubFileLoader;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * 注文のシナリオを、実際の HTTP で確かめる。
+ *
+ * <p>データベースと決済のメモリはテスト間で共有されるので、テストごとに別の注文番号と、在庫1の別の商品を使う。
+ */
+@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
+class ShopScenarioTest {
+
+    private static final String PACKAGE = "cherry.sidedoor.demo.shop.";
+
+    private static final String STUB = "/sidedoor/v1/stub?className={className}&method={method}";
+
+    private static final String RECEIPT = "({paymentNo: 'PAY-STUB', orderNo: arg0, amount: arg1,"
+            + " paidAt: '2026-01-02T03:04:05'})";
+
+    private static final AtomicInteger SEQUENCE = new AtomicInteger();
+
+    /** 状態コードと本文。 */
+    private record Result(int status, JsonNode body) {
+    }
+
+    private final JsonMapper mapper = JsonMapper.builder().build();
+
+    @LocalServerPort
+    private int port;
+
+    @Autowired
+    private JdbcClient jdbc;
+
+    @Autowired
+    private StubFileLoader stubFileLoader;
+
+    private RestClient client;
+
+    private String orderNo = "";
+
+    private String productCode = "";
+
+    @BeforeEach
+    void setUp() {
+        client = RestClient.create("http://localhost:" + port);
+        reset();
+        int n = SEQUENCE.incrementAndGet();
+        orderNo = "ORD-" + n;
+        productCode = "T" + n;
+        jdbc.sql("insert into stock (product_code, name, unit_price, quantity) values (:code, 'テスト商品', 100.00, 1)")
+                .param("code", productCode).update();
+    }
+
+    @AfterEach
+    void tearDown() {
+        reset();
+    }
+
+    private void reset() {
+        client.delete().uri("/sidedoor/v1/stubs").retrieve().toBodilessEntity();
+        record(false);
+        client.delete().uri("/sidedoor/v1/records").retrieve().toBodilessEntity();
+    }
+
+    private void record(boolean enabled) {
+        client.put().uri("/sidedoor/v1/recording").contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("enabled", enabled)).retrieve().toBodilessEntity();
+    }
+
+    private Result exchange(RestClient.RequestHeadersSpec<?> spec) {
+        return spec.exchange((request, response) -> new Result(response.getStatusCode().value(),
+                mapper.readTree(response.bodyTo(String.class))));
+    }
+
+    private Result get(String path, Object... variables) {
+        return exchange(client.get().uri(path, variables));
+    }
+
+    private Result place(String no, String customerId, String code) {
+        return exchange(client.post().uri("/api/orders").contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("orderNo", no, "customerId", customerId, "productCode", code, "quantity", 1)));
+    }
+
+    private Result place() {
+        return place(orderNo, "C001", productCode);
+    }
+
+    private Result ship(String no) {
+        return exchange(client.post().uri("/api/shipments").contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("orderNo", no)));
+    }
+
+    private Result ship() {
+        return ship(orderNo);
+    }
+
+    private void putStub(String className, String method, String script) {
+        client.put().uri(STUB, className, method).contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("script", script)).retrieve().toBodilessEntity();
+    }
+
+    private int stock() {
+        return get("/api/stocks/{code}", productCode).body().get("quantity").asInt();
+    }
+
+    @Test
+    void 注文と出荷は1回目は成功し参照のAPIで状態が見える() {
+        Result placed = place();
+        assertThat(placed.status()).isEqualTo(201);
+        assertThat(placed.body().get("status").stringValue()).isEqualTo("ACCEPTED");
+        assertThat(placed.body().get("amount").decimalValue()).isEqualByComparingTo("100");
+        assertThat(stock()).isZero();
+        Result found = get("/api/orders/{no}", orderNo);
+        assertThat(found.status()).isEqualTo(200);
+        assertThat(found.body().get("paymentNo").stringValue()).isEqualTo("PAY-" + orderNo);
+        assertThat(found.body().get("trackingNo").isNull()).isTrue();
+
+        Result shipped = ship();
+        assertThat(shipped.status()).isEqualTo(201);
+        assertThat(shipped.body().get("status").stringValue()).isEqualTo("SHIPPED");
+        assertThat(shipped.body().get("trackingNo").stringValue()).isEqualTo("TRK-" + orderNo);
+        Result after = get("/api/orders/{no}", orderNo);
+        assertThat(after.body().get("status").stringValue()).isEqualTo("SHIPPED");
+        assertThat(after.body().get("trackingNo").stringValue()).isEqualTo("TRK-" + orderNo);
+    }
+
+    @Test
+    void 初期データが入っている() {
+        Result stock = get("/api/stocks/{code}", "P001");
+        assertThat(stock.status()).isEqualTo(200);
+        assertThat(stock.body().get("name").stringValue()).isEqualTo("万年筆");
+        assertThat(get("/api/stocks/{code}", "P002").body().get("quantity").asInt()).isEqualTo(100);
+        assertThat(get("/api/orders/{no}", "NONE").status()).isEqualTo(404);
+    }
+
+    @Test
+    void 同じ注文を送り直すと原因が1つずつ現れる() {
+        assertThat(place().status()).isEqualTo(201);
+
+        Result outOfStock = place();
+        assertThat(outOfStock.status()).isEqualTo(409);
+        assertThat(outOfStock.body().get("detail").stringValue()).contains("在庫が足りません");
+        putStub(PACKAGE + "repository.StockRepository", "decrease", "1");
+
+        Result duplicatePayment = place();
+        assertThat(duplicatePayment.status()).isEqualTo(409);
+        assertThat(duplicatePayment.body().get("detail").stringValue()).contains("決済を受け付け済みです");
+        putStub(PACKAGE + "external.PaymentGateway", "charge", RECEIPT);
+
+        Result duplicateKey = place();
+        assertThat(duplicateKey.status()).isEqualTo(409);
+        assertThat(duplicateKey.body().get("detail").stringValue()).isNotEmpty();
+        putStub(PACKAGE + "repository.OrderRepository", "insert", "null");
+
+        assertThat(place().status()).isEqualTo(201);
+    }
+
+    @Test
+    void 同じ出荷を送り直すと原因が1つずつ現れる() {
+        assertThat(place().status()).isEqualTo(201);
+        assertThat(ship().status()).isEqualTo(201);
+
+        Result already = ship();
+        assertThat(already.status()).isEqualTo(409);
+        assertThat(already.body().get("detail").stringValue()).contains("出荷済みです");
+        putStub(PACKAGE + "repository.OrderRepository", "findByOrderNo",
+                "({orderNo: arg0, customerId: 'C001', productCode: '" + productCode + "', quantity: 1, amount: 100,"
+                        + " status: 'ACCEPTED', paymentNo: 'PAY-X', trackingNo: null,"
+                        + " orderedAt: '2026-01-02T03:04:05'})");
+
+        Result booked = ship();
+        assertThat(booked.status()).isEqualTo(409);
+        assertThat(booked.body().get("detail").stringValue()).contains("集荷を予約済みです");
+        putStub(PACKAGE + "external.CarrierClient", "book", "({trackingNo: 'TRK-STUB', pickupDate: '2026-01-03'})");
+
+        Result shipped = ship();
+        assertThat(shipped.status()).isEqualTo(201);
+        assertThat(shipped.body().get("trackingNo").stringValue()).isEqualTo("TRK-STUB");
+    }
+
+    /** 記録が count 件になるのを待ち、新しい順の一覧を返す。 */
+    private JsonNode records(int count) {
+        List<JsonNode> holder = new ArrayList<>();
+        await().untilAsserted(() -> {
+            JsonNode records = get("/sidedoor/v1/records").body().get("records");
+            assertThat(records).hasSize(count);
+            holder.add(records);
+        });
+        return holder.get(holder.size() - 1);
+    }
+
+    private static long baseId(JsonNode records) {
+        return records.get(records.size() - 1).get("id").asLong();
+    }
+
+    /** 1回目(成功。一覧の最後)を base、最新を target として比べる。 */
+    private JsonNode compare(JsonNode records) {
+        return get("/sidedoor/v1/comparison?base={base}&target={target}", baseId(records),
+                records.get(0).get("id").asLong()).body();
+    }
+
+    /** 違いの一覧の位置から、base 側の呼出しに、記録から作ったスクリプトのスタブを登録する。 */
+    private void register(JsonNode records, JsonNode comparison, int difference) {
+        JsonNode side = comparison.get("differences").get(difference).get("base");
+        Result script = get("/sidedoor/v1/record-script?id={id}&call={call}", baseId(records),
+                side.get("index").asInt());
+        assertThat(script.status()).isEqualTo(200);
+        putStub(script.body().get("className").stringValue(), script.body().get("method").stringValue(),
+                script.body().get("script").stringValue());
+    }
+
+    private static String name(JsonNode side) {
+        return side.get("className").stringValue().replaceFirst(".*\\.", "") + "."
+                + side.get("method").stringValue().replaceFirst("\\(.*", "");
+    }
+
+    private static String suggested(JsonNode comparison) {
+        return name(comparison.get("differences").get(comparison.get("suggested").asInt()).get("base"));
+    }
+
+    @Test
+    void 記録を比べると候補が注文の原因の順に挙がり記録から作ったスクリプトで次へ進む() {
+        record(true);
+        assertThat(place().status()).isEqualTo(201);
+        assertThat(place().status()).isEqualTo(409);
+
+        JsonNode records = records(2);
+        JsonNode comparison = compare(records);
+        assertThat(comparison.get("rollbackPoints")).anySatisfy(p -> {
+            assertThat(p.get("className").stringValue()).isEqualTo(PACKAGE + "service.OrderService");
+            assertThat(p.get("method").stringValue()).startsWith("place(");
+        });
+        List<String> suggestions = new ArrayList<>();
+        for (int step = 1; step <= 3; step++) {
+            suggestions.add(suggested(comparison));
+            register(records, comparison, comparison.get("suggested").asInt());
+            if (step < 3) {
+                assertThat(place().status()).isEqualTo(409);
+                records = records(step + 2);
+                comparison = compare(records);
+            }
+        }
+        assertThat(suggestions).containsExactly("StockRepository.decrease", "PaymentGateway.charge",
+                "OrderRepository.insert");
+        assertThat(place().status()).isEqualTo(201);
+    }
+
+    @Test
+    void 記録を比べると出荷では候補が末端のfindByOrderNoになりshipは違いの一覧に現れる() {
+        assertThat(place().status()).isEqualTo(201);
+        record(true);
+        assertThat(ship().status()).isEqualTo(201);
+        assertThat(ship().status()).isEqualTo(409);
+
+        JsonNode records = records(2);
+        JsonNode comparison = compare(records);
+        // 例外を投げた ship は終わるのが最後なので、末端の findByOrderNo との違いの後ろに CALL として現れる。
+        assertThat(comparison.get("differences")).anySatisfy(d -> {
+            assertThat(d.get("kind").stringValue()).isEqualTo("CALL");
+            assertThat(name(d.get("target"))).isEqualTo("ShipmentService.ship");
+        });
+        int leaf = comparison.get("suggested").asInt();
+        assertThat(name(comparison.get("differences").get(leaf).get("base")))
+                .isEqualTo("OrderRepository.findByOrderNo");
+        register(records, comparison, leaf);
+
+        assertThat(ship().status()).isEqualTo(409);
+        records = records(3);
+        comparison = compare(records);
+        assertThat(suggested(comparison)).isEqualTo("CarrierClient.book");
+        register(records, comparison, comparison.get("suggested").asInt());
+        assertThat(ship().status()).isEqualTo(201);
+    }
+
+    private int load(String directory) throws IOException {
+        return stubFileLoader.load(Path.of("shop-stubs", directory)).size();
+    }
+
+    @Test
+    void leafのスタブでは同じ注文を何度送っても成功する() throws IOException {
+        assertThat(load("leaf")).isEqualTo(3);
+        for (int i = 0; i < 3; i++) {
+            assertThat(place().status()).isEqualTo(201);
+        }
+        assertThat(stock()).isEqualTo(1);
+    }
+
+    @Test
+    void serviceのスタブでは同じ注文を何度送っても成功する() throws IOException {
+        assertThat(load("service")).isEqualTo(3);
+        for (int i = 0; i < 3; i++) {
+            assertThat(place().status()).isEqualTo(201);
+        }
+        assertThat(stock()).isEqualTo(1);
+    }
+
+    @Test
+    void rollbackのスタブでは何度送っても成功し在庫も注文も変わらない() throws IOException {
+        assertThat(load("rollback")).isEqualTo(2);
+        for (int i = 0; i < 3; i++) {
+            Result placed = place();
+            assertThat(placed.status()).isEqualTo(201);
+            assertThat(placed.body().get("orderNo").stringValue()).isEqualTo(orderNo);
+        }
+        assertThat(stock()).isEqualTo(1);
+        assertThat(get("/api/orders/{no}", orderNo).status()).isEqualTo(404);
+    }
+
+    @Test
+    void 存在しない顧客と商品と注文は404になる() {
+        Result customer = place(orderNo, "C999", productCode);
+        assertThat(customer.status()).isEqualTo(404);
+        assertThat(customer.body().get("detail").stringValue()).contains("C999");
+        assertThat(place(orderNo, "C001", "X999").status()).isEqualTo(404);
+        assertThat(get("/api/orders/{no}", "NONE").status()).isEqualTo(404);
+        assertThat(get("/api/stocks/{code}", "NONE").status()).isEqualTo(404);
+        assertThat(ship("NONE").status()).isEqualTo(404);
+        assertThat(stock()).isEqualTo(1);
+    }
+}

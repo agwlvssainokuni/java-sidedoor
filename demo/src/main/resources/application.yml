@@ -2,6 +2,10 @@ spring:
   application:
     name: java-sidedoor-demo
 
+  sql:
+    init:
+      encoding: UTF-8
+
 server:
   port: 8080
 
