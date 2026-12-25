@@ -243,6 +243,7 @@ describe('App', () => {
     await user.click(screen.getByRole('tab', { name: 'スタブ' }))
     await user.click(within(screen.getByRole('tabpanel')).getByRole('textbox', { name: '戻り値のスクリプト' }))
     await user.keyboard('42')
+    await waitFor(() => expect(screen.getByRole('button', { name: '登録' })).toHaveAttribute('aria-disabled', 'false'))
     await user.click(screen.getByRole('button', { name: '登録' }))
     expect(await screen.findByText('登録しました。')).toBeInTheDocument()
     const list = screen.getByRole('region', { name: 'スタブ一覧' })
@@ -254,7 +255,8 @@ describe('App', () => {
 
     stubs = [{ className: SS, method: M2, script: '1' }]
     await user.click(within(list).getByRole('button', { name: '再読込み' }))
-    await user.click(await within(list).findByRole('button', { name: '全解除' }))
+    await within(list).findByText('toBeInvoked2(Long,Long)') // 届くまでは「全解除」を押せない
+    await user.click(within(list).getByRole('button', { name: '全解除' }))
     expect(stubs).toHaveLength(1) // 確認するまでは解除しない
     await user.click(within(list).getByRole('button', { name: 'すべて解除する' }))
     await waitFor(() => expect(stubs).toHaveLength(0))
@@ -445,6 +447,14 @@ describe('App: 画面の構成', () => {
 })
 
 describe('App: 結果を見える位置へ寄せる', () => {
+  // 結果の文字が出てから effect が動くまでには間がある。動いたあとに、余分に動かないことまで見る。
+  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 25)) })
+  const revealedOnce = async () => {
+    await waitFor(() => expect(reveal).toHaveBeenCalled())
+    await settle()
+    expect(reveal).toHaveBeenCalledTimes(1)
+  }
+
   it('呼出しの結果が出たときに、結果の欄を対象にして1回だけ動く', async () => {
     const user = userEvent.setup()
     render(<App />)
@@ -452,7 +462,7 @@ describe('App: 結果を見える位置へ寄せる', () => {
     expect(reveal).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: '実行' }))
     await within(screen.getByRole('region', { name: '結果' })).findByText('7')
-    expect(reveal).toHaveBeenCalledTimes(1)
+    await revealedOnce()
     const el = vi.mocked(reveal).mock.calls[0]![0] as HTMLElement
     expect(el).toContainElement(screen.getByRole('region', { name: '結果' }))
   })
@@ -464,7 +474,7 @@ describe('App: 結果を見える位置へ寄せる', () => {
     await selectTarget(user)
     await user.click(screen.getByRole('button', { name: '実行' }))
     await within(screen.getByRole('region', { name: '結果' })).findByText('bad syntax')
-    expect(reveal).toHaveBeenCalledTimes(1)
+    await revealedOnce()
   })
 
   it('結果が出る前(実行中)や、タブを移って戻っただけでは動かない', async () => {
@@ -477,9 +487,10 @@ describe('App: 結果を見える位置へ寄せる', () => {
     expect(reveal).not.toHaveBeenCalled()
     release()
     await within(screen.getByRole('region', { name: '結果' })).findByText('7')
-    expect(reveal).toHaveBeenCalledTimes(1)
+    await revealedOnce()
     await user.click(screen.getByRole('tab', { name: 'スタブ' }))
     await user.click(screen.getByRole('tab', { name: '呼出し' }))
+    await settle()
     expect(reveal).toHaveBeenCalledTimes(1)
   })
 
@@ -493,6 +504,7 @@ describe('App: 結果を見える位置へ寄せる', () => {
     await user.click(screen.getByRole('tab', { name: 'スタブ' }))
     release()
     await waitFor(() => expect(within(screen.getByRole('region', { name: '結果', hidden: true })).getByText('7')).toBeInTheDocument())
+    await settle()
     expect(reveal).not.toHaveBeenCalled()
   })
 })

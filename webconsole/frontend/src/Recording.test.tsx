@@ -548,7 +548,7 @@ describe('記録のタブ: 1件の内容', () => {
     await inRec().findAllByRole('listitem')
     await user.click(inRec().getByRole('button', { name: /^内容: #13 / }))
     const view = await inRec().findByRole('region', { name: '記録の内容' })
-    const rows = within(view).getAllByRole('listitem')
+    const rows = await within(view).findAllByRole('listitem')
     expect(rows).toHaveLength(2)
     expect(rows[0]).toHaveTextContent('register(String)')
     expect(rows[0]).toHaveTextContent('"bob"')
@@ -708,7 +708,7 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
     expect([sent.params.get('id'), sent.params.get('call')]).toEqual(['12', '1'])
     expect(screen.getByLabelText('クラス')).toHaveValue(REPO)
     await waitFor(() => expect(screen.getByLabelText('メソッド')).toHaveValue(FIND))
-    expect(stubEditorText()).toBe(SCRIPT_OK.script)
+    await waitFor(() => expect(stubEditorText()).toBe(SCRIPT_OK.script))
     expect(screen.getByRole('tab', { name: 'スタブ' })).toHaveFocus()
     expect(msgOf()).toHaveTextContent('確かめたスクリプトを入れました。「登録」を押すと効きます')
     await settle()
@@ -822,7 +822,7 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
     // 比べ直した結果の同じ位置に、前の失敗を残さない。
     await user.click(inRec().getByRole('button', { name: '比べる' }))
     await waitFor(() => expect(count('GET', '/comparison')).toBe(2))
-    expect(await candidate().findByRole('button', { name: new RegExp(`^${FROM_BASE}`) })).toBeInTheDocument()
+    await waitFor(() => expect(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) })).toBeInTheDocument())
     expect(inRec().queryByText(/InputStream/)).not.toBeInTheDocument()
   })
 
