@@ -528,7 +528,7 @@ ShipmentService.ship(トランザクション)
 | 2 | `PaymentGateway.charge` | `DuplicatePaymentException` | 例外 |
 | 3 | `OrderRepository.insert` | `DuplicateKeyException` | 例外 |
 
-- 同じ出荷を2回送ると、まず `ShipmentService.ship` が `AlreadyShippedException` を投げる。末端の違いは、例外ではなく `OrderRepository.findByOrderNo` の戻り値(注文の状態)に出る。候補に挙がるのは例外を投げた `ship` なので、末端に当てるには違いの一覧から選ぶ。解消すると、次は `CarrierClient.book` が `AlreadyBookedException` で失敗する。
+- 同じ出荷を2回送ると、`ShipmentService.ship` が `AlreadyShippedException` を投げる。原因は、末端の `OrderRepository.findByOrderNo` が返す注文の状態の違いで、候補にはこちらが挙がる(例外を投げたメソッドが候補になるとは限らない例)。解消すると、次は `CarrierClient.book` が `AlreadyBookedException` で失敗する。
 - 業務上の失敗は、未検出を 404、それ以外を 409 とし、本文は `ProblemDetail` とする。
 - 外部サービスの代わりは、受け付けた番号をメモリに持つ。トランザクションを取り消しても戻らない。
 - スタブの例は `demo/shop-stubs` に、当てる場所ごとに分けて置く。
