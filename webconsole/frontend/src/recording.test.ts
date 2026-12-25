@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { isUnsupported, kindLabel, ROLLBACK_SCRIPT, startedTransaction, stubTarget } from './recording'
+import { isUnsupported, kindLabel, ROLLBACK_SCRIPT, startedTransaction, stubTarget, suggestPair } from './recording'
 
 describe('recording', () => {
   it('経路がない 404 だけを、記録に対応していない応答とみなす', () => {
@@ -52,5 +52,45 @@ describe('recording', () => {
     expect(lines).toHaveLength(5)
     expect(lines[0]).toMatch(/^const tx = /)
     expect(lines[1]).toBe('const result = proceed()')
+  })
+})
+
+describe('suggestPair', () => {
+  const rec = (id: number, request: string, status: number) => ({
+    id, startedAt: '2026-12-24T10:00:00+09:00', request, status, callCount: 1,
+  })
+  const POST = 'POST /api/customers/bob'
+
+  it('組がなければ null(空、失敗だけ、成功だけ)', () => {
+    expect(suggestPair([])).toBeNull()
+    expect(suggestPair([rec(2, POST, 500), rec(1, POST, 404)])).toBeNull()
+    expect(suggestPair([rec(2, POST, 200), rec(1, POST, 201)])).toBeNull()
+  })
+
+  it('成功が失敗より新しいだけなら null。失敗より古い成功だけを基準にする', () => {
+    expect(suggestPair([rec(2, POST, 201), rec(1, POST, 500)])).toBeNull()
+    expect(suggestPair([rec(3, POST, 201), rec(2, POST, 500), rec(1, POST, 201)])).toEqual({ baseId: 1, targetId: 2 })
+  })
+
+  it('リクエスト(クエリを含む)が違えば組にしない', () => {
+    expect(suggestPair([rec(2, 'GET /api/customers?name=bob', 500), rec(1, 'GET /api/customers?name=alice', 200)])).toBeNull()
+    expect(suggestPair([rec(2, 'GET /a', 500), rec(1, 'GET /b', 200)])).toBeNull()
+  })
+
+  it('複数の組があれば、最も新しい失敗を比較先にする', () => {
+    const list = [rec(6, 'GET /a', 200), rec(5, POST, 500), rec(4, 'GET /a', 500), rec(3, POST, 201), rec(2, 'GET /a', 200), rec(1, POST, 201)]
+    expect(suggestPair(list)).toEqual({ baseId: 3, targetId: 5 })
+  })
+
+  it('基準は、その失敗より古い同じリクエストの成功のうち最も新しいもの', () => {
+    expect(suggestPair([rec(4, POST, 500), rec(3, POST, 201), rec(2, POST, 200), rec(1, POST, 201)])).toEqual({ baseId: 3, targetId: 4 })
+    // 間の失敗は基準にしない
+    expect(suggestPair([rec(3, POST, 500), rec(2, POST, 500), rec(1, POST, 201)])).toEqual({ baseId: 1, targetId: 3 })
+  })
+
+  it('3xx は成功、400 は失敗', () => {
+    expect(suggestPair([rec(2, POST, 400), rec(1, POST, 302)])).toEqual({ baseId: 1, targetId: 2 })
+    expect(suggestPair([rec(2, POST, 399), rec(1, POST, 200)])).toBeNull()
+    expect(suggestPair([rec(2, POST, 500), rec(1, POST, 400)])).toBeNull()
   })
 })

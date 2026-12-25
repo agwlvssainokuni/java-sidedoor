@@ -74,8 +74,9 @@ test.describe('呼出しの記録と比較', () => {
     const list = page.getByRole('region', { name: '記録の一覧' })
     await expect(list.getByRole('listitem')).toHaveCount(existing + 2)
     await expect(list.getByRole('listitem').first()).toContainText('500')
-    await list.getByRole('listitem').nth(1).getByRole('radio', { name: /^基準/ }).check()
-    await list.getByRole('listitem').first().getByRole('radio', { name: /^比較先/ }).check()
+    // 同じ要求の成功と失敗は、選ばなくても選ばれている。
+    await expect(list.getByRole('listitem').nth(1).getByRole('radio', { name: /^基準/ })).toBeChecked()
+    await expect(list.getByRole('listitem').first().getByRole('radio', { name: /^比較先/ })).toBeChecked()
     await list.getByRole('button', { name: '比べる' }).click()
   }
 
@@ -125,6 +126,34 @@ test.describe('呼出しの記録と比較', () => {
     const candidate = page.getByRole('region', { name: 'スタブの候補' })
     await expect(candidate.getByRole('heading', { name: 'スタブの候補' })).toBeInViewport({ ratio: 1 })
     await expect(candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ })).toBeInViewport({ ratio: 1 })
+  })
+
+  test('手で選んだ組は、新しい記録が増えても変わらず、「自動で選び直す」で最新の組に戻る', async ({ page }) => {
+    await reset()
+    await compareFirstAndSecond(page)
+    const list = page.getByRole('region', { name: '記録の一覧' })
+    const items = list.getByRole('listitem')
+    const base = (n: number) => items.nth(n).getByRole('radio', { name: /^基準/ })
+    const target = (n: number) => items.nth(n).getByRole('radio', { name: /^比較先/ })
+    const auto = list.getByRole('button', { name: '自動で選び直す' })
+
+    // 手で選ぶまでは、新しい失敗に合わせて選び直す。
+    expect((await stack.demoFetch(STUBBED1_URL)).status).toBe(500)
+    await expect(items).toHaveCount(3)
+    await expect(target(0)).toBeChecked()
+    await expect(base(2)).toBeChecked()
+    await expect(auto).toBeHidden()
+
+    await target(1).check()
+    expect((await stack.demoFetch(STUBBED1_URL)).status).toBe(500)
+    await expect(items).toHaveCount(4)
+    await expect(target(2)).toBeChecked()
+    await expect(base(3)).toBeChecked()
+
+    await auto.click()
+    await expect(target(0)).toBeChecked()
+    await expect(base(3)).toBeChecked()
+    await expect(auto).toBeHidden()
   })
 
   test('「記録」のタブでは対象の欄を隠し、タブの位置は変わらない', async ({ page }) => {

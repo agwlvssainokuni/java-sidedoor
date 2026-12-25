@@ -41,6 +41,12 @@ const RECORDS = [
   summary(12, 'POST /api/customers/bob', 201),
   summary(11, 'GET /api/customers', 200, 1),
 ]
+// 同じリクエストの成功と失敗がない一覧(比べる記録を自動では選ばない)。
+const NO_PAIR = [
+  summary(13, 'POST /api/customers/bob', 500),
+  summary(12, 'POST /api/customers/alice', 201),
+  summary(11, 'GET /api/customers', 200, 1),
+]
 const detail13 = {
   ...RECORDS[0],
   calls: [
@@ -282,6 +288,7 @@ describe('記録のタブ: 一覧と選択', () => {
   })
 
   it('「比べる」は、基準と比較先に違う2件を選んだときだけ押せる', async () => {
+    records = NO_PAIR // 自動で選ばれない一覧にして、何も選んでいない状態から始める
     const user = userEvent.setup()
     render(<App />)
     await openRecording(user)
@@ -301,6 +308,7 @@ describe('記録のタブ: 一覧と選択', () => {
   })
 
   it('基準は成功した1回目、比較先は失敗した2回目と案内する', async () => {
+    records = NO_PAIR // 提案がないときの案内
     const user = userEvent.setup()
     render(<App />)
     await openRecording(user)
@@ -310,6 +318,7 @@ describe('記録のタブ: 一覧と選択', () => {
   })
 
   it('選択はキーボードだけでできる(基準も比較先もラジオボタン)', async () => {
+    records = NO_PAIR // 何も選ばれていない状態から始める
     const user = userEvent.setup()
     render(<App />)
     await openRecording(user)
@@ -336,6 +345,215 @@ describe('記録のタブ: 一覧と選択', () => {
     expect(await inRec().findByText(/3 件の記録を消去しました/)).toBeInTheDocument()
     expect(count('DELETE', '/records')).toBe(1)
     expect(inRec().queryAllByRole('listitem')).toHaveLength(0)
+  })
+})
+
+describe('記録のタブ: 比べる記録の自動の選択', () => {
+  const NEWER = [summary(15, 'GET /api/new', 500), summary(14, 'GET /api/new', 200)]
+  const reload = async (user: User) => {
+    await user.click(inRec().getByRole('button', { name: '再読込み' }))
+    await settle()
+  }
+  const checkedOf = (group: '基準にする' | '比較先にする') =>
+    inRec().queryAllByRole('radio', { checked: true, name: new RegExp(`^${group}`) })
+  const resuggestButton = () => inRec().queryByRole('button', { name: '自動で選び直す' })
+  async function open(user: User) {
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+  }
+
+  it('何も選ばずに「比べる」を押せて、同じリクエストの成功を基準、失敗を比較先として送る', async () => {
+    const user = userEvent.setup()
+    await open(user)
+    expect(baseRadio(12)).toBeChecked()
+    expect(targetRadio(13)).toBeChecked()
+    expect(compareButton()).toHaveAttribute('aria-disabled', 'false')
+    expect(calls.filter((c) => c.path === '/comparison')).toHaveLength(0) // 比べる操作は自動では行わない
+    await user.click(compareButton())
+    await inRec().findByRole('region', { name: '比較の結果' })
+    const req = calls.find((c) => c.path === '/comparison')!
+    expect([req.params.get('base'), req.params.get('target')]).toEqual(['12', '13'])
+  })
+
+  it('手で選んでいない間は、一覧の更新で新しい組ができれば選択も替わる', async () => {
+    const user = userEvent.setup()
+    await open(user)
+    records = [...NEWER, ...RECORDS]
+    await reload(user)
+    await waitFor(() => expect(targetRadio(15)).toBeChecked())
+    expect(baseRadio(14)).toBeChecked()
+    expect(checkedOf('基準にする')).toHaveLength(1)
+  })
+
+  it('基準を手で選んだあとは、一覧が更新されても、比較先もそのまま動かさない', async () => {
+    const user = userEvent.setup()
+    await open(user)
+    await user.click(baseRadio(11))
+    records = [...NEWER, ...RECORDS]
+    await reload(user)
+    await waitFor(() => expect(inRec().getAllByRole('listitem')).toHaveLength(5))
+    expect(baseRadio(11)).toBeChecked()
+    expect(targetRadio(13)).toBeChecked()
+  })
+
+  it('比較先を手で選んだあとは、一覧が更新されても、基準もそのまま動かさない', async () => {
+    const user = userEvent.setup()
+    await open(user)
+    await user.click(targetRadio(11))
+    records = [...NEWER, ...RECORDS]
+    await reload(user)
+    await waitFor(() => expect(inRec().getAllByRole('listitem')).toHaveLength(5))
+    expect(targetRadio(11)).toBeChecked()
+    expect(baseRadio(12)).toBeChecked()
+  })
+
+  it('比べている間に提案が替わっても、比較は中断せず、結果が出る', async () => {
+    const user = userEvent.setup()
+    await open(user)
+    const g = deferred()
+    gate['GET /comparison'] = g.p
+    await user.click(compareButton())
+    expect(await inRec().findByText('比べています…')).toBeInTheDocument()
+    records = [...NEWER, ...RECORDS]
+    await reload(user)
+    await waitFor(() => expect(targetRadio(15)).toBeChecked())
+    expect(inRec().getByText('比べています…')).toBeInTheDocument()
+    g.release()
+    expect(await inRec().findByRole('region', { name: '比較の結果' })).toBeInTheDocument()
+    expect(inRec().queryByText('比べています…')).not.toBeInTheDocument()
+    await settle()
+    expect(inRec().getByRole('region', { name: '比較の結果' })).toBeInTheDocument() // 提案が替わっても結果は消えない
+  })
+
+  it('「自動で選び直す」は、手で選んでいて、いまの選択と違う提案があるときだけ出る', async () => {
+    const user = userEvent.setup()
+    await open(user)
+    expect(resuggestButton()).not.toBeInTheDocument() // 提案を使っている
+    await user.click(baseRadio(11))
+    expect(resuggestButton()).toBeInTheDocument()
+    await user.click(baseRadio(12)) // 手で選んだ結果が提案と同じ
+    expect(resuggestButton()).not.toBeInTheDocument()
+  })
+
+  it('提案がないときは、手で選んでも「自動で選び直す」は出ない', async () => {
+    records = NO_PAIR
+    const user = userEvent.setup()
+    await open(user)
+    await user.click(baseRadio(12))
+    await user.click(targetRadio(13))
+    expect(resuggestButton()).not.toBeInTheDocument()
+  })
+
+  it('「自動で選び直す」は「比べる」のすぐ右にあり、押すと提案に戻ってボタンが消え、フォーカスは「比べる」へ移る', async () => {
+    const user = userEvent.setup()
+    await open(user)
+    await user.click(baseRadio(11))
+    const b = resuggestButton()!
+    expect(b).not.toHaveClass('primary')
+    expect(compareButton().nextElementSibling).toBe(b)
+    await user.click(b)
+    expect(baseRadio(12)).toBeChecked()
+    expect(targetRadio(13)).toBeChecked()
+    expect(resuggestButton()).not.toBeInTheDocument()
+    expect(compareButton()).toHaveFocus()
+    // 提案に戻ったので、一覧の更新でまた替わる
+    records = [...NEWER, ...RECORDS]
+    await reload(user)
+    await waitFor(() => expect(targetRadio(15)).toBeChecked())
+  })
+
+  it('「自動で選び直す」は、比較中の要求を捨てる', async () => {
+    const user = userEvent.setup()
+    await open(user)
+    await user.click(baseRadio(11))
+    const g = deferred()
+    gate['GET /comparison'] = g.p
+    await user.click(compareButton())
+    expect(await inRec().findByText('比べています…')).toBeInTheDocument()
+    await user.click(resuggestButton()!)
+    expect(inRec().queryByText('比べています…')).not.toBeInTheDocument()
+    g.release()
+    await settle()
+    expect(inRec().queryByRole('region', { name: '比較の結果' })).not.toBeInTheDocument()
+  })
+
+  it('全消去のあとは提案に戻る(同じ id の記録が現れても、手で選んだ選択は残らない)', async () => {
+    const user = userEvent.setup()
+    await open(user)
+    await user.click(baseRadio(11))
+    await user.click(inRec().getByRole('button', { name: '全消去' }))
+    await user.click(inRec().getByRole('button', { name: 'すべて消去する' }))
+    await inRec().findByText(/3 件の記録を消去しました/)
+    records = [...RECORDS]
+    await reload(user)
+    await waitFor(() => expect(inRec().getAllByRole('listitem')).toHaveLength(3))
+    expect(baseRadio(12)).toBeChecked()
+    expect(targetRadio(13)).toBeChecked()
+  })
+
+  it('手で選んだ記録の片方が一覧から消えても、残った方は選んだまま。両方消えたら提案に戻る', async () => {
+    const user = userEvent.setup()
+    await open(user)
+    await user.click(baseRadio(11))
+    records = [RECORDS[0]!, RECORDS[1]!] // #11 が消えた
+    await reload(user)
+    await waitFor(() => expect(inRec().getAllByRole('listitem')).toHaveLength(2))
+    expect(checkedOf('基準にする')).toHaveLength(0)
+    expect(targetRadio(13)).toBeChecked()
+    expect(compareButton()).toHaveAttribute('aria-disabled', 'true')
+
+    records = [summary(21, 'GET /api/other', 500), summary(20, 'GET /api/other', 200)] // #13 も消えた
+    await reload(user)
+    await waitFor(() => expect(targetRadio(21)).toBeChecked())
+    expect(baseRadio(20)).toBeChecked()
+  })
+
+  it('対象アプリが再起動して同じ番号の別の記録が現れても、前に手で選んだ選択は戻らない', async () => {
+    const user = userEvent.setup()
+    await open(user)
+    await user.click(baseRadio(11))
+    records = []
+    await reload(user)
+    await inRec().findByText(/記録した呼出しがありません/)
+    records = [...RECORDS] // 番号が振り直され、#11〜#13 まで増えた
+    await reload(user)
+    await waitFor(() => expect(inRec().getAllByRole('listitem')).toHaveLength(3))
+    expect(baseRadio(12)).toBeChecked()
+    expect(targetRadio(13)).toBeChecked()
+    expect(resuggestButton()).not.toBeInTheDocument()
+  })
+
+  it('案内と、「比べる」の横の文言が、提案を使っているかどうかで替わる', async () => {
+    const user = userEvent.setup()
+    await open(user)
+    expect(inRec().getByText('同じリクエストの成功(基準)と失敗(比較先)を選んであります。ほかの記録も選べます。')).toBeInTheDocument()
+    const note = inRec().getByText('基準 #12 と比較先 #13 を比べます。')
+    expect(note).toHaveClass('muted')
+    await user.click(baseRadio(11))
+    expect(inRec().getByText(/手で選んだあとは、一覧が更新されても変わりません。/)).toBeInTheDocument()
+    expect(inRec().queryByText(/選んであります|自動で選びます/)).not.toBeInTheDocument()
+    expect(inRec().getByText('基準 #11 と比較先 #13 を比べます。')).toBeInTheDocument()
+    await user.click(compareButton())
+    await inRec().findByRole('region', { name: '比較の結果' })
+  })
+
+  it('比べられないときと、比べている間の文言は今までどおり', async () => {
+    records = NO_PAIR
+    const user = userEvent.setup()
+    await open(user)
+    expect(inRec().getByText('基準と比較先に、違う記録を1件ずつ選ぶと比べられます。')).toBeInTheDocument()
+    expect(inRec().getByText(/同じリクエストの成功と失敗があれば、自動で選びます。/)).toBeInTheDocument()
+    expect(inRec().queryByText(/を比べます。/)).not.toBeInTheDocument()
+    await user.click(baseRadio(12))
+    await user.click(targetRadio(13))
+    const g = deferred()
+    gate['GET /comparison'] = g.p
+    await user.click(compareButton())
+    expect(await inRec().findByText('比べています…')).toBeInTheDocument()
+    expect(inRec().queryByText(/を比べます。/)).not.toBeInTheDocument()
+    g.release()
+    await inRec().findByRole('region', { name: '比較の結果' })
   })
 })
 
@@ -1006,8 +1224,9 @@ describe('記録のタブ: 一覧の自動更新', () => {
 
   it('取り直しのあとも、選択・比較の結果・開いた内容が残り、一覧から消えた記録だけ選択から外れる', async () => {
     const user = await open()
+    // 提案と同じ選択は手で選んだことにならないので、別の記録を経て選び直す
+    await user.click(baseRadio(11))
     await user.click(baseRadio(12))
-    await user.click(targetRadio(13))
     await user.click(compareButton())
     await user.click(inRec().getByRole('button', { name: '内容: #12 POST /api/customers/bob' }))
     expect(inRec().getByRole('region', { name: '記録の内容' })).toBeInTheDocument()

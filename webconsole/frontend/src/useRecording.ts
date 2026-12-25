@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as api from './api'
 import type { OpMessage } from './components/OpStatus'
-import { AUTO_REFRESH_MS, isUnsupported } from './recording'
+import { AUTO_REFRESH_MS, isUnsupported, suggestPair } from './recording'
 import type { Comparison, Failure, RecordDetail, RecordScript, RecordSummary } from './types'
 
 export type RecordingStatus =
@@ -63,8 +63,8 @@ export function useRecording(active: boolean) {
   const [listFailure, setListFailure] = useState<Failure | null>(null)
   const [msg, setMsg] = useState<OpMessage>(NO_MSG)
   const [busy, setBusy] = useState(false)
-  const [baseId, setBaseId] = useState<number | null>(null)
-  const [targetId, setTargetId] = useState<number | null>(null)
+  // 手で選んだ組。null の間は、いまの一覧からの提案を使う。
+  const [manual, setManual] = useState<{ baseId: number | null; targetId: number | null } | null>(null)
   const [comparison, setComparison] = useState<ComparisonState>({ kind: 'idle' })
   const [detail, setDetail] = useState<DetailState>({ kind: 'idle' })
   const [script, setScript] = useState<ScriptState>({ kind: 'idle' })
@@ -90,6 +90,21 @@ export function useRecording(active: boolean) {
     setScript({ kind: 'idle' })
   }, [])
 
+  /** 一覧の取得結果を反映する。手動と自動の取得で共通。 */
+  const reflectList = useCallback((data: RecordSummary[]) => {
+    setRecords((p) => (p !== null && sameJson(p, data) ? p : data))
+    setListFailure(null)
+    // 一覧から消えた記録は、手で選んだ組に残さない。対象アプリが再起動すると id は振り直され、別の記録を指してしまう。
+    const ids = new Set(data.map((x) => x.id))
+    const alive = (id: number | null) => (id !== null && ids.has(id) ? id : null)
+    setManual((m) => {
+      if (m === null) return m
+      const [baseId, targetId] = [alive(m.baseId), alive(m.targetId)]
+      if (baseId === m.baseId && targetId === m.targetId) return m
+      return baseId === null && targetId === null ? null : { baseId, targetId }
+    })
+  }, [])
+
   const reloadList = useCallback(async () => {
     listCtl.current?.abort()
     autoCtl.current?.abort() // 自動の取得が、あとから手動の取得の結果を上書きしない
@@ -98,17 +113,9 @@ export function useRecording(active: boolean) {
     const r = await api.fetchRecords(c.signal)
     if (c.signal.aborted) return
     listCtl.current = null // 手動の要求が終わった(自動の取り直しは、進行中の間だけ飛ばす)
-    if (r.ok) {
-      setRecords(r.data)
-      setListFailure(null)
-      // 一覧から消えた記録は、選択に残さない。
-      const ids = new Set(r.data.map((x) => x.id))
-      setBaseId((id) => (id !== null && ids.has(id) ? id : null))
-      setTargetId((id) => (id !== null && ids.has(id) ? id : null))
-    } else if (r.failure.type !== 'aborted') {
-      setListFailure(r.failure)
-    }
-  }, [])
+    if (r.ok) reflectList(r.data)
+    else if (r.failure.type !== 'aborted') setListFailure(r.failure)
+  }, [reflectList])
 
   const loadStatus = useCallback(async () => {
     statusCtl.current?.abort()
@@ -174,18 +181,12 @@ export function useRecording(active: boolean) {
       const enabled = st.data.enabled
       setStatus((p) => (p.kind === 'ready' && p.enabled === enabled ? p : { kind: 'ready', enabled }))
     }
-    if (ls.ok) {
-      setRecords((p) => (p !== null && sameJson(p, ls.data) ? p : ls.data))
-      setListFailure(null)
-      // 一覧から消えた記録は、選択に残さない。
-      const ids = new Set(ls.data.map((x) => x.id))
-      setBaseId((id) => (id !== null && ids.has(id) ? id : null))
-      setTargetId((id) => (id !== null && ids.has(id) ? id : null))
-    } else if (ls.failure.type !== 'aborted') {
+    if (ls.ok) reflectList(ls.data)
+    else if (ls.failure.type !== 'aborted') {
       const f = ls.failure
       setListFailure((p) => (p !== null && sameJson(p, f) ? p : f))
     }
-  }, [])
+  }, [reflectList])
 
   const polling = status.kind === 'ready' && status.enabled
   const autoOn = active && polling && visible && auto
@@ -259,8 +260,7 @@ export function useRecording(active: boolean) {
         resetScript()
         setRecords([])
         setListFailure(null)
-        setBaseId(null)
-        setTargetId(null)
+        setManual(null)
         setComparison({ kind: 'idle' })
         setDetail({ kind: 'idle' })
         setMsg({ kind: 'ok', text: `${r.data.removed} 件の記録を消去しました。` })
@@ -270,18 +270,29 @@ export function useRecording(active: boolean) {
       }
     })
 
+  const suggested = suggestPair(records ?? [])
+  const { baseId, targetId } = manual ?? suggested ?? { baseId: null, targetId: null }
+  const picked = manual !== null
+  const usingSuggestion = !picked && suggested !== null
+  const canResuggest = picked && suggested !== null && (suggested.baseId !== baseId || suggested.targetId !== targetId)
+
   // 選択が変わったら、比較中の要求は捨てる(終わった結果は、どの2件のものか示して残す)。
   const dropRunningComparison = () => {
     compareCtl.current?.abort()
     setComparison((s) => (s.kind === 'running' ? { kind: 'idle' } : s))
   }
+  // 片方を手で選んだら、もう片方はその時点の選択のまま固定する(以後、一覧が更新されても動かさない)。
   const selectBase = (id: number) => {
     dropRunningComparison()
-    setBaseId(id)
+    setManual({ baseId: id, targetId })
   }
   const selectTarget = (id: number) => {
     dropRunningComparison()
-    setTargetId(id)
+    setManual({ baseId, targetId: id })
+  }
+  const resuggest = () => {
+    dropRunningComparison()
+    setManual(null)
   }
 
   const canCompare = baseId !== null && targetId !== null && baseId !== targetId
@@ -343,6 +354,10 @@ export function useRecording(active: boolean) {
     baseId,
     targetId,
     canCompare,
+    picked,
+    usingSuggestion,
+    canResuggest,
+    resuggest,
     comparison,
     detail,
     script,
