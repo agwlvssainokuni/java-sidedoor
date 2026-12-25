@@ -1,4 +1,6 @@
 server:
+  # 既定は手元のマシンだけで待ち受ける。ほかのマシンから使うには、--server.address=0.0.0.0 か環境変数 SERVER_ADDRESS で広げる。
+  address: 127.0.0.1
   port: 9090
 
 spring:
