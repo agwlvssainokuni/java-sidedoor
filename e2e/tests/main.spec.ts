@@ -82,6 +82,43 @@ for (const keyed of [false, true]) {
       await expect(page.getByRole('region', { name: '結果' })).toContainText('戻り値')
     })
 
+    test('画面: クラス名を打つだけで、Enter も欄の移動もなしにメソッドを選べる', async ({ page }) => {
+      await page.goto(stack.consoleUrl)
+      const input = page.getByLabel('クラス')
+      const option = (method: string) => page.getByLabel('メソッド').locator(`option[value="${method}"]`)
+      // Bean の一覧にないクラスでも同じ。
+      await input.pressSequentially(`${SAMPLE}$Dto1`)
+      await expect(option('val1()')).toBeAttached()
+      await expect(input).toBeFocused()
+
+      await input.fill(SAMPLE)
+      await expect(option('toBeInvoked1(long,long)')).toBeAttached()
+      await expect(input).toBeFocused()
+      await page.getByLabel('メソッド').selectOption('toBeInvoked1(long,long)')
+      await setScript(page, '引数のスクリプト', '[3, 4]')
+      await page.getByRole('button', { name: '実行' }).click()
+      await expect(page.getByRole('region', { name: '結果' })).toContainText('7')
+    })
+
+    test('画面: クラス名が途中のときは、選んだメソッドを残し、エラーにしない', async ({ page }) => {
+      await page.goto(stack.consoleUrl)
+      await selectTarget(page, SAMPLE, 'toBeInvoked1(long,long)')
+      const input = page.getByLabel('クラス')
+      const run = page.getByRole('button', { name: '実行' })
+      await expect(run).toHaveAttribute('aria-disabled', 'false')
+
+      await input.press('End')
+      await input.press('Backspace')
+      await expect(page.getByText('このクラスは見つかりません。')).toBeVisible()
+      await expect(page.getByText('CLASS_NOT_FOUND')).toBeHidden()
+      await expect(run).toHaveAttribute('aria-disabled', 'true')
+
+      await input.pressSequentially('e')
+      await expect(page.getByText('このクラスは見つかりません。')).toBeHidden()
+      await expect(run).toHaveAttribute('aria-disabled', 'false')
+      await expect(page.getByLabel('メソッド')).toHaveValue('toBeInvoked1(long,long)')
+    })
+
     test('画面: 例外は原因とともに表示される', async ({ page }) => {
       await page.goto(stack.consoleUrl)
       await selectTarget(page, SAMPLE, 'toBeInvoked7(java.lang.String)')

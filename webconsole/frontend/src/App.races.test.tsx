@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { EditorView } from '@codemirror/view'
 import { App } from './App'
@@ -60,7 +60,7 @@ beforeEach(() => {
     const compute = () => {
       switch (key) {
         case 'GET /beans': return json(200, { beans: [{ beanName: 'svc', className: SS }] })
-        case 'GET /methods': return json(200, { methods: [A, B].map((x) => ({ method: x, shortMethod: x, returnType: 'int', declaringClass: cn })) })
+        case 'GET /methods': return json(200, { methods: (cn === 'app.Other' ? ['c()'] : [A, B]).map((x) => ({ method: x, shortMethod: x, returnType: 'int', declaringClass: cn })) })
         case 'GET /stubs': return json(200, { stubs: [...stubs] })
         case 'GET /stub': { const s = stubs.find((x) => x.className === cn && x.method === m); return s ? json(200, s) : json(404, { code: 'STUB_NOT_FOUND', message: 'none' }) }
         case 'PUT /stub': { const s = { className: cn!, method: m!, script: JSON.parse(init!.body as string).script }; stubs = [...stubs.filter((x) => x.method !== m), s]; return json(200, s) }
@@ -408,5 +408,122 @@ describe('操作の受付', () => {
     await user.keyboard('{Control>}{Enter}{/Control}')
     await settle()
     expect(calls.filter((c) => c === 'POST /invocations' || c === 'PUT /stub')).toEqual([])
+  })
+})
+
+describe('クラス欄の自動の確認と応答の順序', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  })
+  afterEach(() => vi.useRealTimers())
+
+  const flush = () =>
+    act(async () => {
+      for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r))
+    })
+  const tick = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+      for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r))
+    })
+  // 打鍵と同じ inputType の input イベントを送る(inputType なしは、候補の選択として即座に確定する)。
+  const typeClass = (v: string) => {
+    const el = cls() as HTMLInputElement
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, v)
+    fireEvent(el, new InputEvent('input', { bubbles: true, inputType: 'insertText' }))
+  }
+  const has = (re: RegExp) => screen.queryByRole('option', { name: re }) !== null
+
+  async function start() {
+    render(<App />)
+    await flush()
+  }
+
+  it('確認の古い応答は、その後の入力を上書きしない(中断が間に合わなくても)', async () => {
+    ignoreAbort = true
+    await start()
+    const g = deferred()
+    gate['GET /methods'] = g.p
+    typeClass(SS)
+    await tick(400)
+    typeClass('')
+    g.release()
+    await flush()
+    expect(has(/^a\(\)/)).toBe(false)
+    expect(screen.getByText('クラスとメソッドを選ぶと実行できます。')).toBeInTheDocument()
+  })
+
+  it('確認の古い応答は、その後の Enter の確定を上書きしない', async () => {
+    ignoreAbort = true
+    await start()
+    const g = deferred()
+    gate['GET /methods'] = g.p
+    typeClass(SS)
+    await tick(400)
+    typeClass('app.Other')
+    fireEvent.keyDown(cls(), { key: 'Enter' })
+    await flush()
+    g.release()
+    await flush()
+    expect(has(/^c\(\)/)).toBe(true)
+    expect(has(/^a\(\)/)).toBe(false)
+  })
+
+  it('確認の古い応答は、その後のスタブ一覧からの選択を上書きしない', async () => {
+    ignoreAbort = true
+    stubs = [{ className: 'app.Other', method: 'c()', script: '1' }]
+    await start()
+    const g = deferred()
+    gate['GET /methods'] = g.p
+    typeClass(SS)
+    await tick(400)
+    fireEvent.click(within(list()).getByRole('button', { name: /^c\(\)/ }))
+    await flush()
+    g.release()
+    await flush()
+    expect(has(/^c\(\)/)).toBe(true)
+    expect(has(/^a\(\)/)).toBe(false)
+    expect(meth()).toHaveValue('c()')
+  })
+
+  it('確認中も、確定済みのクラスの候補の取得は続く。確認が成功すると、古い取得は新しい候補を上書きしない', async () => {
+    ignoreAbort = true
+    await start()
+    const g1 = deferred()
+    gate['GET /methods'] = g1.p
+    typeClass(SS)
+    fireEvent.blur(cls()) // 確定済みのクラスの取得(g1 で待たせる)
+    await flush()
+    const g2 = deferred()
+    gate['GET /methods'] = g2.p
+    typeClass('app.Other')
+    await tick(400) // 確認(g2 で待たせる)
+    expect(screen.getByText('候補を取得中…')).toBeInTheDocument()
+    g2.release()
+    await flush()
+    expect(has(/^c\(\)/)).toBe(true)
+    g1.release() // 古い取得の応答が、後から届く
+    await flush()
+    expect(has(/^c\(\)/)).toBe(true)
+    expect(has(/^a\(\)/)).toBe(false)
+  })
+
+  it('確認中に、確定済みのクラスの取得が先に終われば、その候補が出る', async () => {
+    await start()
+    const g1 = deferred()
+    gate['GET /methods'] = g1.p
+    typeClass(SS)
+    fireEvent.blur(cls())
+    await flush()
+    const g2 = deferred()
+    gate['GET /methods'] = g2.p
+    typeClass('app.Other')
+    await tick(400)
+    g1.release()
+    await flush()
+    expect(has(/^a\(\)/)).toBe(true)
+    g2.release()
+    await flush()
+    expect(has(/^c\(\)/)).toBe(true)
   })
 })

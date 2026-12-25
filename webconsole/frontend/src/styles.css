@@ -121,7 +121,7 @@ p { margin: 0.25rem 0; }
 }
 .field { display: flex; flex-direction: column; gap: 0.2rem; min-width: 0; }
 .field label, .editor-label { font-weight: 600; font-size: 0.86rem; }
-.field-status { min-height: 1.3em; font-size: 0.86em; }
+.field-status { min-height: 1lh; font-size: 0.86em; }
 .error-text { color: var(--danger); }
 
 input, select, button, textarea { font: inherit; color: inherit; }

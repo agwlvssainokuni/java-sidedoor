@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from './App'
 import { reveal } from './reveal'
@@ -33,6 +33,7 @@ const DUP_B = 'convert(b.Foo)'
 interface Call { method: string; path: string; params: URLSearchParams; body?: any }
 let calls: Call[]
 let stubs: { className: string; method: string; script: string }[]
+let classDown = false
 let invokeHandler: (body: any) => Response | Promise<Response>
 
 const json = (status: number, body: unknown) =>
@@ -49,6 +50,9 @@ function installFetch() {
     }
     calls.push(call)
     const cn = u.searchParams.get('className')
+    if (classDown && cn && /^(GET \/beans|GET \/methods)$/.test(`${call.method} ${call.path}`)) {
+      return json(502, { code: 'BACKEND_UNAVAILABLE', message: 'down' })
+    }
     switch (`${call.method} ${call.path}`) {
       case 'GET /beans':
         if (!cn) return json(200, { beans: [{ beanName: 'sampleService', className: SS }] })
@@ -103,6 +107,7 @@ const returned = (text: string) =>
 beforeEach(() => {
   calls = []
   stubs = []
+  classDown = false
   invokeHandler = () => returned('7')
   vi.mocked(reveal).mockClear()
   installFetch()
@@ -489,5 +494,157 @@ describe('App: 結果を見える位置へ寄せる', () => {
     release()
     await waitFor(() => expect(within(screen.getByRole('region', { name: '結果', hidden: true })).getByText('7')).toBeInTheDocument())
     expect(reveal).not.toHaveBeenCalled()
+  })
+})
+
+describe('クラス欄の入力による自動の確定', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  })
+  afterEach(() => vi.useRealTimers())
+
+  // userEvent は実の setTimeout を待つので、偽物の間は fireEvent で操作する。
+  const flush = () =>
+    act(async () => {
+      for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r))
+    })
+  const tick = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+      for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r))
+    })
+  const input = () => screen.getByLabelText('クラス')
+  // 打鍵と同じ inputType の input イベントを送る(inputType なしは、候補の選択として即座に確定する)。
+  const typeClass = (v: string) => {
+    const el = input() as HTMLInputElement
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, v)
+    fireEvent(el, new InputEvent('input', { bubbles: true, inputType: 'insertText' }))
+  }
+  const classCalls = () => calls.filter((c) => c.params.get('className') && /^\/(beans|methods)$/.test(c.path))
+  const status = () => document.getElementById('class-status')!
+  const runButton = () => screen.getByRole('button', { name: '実行' })
+
+  async function committedSs() {
+    render(<App />)
+    await flush()
+    typeClass(SS)
+    await tick(400)
+    fireEvent.change(screen.getByLabelText('メソッド'), { target: { value: M2 } })
+  }
+
+  it('Enter も blur もなしで、打ち終えて400ms後にメソッドを選べ、実行できる。要求は二重に出ない', async () => {
+    render(<App />)
+    await flush()
+    typeClass(SS)
+    await tick(399)
+    expect(classCalls()).toHaveLength(0)
+    await tick(1)
+    expect(calls.filter((c) => c.path === '/beans' && c.params.get('className') === SS)).toHaveLength(1)
+    expect(calls.filter((c) => c.path === '/methods')).toHaveLength(1)
+    fireEvent.change(screen.getByLabelText('メソッド'), { target: { value: M2 } })
+    expect(runButton()).toBeEnabled()
+    fireEvent.click(runButton())
+    await flush()
+    expect(calls.find((c) => c.path === '/invocations')!.body).toEqual({ className: SS, method: M2 })
+    expect(classCalls()).toHaveLength(2)
+  })
+
+  it('途中の名前では確定せず、前のクラスの選択が残り、赤いエラーは出ない。入力を続けると消える', async () => {
+    await committedSs()
+    typeClass(`${SS.slice(0, -1)}`)
+    await tick(400)
+    expect(status()).toHaveTextContent('このクラスは見つかりません。')
+    expect(status().querySelector('.error-text')).toBeNull()
+    expect(input()).not.toHaveAttribute('aria-invalid')
+    expect(screen.getByLabelText('メソッド')).toHaveValue(M2)
+    expect(screen.getByRole('option', { name: /toBeInvoked2/ })).toBeInTheDocument()
+    expect(runButton()).toHaveAttribute('aria-disabled', 'true')
+    typeClass(`${SS.slice(0, -2)}`)
+    expect(status()).not.toHaveTextContent('見つかりません')
+  })
+
+  it('確定したクラスのエラーは、打ち直すと消え、新しい入力の案内を隠さない', async () => {
+    render(<App />)
+    await flush()
+    typeClass('no.Such')
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await flush()
+    expect(status()).toHaveTextContent('CLASS_NOT_FOUND')
+    expect(input()).toHaveAttribute('aria-invalid', 'true')
+    typeClass('no.SuchX')
+    expect(status()).not.toHaveTextContent('CLASS_NOT_FOUND')
+    expect(input()).not.toHaveAttribute('aria-invalid')
+    await tick(400)
+    expect(status()).toHaveTextContent('このクラスは見つかりません。')
+  })
+
+  it('入力を確定済みのクラスに戻すと、選んであったメソッドのまま実行できる', async () => {
+    await committedSs()
+    typeClass(`${SS}X`)
+    await tick(400)
+    expect(status()).toHaveTextContent('見つかりません')
+    const n = classCalls().length
+    typeClass(SS)
+    expect(status()).not.toHaveTextContent('見つかりません')
+    await tick(1000)
+    expect(classCalls()).toHaveLength(n)
+    expect(screen.getByLabelText('メソッド')).toHaveValue(M2)
+    expect(runButton()).toBeEnabled()
+  })
+
+  it('末尾が . の途中の入力・空・クラス名の形でない入力では、要求を送らない', async () => {
+    render(<App />)
+    await flush()
+    for (const v of ['cherry.', 'cherry..Foo', '1abc', 'a b', '   ', '']) {
+      typeClass(v)
+      await tick(1000)
+    }
+    expect(classCalls()).toHaveLength(0)
+    // $・_・数字・Unicode の識別子は対象になる
+    typeClass('a_b.$C1.日本語')
+    await tick(400)
+    expect(classCalls().length).toBeGreaterThan(0)
+  })
+
+  it('案内は、入力の途中では最後まで入力するよう促し、欄が空ならクラスとメソッドの選択を促す', async () => {
+    await committedSs()
+    typeClass(`${SS}X`)
+    expect(screen.getByText('クラス名を最後まで入力すると操作できます。')).toBeInTheDocument()
+    typeClass('')
+    expect(screen.getByText('クラスとメソッドを選ぶと実行できます。')).toBeInTheDocument()
+  })
+
+  it('502 のときは確定し、赤いエラーを出して、「再取得」で取り直せる', async () => {
+    render(<App />)
+    await flush()
+    classDown = true
+    typeClass(SS)
+    await tick(400)
+    expect(status()).toHaveTextContent(/BACKEND_UNAVAILABLE/)
+    expect(screen.getByRole('button', { name: '再取得' })).toBeInTheDocument()
+    classDown = false
+    fireEvent.click(screen.getByRole('button', { name: '再取得' }))
+    await flush()
+    expect(screen.getByRole('option', { name: /toBeInvoked2/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '再取得' })).toBeNull()
+  })
+
+  it('アンマウント後は、待ちのタイマーが要求を送らない', async () => {
+    const { unmount } = render(<App />)
+    await flush()
+    typeClass(SS)
+    await tick(200)
+    unmount()
+    await tick(1000)
+    expect(classCalls()).toHaveLength(0)
+  })
+
+  it('Enter で確定すると、待ちのタイマーは取り消され、要求は1回だけ', async () => {
+    render(<App />)
+    await flush()
+    typeClass(SS)
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await tick(1000)
+    expect(calls.filter((c) => c.path === '/methods')).toHaveLength(1)
   })
 })

@@ -394,7 +394,9 @@ export function App() {
                 {running && <span className="muted">実行中…</span>}
                 {!ready && (
                   <span className="muted">
-                    {dirty ? 'クラス欄の入力を確定(Enter)すると操作できます。' : 'クラスとメソッドを選ぶと実行できます。'}
+                    {dirty && target.classText.trim() !== ''
+                      ? 'クラス名を最後まで入力すると操作できます。'
+                      : 'クラスとメソッドを選ぶと実行できます。'}
                   </span>
                 )}
               </div>
