@@ -23,18 +23,47 @@ export const AUTO_REFRESH_MS = 2000
 /** 失敗した記録か(一覧の赤いバッジと同じ基準)。 */
 export const isFailedStatus = (status: number): boolean => status >= 400
 
+/** 比べる2件の id。選んでいないほうは null。 */
+export interface PairIds {
+  baseId: number | null
+  targetId: number | null
+}
+
+/** records[i] より古い、同じリクエストの成功のうち最も新しいもの。records は新しい順。 */
+const previousSuccess = (records: RecordSummary[], i: number): RecordSummary | undefined =>
+  records.slice(i + 1).find((r) => r.request === records[i]!.request && !isFailedStatus(r.status))
+
 /**
  * 比べる記録の提案。records は新しい順。
  * 「それより古い、同じリクエストの成功がある失敗」のうち最も新しいものを比較先、その直前の成功を基準にする。
  */
 export function suggestPair(records: RecordSummary[]): { baseId: number; targetId: number } | null {
   for (let i = 0; i < records.length; i++) {
-    const failed = records[i]!
-    if (!isFailedStatus(failed.status)) continue
-    const base = records.slice(i + 1).find((r) => r.request === failed.request && !isFailedStatus(r.status))
-    if (base) return { baseId: base.id, targetId: failed.id }
+    if (!isFailedStatus(records[i]!.status)) continue
+    const base = previousSuccess(records, i)
+    if (base) return { baseId: base.id, targetId: records[i]!.id }
   }
   return null
+}
+
+/**
+ * 比べる組。手で選んだ記録(picked)は動かさず、選んでいないほうを一覧から求める。
+ * 比較先だけなら、その直前の成功を基準に。基準だけなら、同じリクエストの最も新しい失敗を比較先に(基準より古くてもよい)。
+ * どちらも手で選んでいなければ、suggestPair。求められないほうは null。
+ */
+export function selectPair(records: RecordSummary[], picked: PairIds): PairIds {
+  const { baseId, targetId } = picked
+  if (baseId !== null && targetId !== null) return picked
+  if (targetId !== null) {
+    const i = records.findIndex((r) => r.id === targetId)
+    return { baseId: i < 0 ? null : (previousSuccess(records, i)?.id ?? null), targetId }
+  }
+  if (baseId !== null) {
+    const request = records.find((r) => r.id === baseId)?.request
+    const failed = records.find((r) => r.id !== baseId && r.request === request && isFailedStatus(r.status))
+    return { baseId, targetId: failed?.id ?? null }
+  }
+  return suggestPair(records) ?? picked
 }
 
 const KIND_LABELS: Record<string, string> = {

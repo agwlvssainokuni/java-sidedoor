@@ -17,7 +17,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as api from './api'
 import type { OpMessage } from './components/OpStatus'
-import { AUTO_REFRESH_MS, isUnsupported, suggestPair } from './recording'
+import { AUTO_REFRESH_MS, isUnsupported, selectPair, suggestPair } from './recording'
+import type { PairIds } from './recording'
+import { sameJson } from './sameJson'
+import { useVisible } from './useVisible'
 import type { Comparison, Failure, RecordDetail, RecordScript, RecordSummary } from './types'
 
 export type RecordingStatus =
@@ -46,12 +49,7 @@ export type ScriptState =
   | { kind: 'failed'; key: string; failure: Failure }
 
 const NO_MSG: OpMessage = { kind: 'none' }
-
-/** 一覧の中身が前と同じか。同じなら state を更新せず、再描画を避ける。 */
-const sameJson = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b)
-
-/** 表示中の画面か。隠れている間は自動で取り直さない。 */
-const isVisible = () => document.visibilityState === 'visible'
+const NO_PICK: PairIds = { baseId: null, targetId: null }
 
 /**
  * 呼出しの記録の状態と操作。記録のタブを初めて開いたときから API を呼ぶ。
@@ -63,13 +61,13 @@ export function useRecording(active: boolean) {
   const [listFailure, setListFailure] = useState<Failure | null>(null)
   const [msg, setMsg] = useState<OpMessage>(NO_MSG)
   const [busy, setBusy] = useState(false)
-  // 手で選んだ組。null の間は、いまの一覧からの提案を使う。
-  const [manual, setManual] = useState<{ baseId: number | null; targetId: number | null } | null>(null)
+  // 手で選んだ記録の id だけを持つ。選んでいないほうは、描画のたびに一覧から求める。
+  const [manual, setManual] = useState<PairIds>(NO_PICK)
   const [comparison, setComparison] = useState<ComparisonState>({ kind: 'idle' })
   const [detail, setDetail] = useState<DetailState>({ kind: 'idle' })
   const [script, setScript] = useState<ScriptState>({ kind: 'idle' })
   const [auto, setAuto] = useState(true)
-  const [visible, setVisible] = useState(isVisible)
+  const visible = useVisible()
 
   const started = useRef(false)
   const busyRef = useRef(false)
@@ -98,10 +96,8 @@ export function useRecording(active: boolean) {
     const ids = new Set(data.map((x) => x.id))
     const alive = (id: number | null) => (id !== null && ids.has(id) ? id : null)
     setManual((m) => {
-      if (m === null) return m
       const [baseId, targetId] = [alive(m.baseId), alive(m.targetId)]
-      if (baseId === m.baseId && targetId === m.targetId) return m
-      return baseId === null && targetId === null ? null : { baseId, targetId }
+      return baseId === m.baseId && targetId === m.targetId ? m : { baseId, targetId }
     })
   }, [])
 
@@ -156,13 +152,6 @@ export function useRecording(active: boolean) {
     },
     [],
   )
-
-  // 画面が隠れている間は取り直さない。
-  useEffect(() => {
-    const onChange = () => setVisible(isVisible())
-    document.addEventListener('visibilitychange', onChange)
-    return () => document.removeEventListener('visibilitychange', onChange)
-  }, [])
 
   /**
    * 状態と一覧を取り直す。結果の文言・選択・比較・開いた内容・スクリプトの作成には触れず、
@@ -260,7 +249,7 @@ export function useRecording(active: boolean) {
         resetScript()
         setRecords([])
         setListFailure(null)
-        setManual(null)
+        setManual(NO_PICK)
         setComparison({ kind: 'idle' })
         setDetail({ kind: 'idle' })
         setMsg({ kind: 'ok', text: `${r.data.removed} 件の記録を消去しました。` })
@@ -271,8 +260,8 @@ export function useRecording(active: boolean) {
     })
 
   const suggested = suggestPair(records ?? [])
-  const { baseId, targetId } = manual ?? suggested ?? { baseId: null, targetId: null }
-  const picked = manual !== null
+  const { baseId, targetId } = selectPair(records ?? [], manual)
+  const picked = manual.baseId !== null || manual.targetId !== null
   const usingSuggestion = !picked && suggested !== null
   const canResuggest = picked && suggested !== null && (suggested.baseId !== baseId || suggested.targetId !== targetId)
 
@@ -281,18 +270,18 @@ export function useRecording(active: boolean) {
     compareCtl.current?.abort()
     setComparison((s) => (s.kind === 'running' ? { kind: 'idle' } : s))
   }
-  // 片方を手で選んだら、もう片方はその時点の選択のまま固定する(以後、一覧が更新されても動かさない)。
+  // 手で選んだほうだけを固定する。もう片方は、一覧が更新されれば同じリクエストの中で替わる。
   const selectBase = (id: number) => {
     dropRunningComparison()
-    setManual({ baseId: id, targetId })
+    setManual((m) => ({ ...m, baseId: id }))
   }
   const selectTarget = (id: number) => {
     dropRunningComparison()
-    setManual({ baseId, targetId: id })
+    setManual((m) => ({ ...m, targetId: id }))
   }
   const resuggest = () => {
     dropRunningComparison()
-    setManual(null)
+    setManual(NO_PICK)
   }
 
   const canCompare = baseId !== null && targetId !== null && baseId !== targetId
