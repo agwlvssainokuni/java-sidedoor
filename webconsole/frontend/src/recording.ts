@@ -17,6 +17,9 @@
 import { toShortMethod } from './targets'
 import type { DifferenceSide, Failure, RecordCall } from './types'
 
+/** 記録中に、一覧と状態を自動で取り直す間隔(ミリ秒)。前の応答が終わってから数える。 */
+export const AUTO_REFRESH_MS = 2000
+
 const KIND_LABELS: Record<string, string> = {
   EXCEPTION: '例外が違う',
   PRESENCE: '戻り値が null・空・0・false かどうかが違う',

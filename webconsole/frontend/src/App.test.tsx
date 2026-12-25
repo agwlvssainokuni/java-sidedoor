@@ -14,9 +14,13 @@
  * limitations under the License.
  */
 
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from './App'
+import { reveal } from './reveal'
+
+// スクロールの量は reveal.test.ts で確かめる。ここでは、呼ばれるかどうかだけを見る。
+vi.mock('./reveal', () => ({ reveal: vi.fn() }))
 
 const SS = 'cherry.sidedoor.demo.SampleService'
 const M2 = 'toBeInvoked2(java.lang.Long,java.lang.Long)'
@@ -100,6 +104,7 @@ beforeEach(() => {
   calls = []
   stubs = []
   invokeHandler = () => returned('7')
+  vi.mocked(reveal).mockClear()
   installFetch()
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -370,5 +375,119 @@ describe('App', () => {
     await user.keyboard('{ArrowRight}')
     expect(screen.getByRole('tab', { name: 'スタブ' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: 'スタブ' })).toHaveFocus()
+  })
+})
+
+describe('App: 画面の構成', () => {
+  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 25)) })
+  const follows = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+
+  it('「呼出し」のタブでは、結果が「実行」のすぐ下にあり、保存はその下にある', async () => {
+    render(<App />)
+    await settle()
+    const run = screen.getByRole('button', { name: '実行' })
+    const result = screen.getByRole('region', { name: '結果' })
+    const save = screen.getByRole('button', { name: '保存' })
+    expect(follows(run, result)).toBe(true)
+    expect(follows(result, save)).toBe(true)
+  })
+
+  it('「スタブ」のタブの並びは、これまでどおり(登録の操作、結果の文言、保存の順)', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('tab', { name: 'スタブ' }))
+    await settle()
+    const panel = document.getElementById('op-panel-stub')!
+    const register = within(panel).getByRole('button', { name: '登録' })
+    const save = within(panel).getByRole('button', { name: '保存' })
+    expect(follows(register, save)).toBe(true)
+  })
+
+  it('タブが対象の欄より上にある', async () => {
+    render(<App />)
+    await settle()
+    expect(follows(screen.getByRole('tablist'), screen.getByRole('region', { name: '対象' }))).toBe(true)
+  })
+
+  it('「記録」のタブでは対象の欄が見えず、戻ると入力した内容・選択が残っている', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await selectTarget(user)
+    const tabs = screen.getByRole('tablist')
+    const top = tabs.getBoundingClientRect().top
+    expect(screen.getByLabelText('クラス')).toBeVisible()
+
+    await user.click(screen.getByRole('tab', { name: '記録' }))
+    expect(screen.getByLabelText('クラス')).not.toBeVisible()
+    expect(screen.queryByRole('textbox', { name: 'クラス' })).not.toBeInTheDocument()
+    expect(screen.getByRole('tablist')).toBe(tabs) // タブは作り直されない
+    expect(tabs.getBoundingClientRect().top).toBe(top)
+
+    await user.click(screen.getByRole('tab', { name: '呼出し' }))
+    expect(screen.getByLabelText('クラス')).toBeVisible()
+    expect(screen.getByLabelText('クラス')).toHaveValue(SS)
+    expect(screen.getByLabelText('メソッド')).toHaveValue(M2)
+    expect(screen.getByRole('button', { name: '実行' })).toBeEnabled()
+  })
+
+  it('「スタブ」のタブでは対象の欄が見える', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('tab', { name: 'スタブ' }))
+    await settle()
+    expect(screen.getByLabelText('クラス')).toBeVisible()
+  })
+})
+
+describe('App: 結果を見える位置へ寄せる', () => {
+  it('呼出しの結果が出たときに、結果の欄を対象にして1回だけ動く', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await selectTarget(user)
+    expect(reveal).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: '実行' }))
+    await within(screen.getByRole('region', { name: '結果' })).findByText('7')
+    expect(reveal).toHaveBeenCalledTimes(1)
+    const el = vi.mocked(reveal).mock.calls[0]![0] as HTMLElement
+    expect(el).toContainElement(screen.getByRole('region', { name: '結果' }))
+  })
+
+  it('呼出しが失敗したときにも動く', async () => {
+    invokeHandler = () => json(422, { code: 'SCRIPT_ERROR', message: 'bad syntax' })
+    const user = userEvent.setup()
+    render(<App />)
+    await selectTarget(user)
+    await user.click(screen.getByRole('button', { name: '実行' }))
+    await within(screen.getByRole('region', { name: '結果' })).findByText('bad syntax')
+    expect(reveal).toHaveBeenCalledTimes(1)
+  })
+
+  it('結果が出る前(実行中)や、タブを移って戻っただけでは動かない', async () => {
+    let release!: () => void
+    invokeHandler = () => new Promise((resolve) => { release = () => resolve(returned('7')) })
+    const user = userEvent.setup()
+    render(<App />)
+    await selectTarget(user)
+    await user.click(screen.getByRole('button', { name: '実行' }))
+    expect(reveal).not.toHaveBeenCalled()
+    release()
+    await within(screen.getByRole('region', { name: '結果' })).findByText('7')
+    expect(reveal).toHaveBeenCalledTimes(1)
+    await user.click(screen.getByRole('tab', { name: 'スタブ' }))
+    await user.click(screen.getByRole('tab', { name: '呼出し' }))
+    expect(reveal).toHaveBeenCalledTimes(1)
+  })
+
+  it('応答を待つ間に別のタブへ移っていたら動かさない', async () => {
+    let release!: () => void
+    invokeHandler = () => new Promise((resolve) => { release = () => resolve(returned('7')) })
+    const user = userEvent.setup()
+    render(<App />)
+    await selectTarget(user)
+    await user.click(screen.getByRole('button', { name: '実行' }))
+    await user.click(screen.getByRole('tab', { name: 'スタブ' }))
+    release()
+    await waitFor(() => expect(within(screen.getByRole('region', { name: '結果', hidden: true })).getByText('7')).toBeInTheDocument())
+    expect(reveal).not.toHaveBeenCalled()
   })
 })

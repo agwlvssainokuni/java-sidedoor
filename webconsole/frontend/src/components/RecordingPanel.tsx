@@ -14,10 +14,11 @@
  * limitations under the License.
  */
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { formatStarted, ROLLBACK_SCRIPT } from '../recording'
 import type { OpMessage } from './OpStatus'
 import type { RecordScript, RecordSummary } from '../types'
+import { reveal } from '../reveal'
 import { openId, useRecording } from '../useRecording'
 import { Button } from './Button'
 import { ComparisonView } from './ComparisonView'
@@ -98,6 +99,17 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
   const rec = useRecording(active)
   const [confirming, setConfirming] = useState(false)
   const { status, records } = rec
+  const comparisonEl = useRef<HTMLDivElement>(null)
+  const detailEl = useRef<HTMLElement>(null)
+
+  // 比べた結果と開いた内容は、出たときに見える位置へ寄せる。結果の状態が替わったときだけ動く
+  // (自動の取り直しや、タブを移って戻っただけでは動かない)。待つ間に別のタブへ移っていたら動かさない。
+  useEffect(() => {
+    if (active && (rec.comparison.kind === 'done' || rec.comparison.kind === 'failed')) reveal(comparisonEl.current)
+  }, [rec.comparison])
+  useEffect(() => {
+    if (active && (rec.detail.kind === 'done' || rec.detail.kind === 'failed')) reveal(detailEl.current)
+  }, [rec.detail])
   const script: ScriptOps = {
     state: rec.script,
     run: (key, id, call) =>
@@ -142,6 +154,7 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
         </div>
         <p className="hint">
           対象アプリへのリクエストごとに、アスペクトの範囲のメソッドだけを記録します。引数と戻り値の要約と、スクリプトを作るための戻り値の写しが、対象アプリのメモリに残ります(新しい100件まで。止めても消えません)。
+          {!enabled && '「自動で更新」は、記録中だけ働きます。'}
         </p>
         <OpStatus message={rec.msg} />
 
@@ -149,6 +162,10 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
           <div className="card-head">
             <h2>記録の一覧</h2>
             <div className="actions">
+              <label className="pick">
+                <input type="checkbox" checked={rec.auto} onChange={(e) => rec.setAuto(e.target.checked)} />
+                自動で更新
+              </label>
               <Button onClick={() => void rec.reloadList()}>再読込み</Button>
               <Button className="danger" onClick={() => setConfirming(true)} disabled={rec.busy || list.length === 0}>
                 全消去
@@ -205,20 +222,22 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
           </div>
         </section>
 
-        <div role="status" aria-live="polite">
-          {rec.comparison.kind === 'failed' && <FailureView failure={rec.comparison.failure} />}
+        <div ref={comparisonEl}>
+          <div role="status" aria-live="polite">
+            {rec.comparison.kind === 'failed' && <FailureView failure={rec.comparison.failure} />}
+          </div>
+          {rec.comparison.kind === 'done' && (
+            <ComparisonView
+              comparison={rec.comparison.comparison}
+              script={script}
+              onPrepare={(c, m) => onPrepareStub(c, m)}
+              onPrepareRollback={(c, m) => onPrepareStub(c, m, ROLLBACK_SCRIPT)}
+            />
+          )}
         </div>
-        {rec.comparison.kind === 'done' && (
-          <ComparisonView
-            comparison={rec.comparison.comparison}
-            script={script}
-            onPrepare={(c, m) => onPrepareStub(c, m)}
-            onPrepareRollback={(c, m) => onPrepareStub(c, m, ROLLBACK_SCRIPT)}
-          />
-        )}
 
         {rec.detail.kind !== 'idle' && (
-          <section className="rec-detail" aria-label="記録の内容">
+          <section className="rec-detail" aria-label="記録の内容" ref={detailEl}>
             <div className="card-head">
               <h2>記録の内容</h2>
               <Button className="small" onClick={() => void rec.toggleDetail(openId(rec.detail)!)}>閉じる</Button>

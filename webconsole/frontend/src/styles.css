@@ -111,7 +111,9 @@ p { margin: 0.25rem 0; }
 }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.4rem; flex-wrap: wrap; }
 
-/* 対象 */
+/* 対象(タブの下、タブの中身との間を区切る) */
+.target-wrap { padding-bottom: 0.8rem; margin-bottom: 0.8rem; border-bottom: 1px solid var(--border); }
+.target-wrap[hidden] { display: none; }
 .target { display: grid; gap: 0.6rem 0.9rem; grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 640px) {
   .target { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); }
@@ -241,7 +243,16 @@ details > summary { cursor: pointer; color: var(--fg-muted); font-size: 0.88em; 
 .badge.info { background: var(--accent-soft); color: var(--accent); }
 .badge.warn { background: var(--warn-soft); color: var(--warn); }
 .rec-list-section { margin-top: 0.8rem; border-top: 1px solid var(--border); padding-top: 0.6rem; }
-.rec-list { list-style: none; margin: 0.3rem 0 0; padding: 0; }
+/* 件数が増えても「比べる」と結果が離れないよう、枠の中でスクロールする。続きがあると分かるよう、行の途中で切る高さにする。 */
+.rec-list {
+  list-style: none;
+  margin: 0.3rem 0 0;
+  padding: 0 0.3rem 0 0;
+  max-height: 19.2rem;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border-bottom: 1px solid var(--border);
+}
 .rec-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.3rem 0.8rem; border-top: 1px solid var(--border); padding: 0.4rem 0.3rem; }
 .rec-list li.selected { background: var(--accent-soft); }
 .rec-main { flex: 1 1 16rem; min-width: 0; display: flex; flex-direction: column; gap: 0.1rem; }

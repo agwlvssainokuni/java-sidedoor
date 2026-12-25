@@ -14,10 +14,14 @@
  * limitations under the License.
  */
 
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { EditorView } from '@codemirror/view'
 import { App } from './App'
+import { reveal } from './reveal'
+
+// スクロールの量は reveal.test.ts で確かめる。ここでは、呼ばれるかどうかだけを見る。
+vi.mock('./reveal', () => ({ reveal: vi.fn() }))
 
 // 「記録」のタブ。対象アプリの API は模擬の応答で置き換える。
 const SVC = 'a.b.CustomerService'
@@ -73,6 +77,7 @@ let details: Record<number, any>
 let comparison: (base: string, target: string) => Response
 let recordScript: (id: string, call: string) => Response
 let recordingStatus: (() => Response) | null
+let recordsResponse: (() => Response) | null
 let gate: Record<string, Promise<void> | undefined>
 let ignoreAbort: boolean
 const deferred = () => {
@@ -91,7 +96,9 @@ beforeEach(() => {
   comparison = () => json(200, COMPARISON)
   recordScript = () => json(200, SCRIPT_OK)
   recordingStatus = null
+  recordsResponse = null
   gate = {}
+  vi.mocked(reveal).mockClear()
   ignoreAbort = false
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const u = new URL(url, 'http://x')
@@ -116,7 +123,7 @@ beforeEach(() => {
         case 'PUT /stub': return json(200, { className: 'x', method: 'y', script: call.body.script })
         case 'GET /recording': return recordingStatus ? recordingStatus() : json(200, { enabled })
         case 'PUT /recording': enabled = call.body.enabled; return json(200, { enabled })
-        case 'GET /records': return json(200, { records })
+        case 'GET /records': return recordsResponse ? recordsResponse() : json(200, { records })
         case 'DELETE /records': { const n = records.length; records = []; return json(200, { removed: n }) }
         case 'GET /record': {
           const d = details[Number(u.searchParams.get('id'))]
@@ -826,5 +833,363 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
     expect(await candidate().findByText(/core を新しく/)).toBeInTheDocument()
     expect(candidate().queryByText(/PATH_NOT_FOUND/)).not.toBeInTheDocument()
+  })
+})
+
+// 自動の取り直し。時間は、setTimeout だけを偽物にして進める(応答の処理は実時間のまま)。
+// userEvent は内部で実の setTimeout を待つので、偽物の間は使えない。fireEvent で操作する。
+const flush = () =>
+  act(async () => {
+    for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r))
+  })
+const tick = (ms: number) =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms)
+    for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r))
+  })
+const fireUser = {
+  click: async (el: Element) => {
+    fireEvent.click(el)
+    await flush()
+  },
+}
+async function openWithTimers() {
+  render(<App />)
+  await flush()
+  await fireUser.click(screen.getByRole('tab', { name: '記録' }))
+  return fireUser
+}
+
+describe('記録のタブ: 一覧の自動更新', () => {
+  const setVisibility = (state: 'visible' | 'hidden') => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+  }
+  const NEW = summary(14, 'GET /api/new', 200, 1)
+  const autoBox = () => inRec().getByRole('checkbox', { name: '自動で更新' })
+
+  const open = openWithTimers
+
+  beforeEach(() => {
+    enabled = true
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    delete (document as { visibilityState?: unknown }).visibilityState
+  })
+
+  it('記録中は、操作しなくても2秒ごとに新しい記録が一覧に現れる', async () => {
+    await open()
+    expect(inRec().getAllByRole('listitem')).toHaveLength(3)
+    records = [NEW, ...RECORDS]
+    await tick(1999)
+    expect(inRec().queryByText('GET /api/new')).not.toBeInTheDocument()
+    await tick(1)
+    expect(inRec().getByText('GET /api/new')).toBeInTheDocument()
+    expect(inRec().getAllByRole('listitem')).toHaveLength(4)
+    // 1回で状態と一覧の両方を取る
+    expect(count('GET', '/recording')).toBe(2)
+    expect(count('GET', '/records')).toBe(2)
+  })
+
+  it('最初にタブを開いたときの読込みと二重に要求しない', async () => {
+    await open()
+    expect(count('GET', '/records')).toBe(1)
+    expect(count('GET', '/recording')).toBe(1)
+    await tick(1999)
+    expect(count('GET', '/records')).toBe(1)
+  })
+
+  it('前の応答が終わってから次の2秒を数え、要求をためない。取り直す間も「読込み中…」にしない', async () => {
+    await open()
+    const g = deferred()
+    gate['GET /records'] = g.p
+    await tick(2000)
+    expect(count('GET', '/records')).toBe(2)
+    await tick(10000)
+    expect(count('GET', '/records')).toBe(2)
+    expect(inRec().queryByText('読込み中…')).not.toBeInTheDocument()
+    expect(inRec().getAllByRole('listitem')).toHaveLength(3)
+    g.release()
+    await flush()
+    await tick(1999)
+    expect(count('GET', '/records')).toBe(2)
+    await tick(1)
+    expect(count('GET', '/records')).toBe(3)
+  })
+
+  it('記録していない間は要求しない。記録を始めると取り直しが始まる', async () => {
+    enabled = false
+    const user = await open()
+    expect(inRec().getByText('記録していません')).toBeInTheDocument()
+    expect(inRec().getByText(/「自動で更新」は、記録中だけ働きます/)).toBeInTheDocument()
+    await tick(10000)
+    expect(count('GET', '/records')).toBe(1)
+    await user.click(inRec().getByRole('button', { name: '記録を始める' }))
+    await flush()
+    const before = count('GET', '/records')
+    await tick(2000)
+    expect(count('GET', '/records')).toBe(before + 1)
+  })
+
+  it('別のタブの間は要求せず、「記録」に戻るとすぐ取り直す', async () => {
+    const user = await open()
+    await user.click(screen.getByRole('tab', { name: 'スタブ' }))
+    await tick(10000)
+    expect(count('GET', '/records')).toBe(1)
+    records = [NEW, ...RECORDS]
+    await user.click(screen.getByRole('tab', { name: '記録' }))
+    await flush()
+    expect(count('GET', '/records')).toBe(2)
+    expect(count('GET', '/recording')).toBe(2)
+    expect(inRec().getByText('GET /api/new')).toBeInTheDocument()
+  })
+
+  it('画面が隠れている間は要求せず、画面に戻るとすぐ取り直す', async () => {
+    await open()
+    setVisibility('hidden')
+    await tick(10000)
+    expect(count('GET', '/records')).toBe(1)
+    setVisibility('visible')
+    await flush()
+    expect(count('GET', '/records')).toBe(2)
+    await tick(2000)
+    expect(count('GET', '/records')).toBe(3)
+  })
+
+  it('「自動で更新」は初めは入っていて、外している間は要求せず、入れるとすぐ取り直す', async () => {
+    const user = await open()
+    expect(autoBox()).toBeChecked()
+    await user.click(autoBox())
+    expect(autoBox()).not.toBeChecked()
+    await tick(10000)
+    expect(count('GET', '/records')).toBe(1)
+    expect(inRec().getByRole('button', { name: '再読込み' })).toBeInTheDocument()
+    await user.click(autoBox())
+    await flush()
+    expect(count('GET', '/records')).toBe(2)
+    await tick(2000)
+    expect(count('GET', '/records')).toBe(3)
+  })
+
+  it('取り直しの応答待ちに条件が外れたら、進行中の要求を捨てる', async () => {
+    const user = await open()
+    ignoreAbort = true
+    const g = deferred()
+    gate['GET /records'] = g.p
+    records = [NEW]
+    await tick(2000)
+    await user.click(autoBox())
+    g.release()
+    await flush()
+    expect(inRec().queryByText('GET /api/new')).not.toBeInTheDocument()
+    expect(inRec().getAllByRole('listitem')).toHaveLength(3)
+  })
+
+  it('対象アプリが再起動して記録が止まり一覧が空になったら、そのとおりに表示する', async () => {
+    await open()
+    expect(inRec().getByText('記録中')).toBeInTheDocument()
+    enabled = false
+    records = []
+    await tick(2000)
+    expect(inRec().getByText('記録していません')).toBeInTheDocument()
+    expect(inRec().queryByText('記録中')).not.toBeInTheDocument()
+    expect(inRec().getByText(/記録した呼出しがありません/)).toBeInTheDocument()
+    // 止まったので、それ以降は取り直さない
+    const n = count('GET', '/records')
+    await tick(10000)
+    expect(count('GET', '/records')).toBe(n)
+  })
+
+  it('取り直しのあとも、選択・比較の結果・開いた内容が残り、一覧から消えた記録だけ選択から外れる', async () => {
+    const user = await open()
+    await user.click(baseRadio(12))
+    await user.click(targetRadio(13))
+    await user.click(compareButton())
+    await user.click(inRec().getByRole('button', { name: '内容: #12 POST /api/customers/bob' }))
+    expect(inRec().getByRole('region', { name: '記録の内容' })).toBeInTheDocument()
+
+    records = [NEW, ...RECORDS]
+    await tick(2000)
+    expect(inRec().getByText('GET /api/new')).toBeInTheDocument()
+    expect(baseRadio(12)).toBeChecked()
+    expect(targetRadio(13)).toBeChecked()
+    expect(inRec().getByRole('region', { name: '比較の結果' })).toBeInTheDocument()
+    expect(inRec().getByRole('region', { name: '記録の内容' })).toBeInTheDocument()
+
+    records = [NEW, RECORDS[0]!, RECORDS[2]!] // #12 が消えた
+    await tick(2000)
+    expect(inRec().queryByRole('radio', { name: /^基準にする: #12 / })).not.toBeInTheDocument()
+    expect(targetRadio(13)).toBeChecked()
+    expect(inRec().getByRole('region', { name: '比較の結果' })).toBeInTheDocument()
+    expect(inRec().getByRole('region', { name: '記録の内容' })).toBeInTheDocument()
+  })
+
+  it('取り直しのあとも、操作の結果の文言が残る', async () => {
+    const user = await open()
+    await user.click(inRec().getByRole('button', { name: '全消去' }))
+    await user.click(inRec().getByRole('button', { name: 'すべて消去する' }))
+    await flush()
+    expect(inRec().getByText('3 件の記録を消去しました。')).toBeInTheDocument()
+    records = [NEW]
+    await tick(2000)
+    expect(inRec().getByText('GET /api/new')).toBeInTheDocument()
+    expect(inRec().getByText('3 件の記録を消去しました。')).toBeInTheDocument()
+  })
+
+  it('進行中の手動の「再読込み」は中断せず、その回の取り直しは飛ばす', async () => {
+    const user = await open()
+    const g = deferred()
+    gate['GET /records'] = g.p
+    records = [summary(20, 'GET /api/manual', 200)]
+    await user.click(inRec().getByRole('button', { name: '再読込み' }))
+    expect(count('GET', '/records')).toBe(2)
+    await tick(2000)
+    expect(count('GET', '/records')).toBe(2) // 飛ばした
+    expect(count('GET', '/recording')).toBe(1)
+    g.release()
+    await flush()
+    expect(inRec().getByText('GET /api/manual')).toBeInTheDocument() // 手動の応答は捨てられていない
+    await tick(2000)
+    expect(count('GET', '/records')).toBe(3)
+  })
+
+  it('記録を止める操作の直前に出した自動の取得が遅れて届いても、「記録中」に戻らない', async () => {
+    const user = await open()
+    ignoreAbort = true
+    const g = deferred()
+    gate['GET /recording'] = g.p
+    await tick(2000) // この時点の応答は enabled: true で、止まったまま
+    await user.click(inRec().getByRole('button', { name: '記録を止める' }))
+    await flush()
+    expect(inRec().getByText('記録していません')).toBeInTheDocument()
+    g.release()
+    await flush()
+    expect(inRec().getByText('記録していません')).toBeInTheDocument()
+    expect(inRec().queryByText('記録中')).not.toBeInTheDocument()
+  })
+
+  it('全消去の直前に出した自動の取得が遅れて届いても、消した一覧を元に戻さない', async () => {
+    const user = await open()
+    ignoreAbort = true
+    const g = deferred()
+    gate['GET /records'] = g.p
+    await tick(2000) // この時点の応答は、消す前の3件
+    await user.click(inRec().getByRole('button', { name: '全消去' }))
+    await user.click(inRec().getByRole('button', { name: 'すべて消去する' }))
+    expect(inRec().getByText('3 件の記録を消去しました。')).toBeInTheDocument()
+    g.release()
+    await flush()
+    expect(inRec().queryAllByRole('listitem')).toHaveLength(0)
+    expect(inRec().getByText(/記録した呼出しがありません/)).toBeInTheDocument()
+  })
+
+  it('一覧の取得が失敗したら示し、取り直しは続けて、次に成功したら消す', async () => {
+    await open()
+    recordsResponse = () => json(500, { code: 'DOWN', message: '対象アプリに届きません' })
+    await tick(2000)
+    expect(inRec().getByText(/対象アプリに届きません/)).toBeInTheDocument()
+    await tick(2000)
+    expect(count('GET', '/records')).toBe(3)
+    expect(inRec().getByText(/対象アプリに届きません/)).toBeInTheDocument()
+    recordsResponse = null
+    records = [NEW]
+    await tick(2000)
+    expect(inRec().queryByText(/対象アプリに届きません/)).not.toBeInTheDocument()
+    expect(inRec().getByText('GET /api/new')).toBeInTheDocument()
+  })
+
+  it('状態の取得の失敗は無視し、「記録中」の表示を保つ', async () => {
+    await open()
+    recordingStatus = () => json(500, { code: 'DOWN', message: '状態が取れません' })
+    records = [NEW]
+    await tick(2000)
+    expect(inRec().queryByText(/状態が取れません/)).not.toBeInTheDocument()
+    expect(inRec().getByText('記録中')).toBeInTheDocument()
+    expect(inRec().getByText('GET /api/new')).toBeInTheDocument()
+  })
+})
+
+describe('記録のタブ: 結果を見える位置へ寄せる', () => {
+  const open = openWithTimers
+  const revealedEl = (n: number) => vi.mocked(reveal).mock.calls[n]![0] as HTMLElement
+
+  beforeEach(() => {
+    enabled = true
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('比べた結果が出たときにだけ動き、自動の取り直しやタブの往復では動かない', async () => {
+    const user = await open()
+    await user.click(baseRadio(12))
+    await user.click(targetRadio(13))
+    expect(reveal).not.toHaveBeenCalled()
+    await user.click(compareButton())
+    await flush()
+    expect(reveal).toHaveBeenCalledTimes(1)
+    expect(revealedEl(0)).toContainElement(inRec().getByRole('region', { name: '比較の結果' }))
+
+    records = [summary(14, 'GET /api/new', 200), ...RECORDS]
+    await tick(2000)
+    expect(inRec().getByText('GET /api/new')).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'スタブ' }))
+    await user.click(screen.getByRole('tab', { name: '記録' }))
+    await flush()
+    expect(reveal).toHaveBeenCalledTimes(1)
+  })
+
+  it('比較が失敗したときにも動く', async () => {
+    comparison = () => json(404, { code: 'RECORD_NOT_FOUND', message: 'gone' })
+    const user = await open()
+    await user.click(baseRadio(12))
+    await user.click(targetRadio(13))
+    await user.click(compareButton())
+    await flush()
+    expect(reveal).toHaveBeenCalledTimes(1)
+    expect(revealedEl(0)).toHaveTextContent('gone')
+  })
+
+  it('比べている間に別のタブへ移っていたら動かさない', async () => {
+    const user = await open()
+    await user.click(baseRadio(12))
+    await user.click(targetRadio(13))
+    const g = deferred()
+    gate['GET /comparison'] = g.p
+    await user.click(compareButton())
+    await user.click(screen.getByRole('tab', { name: 'スタブ' }))
+    g.release()
+    await flush()
+    await user.click(screen.getByRole('tab', { name: '記録' }))
+    await flush()
+    expect(reveal).not.toHaveBeenCalled()
+  })
+
+  it('「内容」を開いたとき(読込みが終わったとき)にだけ動き、自動の取り直しでは動かない', async () => {
+    const user = await open()
+    const g = deferred()
+    gate['GET /record 13'] = g.p
+    await user.click(inRec().getByRole('button', { name: '内容: #13 POST /api/customers/bob' }))
+    await flush()
+    expect(reveal).not.toHaveBeenCalled() // 読込み中
+    g.release()
+    await flush()
+    expect(reveal).toHaveBeenCalledTimes(1)
+    expect(revealedEl(0)).toBe(inRec().getByRole('region', { name: '記録の内容' }))
+    await tick(4000)
+    expect(count('GET', '/records')).toBeGreaterThan(1)
+    expect(reveal).toHaveBeenCalledTimes(1)
+  })
+
+  it('「内容」の取得が失敗したときにも動く', async () => {
+    details = {}
+    const user = await open()
+    await user.click(inRec().getByRole('button', { name: '内容: #13 POST /api/customers/bob' }))
+    await flush()
+    expect(reveal).toHaveBeenCalledTimes(1)
+    expect(revealedEl(0)).toBe(inRec().getByRole('region', { name: '記録の内容' }))
   })
 })
