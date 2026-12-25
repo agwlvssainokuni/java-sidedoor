@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>注文と出荷 - sidedoor demo</title>
+  <link rel="stylesheet" href="shop.css">
+</head>
+<body>
+<div class="app">
+  <header class="app-header">
+    <h1>注文と出荷</h1>
+    <span class="muted">sidedoor demo の注文のシナリオ</span>
+  </header>
+
+  <p class="card guide">
+    スタブを当てる場所を試すには、<a id="console-link" href="http://localhost:9090/" target="_blank" rel="noopener">Web コンソール</a>を別のウィンドウで開き、画面を並べて使うと試しやすくなります。
+    同じ注文をそのまま送り直すと、失敗の原因が1つずつ現れます。
+  </p>
+
+  <div class="layout">
+    <div class="main">
+      <section class="card" aria-labelledby="order-title">
+        <h2 id="order-title">注文</h2>
+        <form id="order-form" class="form" novalidate>
+          <div class="field wide">
+            <label for="order-no">注文番号</label>
+            <div class="row">
+              <input id="order-no" name="orderNo" type="text" autocomplete="off" spellcheck="false" required>
+              <button type="button" id="new-order-no">新しい注文番号</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="customer">顧客</label>
+            <select id="customer" name="customerId"></select>
+          </div>
+          <div class="field">
+            <label for="product">商品</label>
+            <select id="product" name="productCode"></select>
+          </div>
+          <div class="field">
+            <label for="quantity">数量</label>
+            <input id="quantity" name="quantity" type="number" min="1" step="1" value="1" inputmode="numeric" required>
+          </div>
+          <div class="actions wide">
+            <button type="submit" class="primary">注文する</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="card" aria-labelledby="ship-title">
+        <h2 id="ship-title">出荷</h2>
+        <form id="ship-form" class="form" novalidate>
+          <div class="field wide">
+            <label for="ship-order-no">注文番号</label>
+            <input id="ship-order-no" name="orderNo" type="text" autocomplete="off" spellcheck="false" required>
+          </div>
+          <div class="actions wide">
+            <button type="submit" class="primary">出荷する</button>
+          </div>
+        </form>
+      </section>
+    </div>
+
+    <aside class="side">
+      <section class="card" aria-labelledby="result-title">
+        <div class="card-head">
+          <h2 id="result-title">結果</h2>
+          <span class="muted small-text">新しい順</span>
+        </div>
+        <p id="result-empty" class="muted">まだ何も送っていません。</p>
+        <ol id="results" class="results" aria-live="polite" aria-relevant="additions"></ol>
+      </section>
+    </aside>
+  </div>
+
+  <section class="card tables" aria-labelledby="data-title">
+    <div class="card-head">
+      <h2 id="data-title">在庫と注文</h2>
+      <button type="button" id="reload" class="small">再読込み</button>
+    </div>
+    <p id="data-status" class="field-status" role="status"></p>
+    <h3>在庫</h3>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="在庫の一覧">
+      <table>
+        <thead><tr><th scope="col">商品コード</th><th scope="col">名前</th><th scope="col" class="num">単価</th><th scope="col" class="num">在庫</th></tr></thead>
+        <tbody id="stock-rows"></tbody>
+      </table>
+    </div>
+    <h3>注文</h3>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="注文の一覧">
+      <table>
+        <thead><tr><th scope="col">注文番号</th><th scope="col">顧客</th><th scope="col">商品</th><th scope="col" class="num">数量</th><th scope="col" class="num">金額</th><th scope="col">状態</th><th scope="col">決済番号</th><th scope="col">伝票番号</th></tr></thead>
+        <tbody id="order-rows"></tbody>
+      </table>
+    </div>
+    <p id="order-empty" class="muted" hidden>注文はまだありません。</p>
+  </section>
+
+  <section class="card" aria-labelledby="reset-title">
+    <h2 id="reset-title">初期の状態に戻す</h2>
+    <p class="hint">在庫・注文・決済と集荷の記録を、起動したときの状態に戻します。sidedoor のスタブと呼出しの記録は消えません。</p>
+    <div class="actions bar">
+      <button type="button" id="reset" class="danger">初期の状態に戻す</button>
+    </div>
+    <div id="reset-confirm" class="confirm" role="group" aria-labelledby="reset-confirm-text" hidden>
+      <p id="reset-confirm-text">在庫と注文を初期の状態に戻します。よろしいですか。</p>
+      <div class="actions">
+        <button type="button" id="reset-yes" class="danger solid">戻す</button>
+        <button type="button" id="reset-no">やめる</button>
+      </div>
+    </div>
+  </section>
+</div>
+<script src="shop.js"></script>
+</body>
+</html>
