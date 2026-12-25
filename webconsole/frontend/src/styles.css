@@ -210,6 +210,7 @@ button.small { min-height: 1.6rem; padding: 0.1rem 0.5rem; font-size: 0.86em; }
 .exception-type { font-weight: 600; color: var(--danger); overflow-wrap: anywhere; }
 .caused-by { color: var(--fg-muted); }
 .exception-message { white-space: pre-wrap; overflow-wrap: anywhere; }
+.exception-toggle { margin-left: 0.5rem; font-weight: normal; color: var(--fg); }
 details > summary { cursor: pointer; color: var(--fg-muted); font-size: 0.88em; margin-top: 0.2rem; }
 
 /* 一覧 */
