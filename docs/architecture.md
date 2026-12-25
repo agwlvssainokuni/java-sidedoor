@@ -464,6 +464,10 @@ JSON 出力は、次の1つの文書だけを標準出力に出す。
 
 ## 6. demo
 
+組込みの参照実装。1つのメソッドを試すための `SampleService` と、呼出しの階層を持つ注文のシナリオからなる。
+
+### 6.1 SampleService
+
 - `SampleService`(Bean 名 `sampleService`)、それを公開する `SampleController`、`StubAspect`、起動時のスタブ一括登録からなる。
 
 | メソッド | 振る舞い |
@@ -486,6 +490,56 @@ JSON 出力は、次の1つの文書だけを標準出力に出す。
 | `GET /api/sample/stubbed1/int?p1=&p2=` | `toBeStubbed1(Integer,Integer)` |
 | `GET /api/sample/stubbed1/decimal?p1=&p2=` | `toBeStubbed1(BigDecimal,BigDecimal)` |
 | `GET /api/sample/stubbed2?p1=&p2=` | `toBeStubbed2(LocalDate,LocalTime)`(ISO 形式) |
+
+### 6.2 注文のシナリオ
+
+呼出しの階層のどこにスタブを当てるかを試すための例。`cherry.sidedoor.demo.shop` に置く。データは組込みの H2 に持ち、起動するたびに初期の状態へ戻る。
+
+| パス | 呼び出すメソッド |
+| :--- | :--- |
+| `POST /api/orders`(`orderNo`、`customerId`、`productCode`、`quantity`) | `OrderService.place` |
+| `GET /api/orders/{orderNo}` | `OrderService.find` |
+| `POST /api/shipments`(`orderNo`) | `ShipmentService.ship` |
+| `GET /api/stocks/{productCode}` | `StockService.find` |
+
+```text
+OrderService.place(トランザクション)
+├─ CustomerService.require ── CustomerRepository.findById
+├─ StockService.reserve ───── StockRepository.findByProductCode、decrease
+├─ PaymentService.pay ─────── PaymentGateway.charge(外部サービスの代わり)
+├─ OrderRepository.insert
+└─ NotificationService.notify ── MailClient.send(外部サービスの代わり)
+
+ShipmentService.ship(トランザクション)
+├─ OrderRepository.findByOrderNo
+├─ CustomerService.require ── CustomerRepository.findById
+├─ CarrierClient.book(外部サービスの代わり)
+├─ OrderRepository.markShipped
+└─ NotificationService.notify ── MailClient.send
+```
+
+- 横取り点は、`shop` の `service`、`repository`、`external` の各パッケージとする。
+- 初期データは、顧客 `C001`・`C002`、商品 `P001`(在庫1)・`P002`(在庫100)。
+- 同じ注文を2回送ると、原因が1つずつ現れる。先に見つかったものをスタブで解消すると、次の原因で失敗する。
+
+| 順 | 失敗する場所 | 例外 | 1回目との違い |
+| ---: | :--- | :--- | :--- |
+| 1 | `StockRepository.decrease`(`P001` のとき) | `OutOfStockException`(投げるのは `StockService.reserve`) | 更新した件数が 1 と 0 |
+| 2 | `PaymentGateway.charge` | `DuplicatePaymentException` | 例外 |
+| 3 | `OrderRepository.insert` | `DuplicateKeyException` | 例外 |
+
+- 同じ出荷を2回送ると、まず `ShipmentService.ship` が `AlreadyShippedException` を投げる。末端の違いは、例外ではなく `OrderRepository.findByOrderNo` の戻り値(注文の状態)に出る。候補に挙がるのは例外を投げた `ship` なので、末端に当てるには違いの一覧から選ぶ。解消すると、次は `CarrierClient.book` が `AlreadyBookedException` で失敗する。
+- 業務上の失敗は、未検出を 404、それ以外を 409 とし、本文は `ProblemDetail` とする。
+- 外部サービスの代わりは、受け付けた番号をメモリに持つ。トランザクションを取り消しても戻らない。
+- スタブの例は `demo/shop-stubs` に、当てる場所ごとに分けて置く。
+
+| ディレクトリ | 当てる場所 | 同じ注文を何度送っても |
+| :--- | :--- | :--- |
+| `leaf` | 末端(`StockRepository.decrease`、`PaymentGateway.charge`、`OrderRepository.insert`) | 成功する。サービスのコードはすべて通る |
+| `service` | 途中のサービス(`StockService.reserve`、`PaymentService.pay`)と `OrderRepository.insert` | 成功する。差し替えたサービスの中は通らない |
+| `rollback` | `OrderService.place`(元の処理を動かし、更新だけを取り消す)と `PaymentGateway.charge` | 初めての注文なら成功する。データベースは変わらない。決済はデータベースの外なので、別に差し替える |
+
+### 6.3 起動時の登録とサンプル
 
 - `demo.stub-loader.enabled`(既定 `false`)が `true` なら、起動時に `demo.stub-loader.directory`(既定 `stub-samples`)から登録する。
 - サンプルは `demo/invoke-samples` と `demo/stub-samples` に置く。`invoke-samples` は全件が成功する内容とする。
