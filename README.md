@@ -63,7 +63,7 @@ sidedoor stub clear && sidedoor stub put demo/shop-stubs/service    # 途中の�
 sidedoor stub clear && sidedoor stub put demo/shop-stubs/rollback   # 本物を動かして、データベースの更新だけを取り消す
 ```
 
-`rollback` は、まだ送っていない注文番号で試してください。成功しても、注文は一覧に増えません。
+`rollback` は、まだ送っていない注文番号で試してください。成功しても、注文は一覧に増えません(画面の結果にも、その旨が出ます)。
 
 データは、注文の画面の「初期の状態に戻す」か、demo の再起動で元に戻ります。スタブと記録は、画面からは消えません(Web コンソールの「全解除」「全消去」で消します)。
 
