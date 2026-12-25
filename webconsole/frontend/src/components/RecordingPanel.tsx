@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { formatStarted, ROLLBACK_SCRIPT } from '../recording'
+import { formatStarted, isFailedStatus, ROLLBACK_SCRIPT } from '../recording'
 import type { OpMessage } from './OpStatus'
 import type { RecordScript, RecordSummary } from '../types'
 import { reveal } from '../reveal'
@@ -55,7 +55,7 @@ function RecordItem({
       <div className="rec-main">
         <span className="mono wrap rec-request">{r.request}</span>
         <span className="rec-meta">
-          <span className={`badge ${r.status >= 400 ? 'ng' : 'ok'}`}>{r.status}</span>
+          <span className={`badge ${isFailedStatus(r.status) ? 'ng' : 'ok'}`}>{r.status}</span>
           <span className="muted">{formatStarted(r.startedAt)}</span>
           <span className="muted">呼出し {r.callCount} 件</span>
           <span className="muted mono">#{r.id}</span>
@@ -101,6 +101,7 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
   const { status, records } = rec
   const comparisonEl = useRef<HTMLDivElement>(null)
   const detailEl = useRef<HTMLElement>(null)
+  const compareEl = useRef<HTMLButtonElement>(null)
 
   // 比べた結果と開いた内容は、出たときに見える位置へ寄せる。結果の状態が替わったときだけ動く
   // (自動の取り直しや、タブを移って戻っただけでは動かない)。待つ間に別のタブへ移っていたら動かさない。
@@ -203,7 +204,13 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
           {list.length > 0 && (
             <>
               <p className="hint">
-                基準: 成功した1回目を選びます。比較先: 失敗した2回目を選びます。
+                {rec.usingSuggestion
+                  ? '同じリクエストの成功(基準)と失敗(比較先)を選んであります。ほかの記録も選べます。'
+                  : `基準: 成功した1回目を選びます。比較先: 失敗した2回目を選びます。${
+                      rec.picked
+                        ? '手で選んだあとは、一覧が更新されても変わりません。'
+                        : '同じリクエストの成功と失敗があれば、自動で選びます。'
+                    }`}
               </p>
               <ul className="rec-list">
                 {list.map((r) => (
@@ -214,9 +221,27 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
           )}
 
           <div className="actions bar">
-            <Button className="primary" onClick={() => void rec.compare()} disabled={!rec.canCompare || rec.comparison.kind === 'running'}>
+            <Button
+              ref={compareEl}
+              className="primary"
+              onClick={() => void rec.compare()}
+              disabled={!rec.canCompare || rec.comparison.kind === 'running'}
+            >
               比べる
             </Button>
+            {rec.canResuggest && (
+              <Button
+                onClick={() => {
+                  rec.resuggest()
+                  compareEl.current?.focus() // このボタンは消えるので、フォーカスを残す
+                }}
+              >
+                自動で選び直す
+              </Button>
+            )}
+            {rec.canCompare && rec.comparison.kind !== 'running' && (
+              <span className="muted">基準 #{rec.baseId} と比較先 #{rec.targetId} を比べます。</span>
+            )}
             {!rec.canCompare && <span className="muted">基準と比較先に、違う記録を1件ずつ選ぶと比べられます。</span>}
             {rec.comparison.kind === 'running' && <span className="muted">比べています…</span>}
           </div>
@@ -248,7 +273,7 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
               <>
                 <p>
                   <span className="mono wrap">{rec.detail.detail.request}</span>{' '}
-                  <span className={`badge ${rec.detail.detail.status >= 400 ? 'ng' : 'ok'}`}>{rec.detail.detail.status}</span>
+                  <span className={`badge ${isFailedStatus(rec.detail.detail.status) ? 'ng' : 'ok'}`}>{rec.detail.detail.status}</span>
                 </p>
                 <RecordCalls detail={rec.detail.detail} script={script} onPrepare={(c, m) => onPrepareStub(c, m)} />
               </>

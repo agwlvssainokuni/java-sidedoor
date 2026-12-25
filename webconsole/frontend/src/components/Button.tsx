@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { ButtonHTMLAttributes } from 'react'
+import type { ComponentProps } from 'react'
 
 /**
  * 無効の間も disabled にせず aria-disabled とする。disabled にするとフォーカスが body へ移り、
@@ -24,7 +24,7 @@ export function Button({
   disabled,
   onClick,
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { disabled?: boolean }) {
+}: ComponentProps<'button'>) {
   return (
     <button
       type="button"

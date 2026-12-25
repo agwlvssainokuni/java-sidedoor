@@ -15,10 +15,27 @@
  */
 
 import { toShortMethod } from './targets'
-import type { DifferenceSide, Failure, RecordCall } from './types'
+import type { DifferenceSide, Failure, RecordCall, RecordSummary } from './types'
 
 /** 記録中に、一覧と状態を自動で取り直す間隔(ミリ秒)。前の応答が終わってから数える。 */
 export const AUTO_REFRESH_MS = 2000
+
+/** 失敗した記録か(一覧の赤いバッジと同じ基準)。 */
+export const isFailedStatus = (status: number): boolean => status >= 400
+
+/**
+ * 比べる記録の提案。records は新しい順。
+ * 「それより古い、同じリクエストの成功がある失敗」のうち最も新しいものを比較先、その直前の成功を基準にする。
+ */
+export function suggestPair(records: RecordSummary[]): { baseId: number; targetId: number } | null {
+  for (let i = 0; i < records.length; i++) {
+    const failed = records[i]!
+    if (!isFailedStatus(failed.status)) continue
+    const base = records.slice(i + 1).find((r) => r.request === failed.request && !isFailedStatus(r.status))
+    if (base) return { baseId: base.id, targetId: failed.id }
+  }
+  return null
+}
 
 const KIND_LABELS: Record<string, string> = {
   EXCEPTION: '例外が違う',
