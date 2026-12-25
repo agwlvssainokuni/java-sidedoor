@@ -25,8 +25,10 @@ import { failureSummary } from './FailureView'
 export function TargetForm({ target }: { target: TargetState }) {
   const {
     classText, setClassText, committed, allBeans, allBeansError, beans, methods,
-    beanName, setBeanName, method, setMethod, classError, loading, commitClass, retry,
+    beanName, setBeanName, method, setMethod, loading, checking, notFound, dirty, commitClass, retry,
   } = target
+  // 確定済みのクラスについてのエラーなので、打ち直している間は出さない。
+  const classError = dirty ? null : target.classError
 
   const candidates = useMemo(() => classCandidates(allBeans), [allBeans])
 
@@ -79,8 +81,9 @@ export function TargetForm({ target }: { target: TargetState }) {
               </Button>
             </>
           )}
-          {!classError && loading && <span className="muted">候補を取得中…</span>}
-          {!classError && !loading && allBeansError && allBeansError.type !== 'aborted' && (
+          {!classError && (loading || checking) && <span className="muted">候補を取得中…</span>}
+          {!classError && !loading && !checking && notFound && <span className="muted">このクラスは見つかりません。</span>}
+          {!classError && !loading && !checking && !notFound && allBeansError && allBeansError.type !== 'aborted' && (
             <>
               <span className="muted">Bean の一覧を取得できませんでした({failureSummary(allBeansError)})。クラス名は直接入力できます。</span>{' '}
               <Button className="small" onClick={retry}>
