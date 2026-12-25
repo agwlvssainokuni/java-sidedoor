@@ -100,6 +100,12 @@ async function typeStub(user: ReturnType<typeof userEvent.setup>, text: string) 
   await user.keyboard(text)
 }
 
+/** 入力がボタンに反映されるのを待ってから、登録する。 */
+async function register(user: ReturnType<typeof userEvent.setup>) {
+  await waitFor(() => expect(screen.getByRole('button', { name: '登録' })).toHaveAttribute('aria-disabled', 'false'))
+  await user.click(screen.getByRole('button', { name: '登録' }))
+}
+
 describe('操作中の対象の切替え', () => {
   it('登録の応答待ちに対象を切り替えても、新しい対象に前の結果を出さない', async () => {
     const user = userEvent.setup()
@@ -108,7 +114,7 @@ describe('操作中の対象の切替え', () => {
     await typeStub(user, '111')
     const g = deferred()
     gate['PUT /stub a()'] = g.p
-    await user.click(screen.getByRole('button', { name: '登録' }))
+    await register(user)
     await user.selectOptions(meth(), B)
     await within(panel()).findByText('この対象のスタブは登録されていません。')
     g.release()
@@ -156,7 +162,7 @@ describe('操作中の対象の切替え', () => {
     render(<App />)
     await open(user, A)
     await typeStub(user, '1')
-    await user.click(screen.getByRole('button', { name: '登録' }))
+    await register(user)
     await screen.findByText('登録しました。')
     await user.click(await screen.findByRole('button', { name: '解除: Svc#a()' }))
     await screen.findByText(/を解除しました/)
@@ -174,7 +180,7 @@ describe('登録状況の確認', () => {
     const g = deferred()
     gate['GET /stub a()'] = g.p
     await open(user, A)
-    await user.click(screen.getByRole('button', { name: '登録' }))
+    await register(user)
     await screen.findByText('登録しました。')
     g.release()
     await settle()
