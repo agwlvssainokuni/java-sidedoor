@@ -179,7 +179,9 @@
 
 ```json
 { "records": [ { "id": 13, "startedAt": "2026-12-24T10:00:05.123+09:00",
-                 "request": "POST /api/customers/bob", "status": 500, "callCount": 2 } ] }
+                 "request": "POST /api/customers/bob", "status": 500, "callCount": 2,
+                 "firstCall": { "className": "a.b.CustomerService", "method": "register(java.lang.String)",
+                                "arguments": ["\"bob\""] } } ] }
 ```
 
 `DELETE /records`: `{"removed": <件数>}` を返す。
@@ -189,6 +191,7 @@
 ```json
 { "id": 13, "startedAt": "2026-12-24T10:00:05.123+09:00", "request": "POST /api/customers/bob",
   "status": 500, "callCount": 2,
+  "firstCall": { "className": "a.b.CustomerService", "method": "register(java.lang.String)", "arguments": ["\"bob\""] },
   "calls": [
     { "index": 0, "depth": 0, "className": "a.b.CustomerService", "method": "register(java.lang.String)",
       "arguments": ["\"bob\""], "outcome": "THREW",
@@ -204,12 +207,13 @@
 | `request` | HTTP メソッドと、クエリを含むパス。コンテキストパスも含み、エンコードされたままとする |
 | `status` | 応答の HTTP ステータス。例外がコンテナまで届いたときは、エラー画面が別のステータスを返しても 500 とし、記録の `exception` に型とメッセージを入れる(`ServletException` に包まれていれば、中の例外のもの) |
 | `truncated` | 呼出しが多すぎて途中から記録しなかったとき `true`(それ以外は省略)。1つのリクエストで1000件まで残す |
+| `firstCall` | 最初の呼出しの、クラス名、メソッド、引数の要約。`request` が同じでも本文の違うリクエストを見分ける手がかりになる |
 | `calls` | 呼び出した順。`depth` は入れ子の深さ |
 | `className`、`method` | そのままスタブの対象に指定できるクラス名と、正規の表記 |
 | `arguments`、`result` | 値の要約。戻り値のない(`void`)メソッドと、例外を投げた呼出しでは、`result` を省略する |
 | `outcome`、`exception` | `RETURNED` または `THREW` と、投げた例外の型・メッセージ |
 | `transaction` | 呼出しの時点で動いていたトランザクションの名前。`@Transactional` なら、始めたメソッドの `<クラス名>.<メソッド名>`。なければ省略 |
-| `stubbed` | スタブが動いたとき `true`(それ以外は省略) |
+| `stubbed` | スタブが動いたとき `true`(それ以外は省略)。リクエストに付くときは、どれかの呼出しでスタブが動いたことを表す |
 
 `GET /comparison?base=&target=`: 2つの記録(`id`)の呼出しを、終わった順に突き合わせる。`base` には成功した1回目、`target` には失敗した2回目を指定することを想定する。
 

@@ -142,8 +142,9 @@ class RecordingApiTest {
         assertThat(OffsetDateTime.parse(startedAt).toInstant()).isBetween(before.minusMillis(1), Instant.now());
         assertThat(startedAt).matches("\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}(Z|[+-]\\d\\d:\\d\\d)");
 
-        String summary = "\"id\":%d,\"startedAt\":\"%s\",\"request\":\"GET /ctx/items/1?a=b%%20c&d=\",\"status\":200,\"callCount\":2"
-                .formatted(id, startedAt);
+        String summary = "\"id\":%d,\"startedAt\":\"%s\",\"request\":\"GET /ctx/items/1?a=b%%20c&d=\",\"status\":200,\"callCount\":2,"
+                + "\"firstCall\":{\"className\":\"%s\",\"method\":\"load(int)\",\"arguments\":[\"1\"]}";
+        summary = summary.formatted(id, startedAt, SERVICE);
         assertThat(client.get("/records").body()).isEqualTo("{\"records\":[{" + summary + "}]}");
         assertThat(client.get("/record?id=" + id).body()).isEqualTo("{" + summary + ",\"calls\":["
                 + "{\"index\":0,\"depth\":0,\"className\":\"" + SERVICE + "\",\"method\":\"load(int)\","
@@ -174,6 +175,44 @@ class RecordingApiTest {
                 "outcome", "stubbed");
         assertThat(call.get("stubbed").booleanValue()).isTrue();
         assertThat(call.get("arguments")).isEmpty();
+    }
+
+    @Test
+    void 一覧と1件には最初の呼出しと動いたスタブの有無を付ける() {
+        enable(true);
+        app.get("/items/2");
+        client.put(query("/stub", "className", SERVICE, "method", "nothing()"), "{\"script\": \"1\"}");
+        app.get("/void");
+        List<JsonNode> records = records(2);
+        JsonNode stubbed = records.get(0);
+        JsonNode plain = records.get(1);
+
+        assertThat(stubbed.propertyNames()).containsExactly("id", "startedAt", "request", "status", "callCount",
+                "stubbed", "firstCall");
+        assertThat(stubbed.get("stubbed").booleanValue()).isTrue();
+        assertThat(stubbed.get("firstCall").toString())
+                .isEqualTo("{\"className\":\"" + SERVICE + "\",\"method\":\"nothing()\",\"arguments\":[]}");
+        assertThat(plain.has("stubbed")).isFalse();
+        assertThat(plain.at("/firstCall/method").stringValue()).isEqualTo("load(int)");
+        assertThat(plain.at("/firstCall/arguments").toString()).isEqualTo("[\"2\"]");
+
+        JsonNode detail = detail(stubbed);
+        assertThat(detail.propertyNames()).containsExactly("id", "startedAt", "request", "status", "callCount",
+                "stubbed", "firstCall", "calls");
+        assertThat(detail.get("firstCall")).isEqualTo(stubbed.get("firstCall"));
+    }
+
+    @Test
+    void 入れ子の内側だけでスタブが動いても一覧にstubbedを付ける() {
+        client.put(query("/stub", "className", ITEMS, "method", "find(int)"), "{\"script\": \"java.util.Optional.of('x')\"}");
+        enable(true);
+        app.get("/items/1");
+        JsonNode record = records(1).getFirst();
+        assertThat(record.get("stubbed").booleanValue()).isTrue();
+        assertThat(record.at("/firstCall/method").stringValue()).isEqualTo("load(int)");
+        JsonNode calls = detail(record).get("calls");
+        assertThat(calls.get(0).has("stubbed")).isFalse();
+        assertThat(calls.get(1).get("stubbed").booleanValue()).isTrue();
     }
 
     @Test
@@ -250,7 +289,7 @@ class RecordingApiTest {
         assertThat(call.get("outcome").stringValue()).isEqualTo("THREW");
         assertThat(call.get("exception")).isEqualTo(record.get("exception"));
         assertThat(record.propertyNames()).containsExactly("id", "startedAt", "request", "status", "exception",
-                "callCount", "calls");
+                "callCount", "firstCall", "calls");
     }
 
     /** 記録が1つあり、その呼出しが指定した件数になるまで待つ。 */

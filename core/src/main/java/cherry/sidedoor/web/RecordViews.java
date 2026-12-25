@@ -51,7 +51,8 @@ final class RecordViews {
     /** {@code calls} は、一覧では出力しない。 */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record RecordView(long id, String startedAt, String request, int status, @Nullable ThrownView exception,
-            @Nullable Boolean truncated, int callCount, @Nullable List<CallView> calls) {
+            @Nullable Boolean truncated, int callCount, @Nullable Boolean stubbed,
+            @Nullable FirstCallView firstCall, @Nullable List<CallView> calls) {
 
         static RecordView summary(RequestRecord record) {
             return of(record, null);
@@ -64,7 +65,16 @@ final class RecordViews {
         private static RecordView of(RequestRecord record, @Nullable List<CallView> calls) {
             return new RecordView(record.id(), STARTED_AT.format(record.startedAt()), record.request(),
                     record.status(), ThrownView.of(record.exception()), trueOrNull(record.truncated()),
-                    record.calls().size(), calls);
+                    record.calls().size(), trueOrNull(record.calls().stream().anyMatch(CallRecord::stubbed)),
+                    record.calls().isEmpty() ? null : FirstCallView.of(record.calls().getFirst()), calls);
+        }
+    }
+
+    /** 本文の違うリクエストを見分ける手がかりとして添える、最初の呼出し。 */
+    record FirstCallView(String className, String method, List<String> arguments) {
+
+        static FirstCallView of(CallRecord call) {
+            return new FirstCallView(call.target().className(), call.target().method(), call.arguments());
         }
     }
 

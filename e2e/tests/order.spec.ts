@@ -69,6 +69,17 @@ test.describe('注文のシナリオ', () => {
       await expect(page.getByText('登録しました。')).toBeVisible()
     }
     expect(await order('E-001', 'P001')).toBe(201)
+
+    // スタブの動いた成功(#5)と、別の注文の成功(#6)があっても、同じ注文の本物の成功(#1)を基準に選ぶ。
+    await page.getByRole('tab', { name: '記録' }).click()
+    await stack.clearStubs()
+    expect(await order('E-005', 'P002')).toBe(201)
+    expect(await order('E-001', 'P001')).toBe(409)
+    await expect(items).toHaveCount(7)
+    await expect(items.first()).toContainText('OrderService#place("E-001", "C001", "P001", 1)')
+    await expect(items.nth(2)).toContainText('スタブが動いた')
+    await expect(items.nth(1)).not.toContainText('スタブが動いた')
+    await expect(page.getByText('基準 #1 と比較先 #7 を比べます。')).toBeVisible()
   })
 
   test('当てる場所を変えても、同じ注文を送り直せる', async () => {

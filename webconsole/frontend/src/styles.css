@@ -256,7 +256,10 @@ details > summary { cursor: pointer; color: var(--fg-muted); font-size: 0.88em; 
 .rec-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.3rem 0.8rem; border-top: 1px solid var(--border); padding: 0.4rem 0.3rem; }
 .rec-list li.selected { background: var(--accent-soft); }
 .rec-main { flex: 1 1 16rem; min-width: 0; display: flex; flex-direction: column; gap: 0.1rem; }
+.rec-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.7rem; min-width: 0; }
 .rec-request { font-weight: 600; }
+/* 1行に収まらなければ省略記号で切る(全体は title)。狭い画面では、リクエストの次の行になる。 */
+.rec-first-call { flex: 1 1 14rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.86em; }
 .rec-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.1rem 0.7rem; font-size: 0.86em; }
 .rec-pick { display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; }
 .pick { display: inline-flex; align-items: center; gap: 0.3rem; min-height: 2rem; cursor: pointer; }
