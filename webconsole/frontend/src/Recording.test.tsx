@@ -19,6 +19,7 @@ import userEvent from '@testing-library/user-event'
 import { EditorView } from '@codemirror/view'
 import { App } from './App'
 import { reveal } from './reveal'
+import type { RecordSummary } from './types'
 
 // スクロールの量は reveal.test.ts で確かめる。ここでは、呼ばれるかどうかだけを見る。
 vi.mock('./reveal', () => ({ reveal: vi.fn() }))
@@ -78,7 +79,7 @@ const SCRIPT_OK = { className: REPO, method: FIND, script: '// 記録 #12\nOptio
 interface Call { method: string; path: string; params: URLSearchParams; body?: any }
 let calls: Call[]
 let enabled: boolean
-let records: ReturnType<typeof summary>[]
+let records: RecordSummary[]
 let details: Record<number, any>
 let comparison: (base: string, target: string) => Response
 let recordScript: (id: string, call: string) => Response
@@ -600,6 +601,103 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
     expect(inRec().queryByText(/を比べます。/)).not.toBeInTheDocument()
     g.release()
     await inRec().findByRole('region', { name: '比較の結果' })
+  })
+})
+
+describe('記録のタブ: 最初の呼出しとスタブの印', () => {
+  const ORDER = 'a.b.OrderService'
+  const PLACE = 'place(java.lang.String, java.lang.String, int)'
+  const first = (a: string) => ({ className: ORDER, method: PLACE, arguments: [`"${a}"`, '"C001"', '1'] })
+  const rec = (id: number, status: number, a?: string, stubbed = false): RecordSummary => ({
+    ...summary(id, 'POST /api/orders', status),
+    ...(a === undefined ? {} : { firstCall: first(a) }),
+    ...(stubbed ? { stubbed: true } : {}),
+  })
+  const label = (a: string) => `OrderService#place("${a}", "C001", 1)`
+  const itemOf = (id: number) => inRec().getAllByRole('listitem').find((li) => li.textContent?.includes(`#${id}`) && within(li).queryByRole('radio', { name: new RegExp(`^基準にする: #${id} `) }))!
+  async function open(user: User) {
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+  }
+  const note = () => inRec().getByText(/を比べます。/)
+
+  it('一覧の各行に、最初の呼出しをリクエストの右に等幅で示し、全体を title に入れる。スタブが動いたものには印を付ける', async () => {
+    records = [rec(3, 500, 'A-001', true), rec(2, 201, 'A-001')]
+    const user = userEvent.setup()
+    await open(user)
+    const call = await inRec().findAllByText(label('A-001'))
+    expect(call).toHaveLength(2)
+    expect(call[0]).toHaveAttribute('title', label('A-001'))
+    expect(call[0]).toHaveClass('mono', 'muted')
+    expect(call[0]!.previousElementSibling).toHaveTextContent('POST /api/orders')
+    expect(within(itemOf(3)).getByText('スタブが動いた')).toHaveClass('badge', 'warn')
+    expect(within(itemOf(2)).queryByText('スタブが動いた')).not.toBeInTheDocument()
+  })
+
+  it('firstCall も stubbed もない古い応答では、何も出さず、今までどおり選ぶ', async () => {
+    const user = userEvent.setup()
+    await open(user)
+    expect(inRec().queryByText(/#place|Service#/)).not.toBeInTheDocument()
+    expect(inRec().queryByText('スタブが動いた')).not.toBeInTheDocument()
+    expect(baseRadio(12)).toBeChecked()
+    expect(inRec().getByText('基準 #12 と比較先 #13 を比べます。')).toBeInTheDocument()
+  })
+
+  it('自動では、引数が同じ成功を、スタブが動いていても先に選び、その id を送る。基準のスタブは注意する', async () => {
+    records = [rec(20, 500, 'A-001'), rec(19, 201, 'B-002'), rec(18, 201, 'A-001', true)]
+    const user = userEvent.setup()
+    await open(user)
+    expect(baseRadio(18)).toBeChecked()
+    expect(targetRadio(20)).toBeChecked()
+    expect(note()).toHaveTextContent('基準 #18 と比較先 #20 を比べます。基準ではスタブが動いています。')
+    expect(note()).not.toHaveTextContent('引数が違います')
+    await user.click(compareButton())
+    await inRec().findByRole('region', { name: '比較の結果' })
+    const req = calls.find((c) => c.path === '/comparison')!
+    expect([req.params.get('base'), req.params.get('target')]).toEqual(['18', '20'])
+  })
+
+  it('引数が同じなら、スタブが動いていない成功を選び、注意は出さない', async () => {
+    records = [rec(20, 500, 'A-001'), rec(19, 201, 'A-001', true), rec(18, 201, 'A-001')]
+    const user = userEvent.setup()
+    await open(user)
+    expect(baseRadio(18)).toBeChecked()
+    expect(note()).toHaveTextContent(/^基準 #18 と比較先 #20 を比べます。$/)
+  })
+
+  it('引数が違う成功しかなければ、それを選び、引数が違うと知らせる。スタブも動いていれば両方を知らせる', async () => {
+    records = [rec(20, 500, 'A-001'), rec(19, 201, 'B-002')]
+    const user = userEvent.setup()
+    await open(user)
+    expect(baseRadio(19)).toBeChecked()
+    expect(note()).toHaveTextContent(/^基準 #19 と比較先 #20 を比べます。最初の呼出しの引数が違います。$/)
+    records = [rec(20, 500, 'A-001'), rec(19, 201, 'B-002', true)]
+    await user.click(inRec().getByRole('button', { name: '再読込み' }))
+    await waitFor(() => expect(note()).toHaveTextContent('最初の呼出しの引数が違います。基準ではスタブが動いています。'))
+  })
+
+  it('手で選んだ組でも注意を出す。片方に firstCall がなければ、引数については何も言わない', async () => {
+    records = [rec(20, 500, 'A-001'), rec(19, 201, 'B-002', true), rec(18, 201), rec(17, 201, 'A-001')]
+    const user = userEvent.setup()
+    await open(user)
+    expect(baseRadio(17)).toBeChecked()
+    await user.click(baseRadio(19))
+    await waitFor(() => expect(note()).toHaveTextContent('基準 #19 と比較先 #20 を比べます。最初の呼出しの引数が違います。基準ではスタブが動いています。'))
+    await user.click(baseRadio(18))
+    await waitFor(() => expect(note()).toHaveTextContent(/^基準 #18 と比較先 #20 を比べます。$/))
+    await user.click(baseRadio(17))
+    await waitFor(() => expect(note()).toHaveTextContent(/^基準 #17 と比較先 #20 を比べます。$/))
+  })
+
+  it('基準だけ手で選ぶと、比較先は最初の呼出しが同じ失敗に合う', async () => {
+    records = [rec(20, 500, 'B-002'), rec(19, 500, 'A-001'), rec(18, 201, 'B-002'), rec(17, 201, 'A-001')]
+    const user = userEvent.setup()
+    await open(user)
+    expect(targetRadio(20)).toBeChecked()
+    await user.click(baseRadio(17))
+    await waitFor(() => expect(targetRadio(19)).toBeChecked())
+    expect(note()).toHaveTextContent(/^基準 #17 と比較先 #19 を比べます。$/)
   })
 })
 

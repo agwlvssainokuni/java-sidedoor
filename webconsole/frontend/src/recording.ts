@@ -15,7 +15,7 @@
  */
 
 import { toShortMethod } from './targets'
-import type { DifferenceSide, Failure, RecordCall, RecordSummary } from './types'
+import type { DifferenceSide, Failure, RecordCall, RecordFirstCall, RecordSummary } from './types'
 
 /** 記録中に、一覧と状態を自動で取り直す間隔(ミリ秒)。前の応答が終わってから数える。 */
 export const AUTO_REFRESH_MS = 2000
@@ -29,13 +29,29 @@ export interface PairIds {
   targetId: number | null
 }
 
-/** records[i] より古い、同じリクエストの成功のうち最も新しいもの。records は新しい順。 */
-const previousSuccess = (records: RecordSummary[], i: number): RecordSummary | undefined =>
-  records.slice(i + 1).find((r) => r.request === records[i]!.request && !isFailedStatus(r.status))
+/** 最初の呼出しが同じか。どちらにもなければ(古い対象アプリ)同じとみなし、片方だけにあれば違うとする。 */
+export function sameFirstCall(a: RecordSummary, b: RecordSummary): boolean {
+  return JSON.stringify(a.firstCall) === JSON.stringify(b.firstCall)
+}
+
+/** 基準にする成功の優先順。値が小さいほど優先: 最初の呼出しが同じ、スタブが動いていない。 */
+const baseRank = (target: RecordSummary, r: RecordSummary): number =>
+  (sameFirstCall(target, r) ? 0 : 2) + (r.stubbed ? 1 : 0)
+
+/** records[i] より古い、同じリクエストの成功のうち、基準にふさわしいもの。同順位なら新しいもの。records は新しい順。 */
+const previousSuccess = (records: RecordSummary[], i: number): RecordSummary | undefined => {
+  const target = records[i]!
+  let best: RecordSummary | undefined
+  for (const r of records.slice(i + 1)) {
+    if (r.request !== target.request || isFailedStatus(r.status)) continue
+    if (!best || baseRank(target, r) < baseRank(target, best)) best = r
+  }
+  return best
+}
 
 /**
  * 比べる記録の提案。records は新しい順。
- * 「それより古い、同じリクエストの成功がある失敗」のうち最も新しいものを比較先、その直前の成功を基準にする。
+ * 「それより古い、同じリクエストの成功がある失敗」のうち最も新しいものを比較先にし、基準は previousSuccess で選ぶ。
  */
 export function suggestPair(records: RecordSummary[]): { baseId: number; targetId: number } | null {
   for (let i = 0; i < records.length; i++) {
@@ -48,8 +64,8 @@ export function suggestPair(records: RecordSummary[]): { baseId: number; targetI
 
 /**
  * 比べる組。手で選んだ記録(picked)は動かさず、選んでいないほうを一覧から求める。
- * 比較先だけなら、その直前の成功を基準に。基準だけなら、同じリクエストの最も新しい失敗を比較先に(基準より古くてもよい)。
- * どちらも手で選んでいなければ、suggestPair。求められないほうは null。
+ * 比較先だけなら、基準は previousSuccess で。基準だけなら、同じリクエストの失敗のうち、最初の呼出しが同じもの、新しいものの順に比較先にする
+ * (基準より古くてもよい)。どちらも手で選んでいなければ、suggestPair。求められないほうは null。
  */
 export function selectPair(records: RecordSummary[], picked: PairIds): PairIds {
   const { baseId, targetId } = picked
@@ -59,11 +75,26 @@ export function selectPair(records: RecordSummary[], picked: PairIds): PairIds {
     return { baseId: i < 0 ? null : (previousSuccess(records, i)?.id ?? null), targetId }
   }
   if (baseId !== null) {
-    const request = records.find((r) => r.id === baseId)?.request
-    const failed = records.find((r) => r.id !== baseId && r.request === request && isFailedStatus(r.status))
+    const base = records.find((r) => r.id === baseId)
+    const failures = records.filter((r) => r.id !== baseId && r.request === base?.request && isFailedStatus(r.status))
+    const failed = failures.find((r) => sameFirstCall(base!, r)) ?? failures[0]
     return { baseId, targetId: failed?.id ?? null }
   }
   return suggestPair(records) ?? picked
+}
+
+/** 一覧に添える最初の呼出し。例: OrderService#place("A-001", 1)。メソッドは引数の型を除く。 */
+export function firstCallLabel(c: RecordFirstCall): string {
+  const name = c.method.slice(0, c.method.indexOf('('))
+  return `${c.className.slice(c.className.lastIndexOf('.') + 1)}#${name}(${c.arguments.join(', ')})`
+}
+
+/** 選んだ組についての注意。基準と比較先の、片方でも最初の呼出しがなければ引数は見ない。 */
+export function pairWarnings(base: RecordSummary, target: RecordSummary): { argumentsDiffer: boolean; baseStubbed: boolean } {
+  return {
+    argumentsDiffer: !!base.firstCall && !!target.firstCall && !sameFirstCall(base, target),
+    baseStubbed: !!base.stubbed,
+  }
 }
 
 const KIND_LABELS: Record<string, string> = {

@@ -95,6 +95,16 @@ export interface RecordSummary {
   request: string
   status: number
   callCount: number
+  /** どれかの呼出しでスタブが動いた。古い対象アプリでは付かない。 */
+  stubbed?: boolean
+  /** 最初の呼出し。本文の違うリクエストを見分ける手がかり。古い対象アプリでは付かない。 */
+  firstCall?: RecordFirstCall
+}
+
+export interface RecordFirstCall {
+  className: string
+  method: string
+  arguments: string[]
 }
 
 export interface RecordCall {

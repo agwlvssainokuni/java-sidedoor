@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { formatStarted, isFailedStatus, ROLLBACK_SCRIPT } from '../recording'
+import { firstCallLabel, formatStarted, isFailedStatus, pairWarnings, ROLLBACK_SCRIPT } from '../recording'
 import type { OpMessage } from './OpStatus'
 import type { RecordScript, RecordSummary } from '../types'
 import { reveal } from '../reveal'
@@ -53,9 +53,17 @@ function RecordItem({
   return (
     <li className={rec.baseId === r.id || rec.targetId === r.id ? 'selected' : undefined}>
       <div className="rec-main">
-        <span className="mono wrap rec-request">{r.request}</span>
+        <div className="rec-head">
+          <span className="mono wrap rec-request">{r.request}</span>
+          {r.firstCall && (
+            <span className="mono muted rec-first-call" title={firstCallLabel(r.firstCall)}>
+              {firstCallLabel(r.firstCall)}
+            </span>
+          )}
+        </div>
         <span className="rec-meta">
           <span className={`badge ${isFailedStatus(r.status) ? 'ng' : 'ok'}`}>{r.status}</span>
+          {r.stubbed && <span className="badge warn">スタブが動いた</span>}
           <span className="muted">{formatStarted(r.startedAt)}</span>
           <span className="muted">呼出し {r.callCount} 件</span>
           <span className="muted mono">#{r.id}</span>
@@ -99,6 +107,9 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
   const rec = useRecording(active)
   const [confirming, setConfirming] = useState(false)
   const { status, records } = rec
+  const pairBase = records?.find((r) => r.id === rec.baseId)
+  const pairTarget = records?.find((r) => r.id === rec.targetId)
+  const warnings = pairBase && pairTarget ? pairWarnings(pairBase, pairTarget) : null
   const comparisonEl = useRef<HTMLDivElement>(null)
   const detailEl = useRef<HTMLElement>(null)
   const compareEl = useRef<HTMLButtonElement>(null)
@@ -240,7 +251,11 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
               </Button>
             )}
             {rec.canCompare && rec.comparison.kind !== 'running' && (
-              <span className="muted">基準 #{rec.baseId} と比較先 #{rec.targetId} を比べます。</span>
+              <span className="muted">
+                基準 #{rec.baseId} と比較先 #{rec.targetId} を比べます。
+                {warnings?.argumentsDiffer && '最初の呼出しの引数が違います。'}
+                {warnings?.baseStubbed && '基準ではスタブが動いています。'}
+              </span>
             )}
             {!rec.canCompare && <span className="muted">基準と比較先に、違う記録を1件ずつ選ぶと比べられます。</span>}
             {rec.comparison.kind === 'running' && <span className="muted">比べています…</span>}

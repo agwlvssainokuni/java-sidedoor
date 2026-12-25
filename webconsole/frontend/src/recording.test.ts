@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { isUnsupported, kindLabel, ROLLBACK_SCRIPT, selectPair, startedTransaction, stubTarget, suggestPair } from './recording'
+import { firstCallLabel, isUnsupported, kindLabel, pairWarnings, ROLLBACK_SCRIPT, selectPair, startedTransaction, stubTarget, suggestPair } from './recording'
 
 describe('recording', () => {
   it('経路がない 404 だけを、記録に対応していない応答とみなす', () => {
@@ -141,5 +141,84 @@ describe('selectPair', () => {
 
   it('両方を手で選んだら、その2つ(一覧に関係なく)', () => {
     expect(selectPair(list, { baseId: 1, targetId: 8 })).toEqual({ baseId: 1, targetId: 8 })
+  })
+})
+
+describe('基準になる成功の優先順', () => {
+  const fc = (arg: string) => ({ className: 'a.b.OrderService', method: 'place(java.lang.String)', arguments: [arg] })
+  const rec = (id: number, status: number, arg?: string, stubbed = false, request = 'POST /api/orders') => ({
+    id, startedAt: '2026-12-24T10:00:00+09:00', request, status, callCount: 1,
+    ...(arg === undefined ? {} : { firstCall: fc(arg) }),
+    ...(stubbed ? { stubbed: true } : {}),
+  })
+  const NONE = { baseId: null, targetId: null }
+
+  it('引数が同じスタブありは、引数が違うスタブなしより優先する', () => {
+    const list = [rec(4, 500, '"A"'), rec(3, 201, '"B"'), rec(2, 201, '"A"', true)]
+    expect(suggestPair(list)).toEqual({ baseId: 2, targetId: 4 })
+    expect(selectPair(list, { baseId: null, targetId: 4 })).toEqual({ baseId: 2, targetId: 4 })
+  })
+
+  it('引数が同じなら、スタブが動いていないものを優先する', () => {
+    const list = [rec(4, 500, '"A"'), rec(3, 201, '"A"', true), rec(2, 201, '"A"')]
+    expect(suggestPair(list)).toEqual({ baseId: 2, targetId: 4 })
+  })
+
+  it('引数が違うものしかなければ、それを選ぶ。スタブなしが優先', () => {
+    const list = [rec(4, 500, '"A"'), rec(3, 201, '"B"', true), rec(2, 201, '"C"')]
+    expect(suggestPair(list)).toEqual({ baseId: 2, targetId: 4 })
+    expect(suggestPair([rec(2, 500, '"A"'), rec(1, 201, '"B"', true)])).toEqual({ baseId: 1, targetId: 2 })
+  })
+
+  it('同順位なら新しいものを選ぶ', () => {
+    expect(suggestPair([rec(4, 500, '"A"'), rec(3, 201, '"A"'), rec(2, 201, '"A"')])).toEqual({ baseId: 3, targetId: 4 })
+    expect(suggestPair([rec(4, 500, '"A"'), rec(3, 201, '"B"', true), rec(2, 201, '"C"', true)])).toEqual({ baseId: 3, targetId: 4 })
+  })
+
+  it('引数だけでなく、クラスとメソッドも同じでなければ同じ呼出しとみなさない', () => {
+    const other = { ...rec(3, 201, '"A"'), firstCall: { ...fc('"A"'), method: 'cancel(java.lang.String)' } }
+    expect(suggestPair([rec(4, 500, '"A"'), other, rec(2, 201, '"A"', true)])).toEqual({ baseId: 2, targetId: 4 })
+  })
+
+  it('firstCall が両方になければ(古い対象アプリ)同じとみなし、今までどおり最も新しい成功を選ぶ', () => {
+    expect(suggestPair([rec(3, 500), rec(2, 201), rec(1, 200)])).toEqual({ baseId: 2, targetId: 3 })
+  })
+
+  it('firstCall が片方だけにあれば、違うとみなす', () => {
+    expect(suggestPair([rec(3, 500, '"A"'), rec(2, 201), rec(1, 201, '"A"')])).toEqual({ baseId: 1, targetId: 3 })
+    expect(suggestPair([rec(3, 500), rec(2, 201, '"A"'), rec(1, 201)])).toEqual({ baseId: 1, targetId: 3 })
+  })
+
+  it('基準だけ選んだときの比較先は、最初の呼出しが同じ失敗、新しい失敗の順', () => {
+    const list = [rec(5, 500, '"B"'), rec(4, 500, '"A"'), rec(3, 500, '"A"'), rec(2, 201, '"A"'), rec(1, 500, '"A"')]
+    expect(selectPair(list, { baseId: 2, targetId: null })).toEqual({ baseId: 2, targetId: 4 })
+    // 同じ引数の失敗がなければ、新しい失敗
+    expect(selectPair([rec(3, 500, '"B"'), rec(2, 500, '"C"'), rec(1, 201, '"A"')], { baseId: 1, targetId: null }))
+      .toEqual({ baseId: 1, targetId: 3 })
+    // 基準自身は除く
+    expect(selectPair([rec(2, 500, '"B"'), rec(1, 500, '"A"')], { baseId: 1, targetId: null })).toEqual({ baseId: 1, targetId: 2 })
+    // firstCall がなければ今までどおり
+    expect(selectPair([rec(3, 500), rec(2, 500), rec(1, 201)], { baseId: 1, targetId: null })).toEqual({ baseId: 1, targetId: 3 })
+    expect(selectPair([], NONE)).toEqual(NONE)
+  })
+})
+
+describe('firstCallLabel と pairWarnings', () => {
+  const base = { id: 1, startedAt: 'x', request: 'POST /a', status: 201, callCount: 1 }
+  const fc = (arg: string) => ({ className: 'a.b.OrderService', method: 'place(java.lang.String, int)', arguments: [arg, '1'] })
+
+  it('クラスは単純名、メソッドは引数の型を除き、引数は要約を , でつなぐ', () => {
+    expect(firstCallLabel(fc('"A-001"'))).toBe('OrderService#place("A-001", 1)')
+    expect(firstCallLabel({ className: 'Top', method: 'run()', arguments: [] })).toBe('Top#run()')
+  })
+
+  it('引数が違うとき、基準のスタブが動いたときだけ注意する。片方に firstCall がなければ引数は見ない', () => {
+    const a = { ...base, firstCall: fc('"A"') }
+    const b = { ...base, id: 2, firstCall: fc('"B"') }
+    expect(pairWarnings(a, b)).toEqual({ argumentsDiffer: true, baseStubbed: false })
+    expect(pairWarnings(a, { ...a, id: 2 })).toEqual({ argumentsDiffer: false, baseStubbed: false })
+    expect(pairWarnings({ ...a, stubbed: true }, a)).toEqual({ argumentsDiffer: false, baseStubbed: true })
+    expect(pairWarnings(a, { ...base, id: 2 }).argumentsDiffer).toBe(false)
+    expect(pairWarnings(base, b).argumentsDiffer).toBe(false)
   })
 })
