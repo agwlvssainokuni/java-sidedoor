@@ -146,11 +146,13 @@ describe('selectPair', () => {
 
 describe('基準になる成功の優先順', () => {
   const fc = (arg: string) => ({ className: 'a.b.OrderService', method: 'place(java.lang.String)', arguments: [arg] })
+  // stubbed が true のときは、結果を差し替えている(replaced も付く)。
   const rec = (id: number, status: number, arg?: string, stubbed = false, request = 'POST /api/orders') => ({
     id, startedAt: '2026-12-24T10:00:00+09:00', request, status, callCount: 1,
     ...(arg === undefined ? {} : { firstCall: fc(arg) }),
-    ...(stubbed ? { stubbed: true } : {}),
+    ...(stubbed ? { stubbed: true, replaced: true } : {}),
   })
+  const proceeded = (id: number, status: number, arg: string) => ({ ...rec(id, status, arg), stubbed: true, replaced: false })
   const NONE = { baseId: null, targetId: null }
 
   it('引数が同じスタブありは、引数が違うスタブなしより優先する', () => {
@@ -159,7 +161,7 @@ describe('基準になる成功の優先順', () => {
     expect(selectPair(list, { baseId: null, targetId: 4 })).toEqual({ baseId: 2, targetId: 4 })
   })
 
-  it('引数が同じなら、スタブが動いていないものを優先する', () => {
+  it('引数が同じなら、スタブで差し替えていないものを優先する', () => {
     const list = [rec(4, 500, '"A"'), rec(3, 201, '"A"', true), rec(2, 201, '"A"')]
     expect(suggestPair(list)).toEqual({ baseId: 2, targetId: 4 })
   })
@@ -168,6 +170,18 @@ describe('基準になる成功の優先順', () => {
     const list = [rec(4, 500, '"A"'), rec(3, 201, '"B"', true), rec(2, 201, '"C"')]
     expect(suggestPair(list)).toEqual({ baseId: 2, targetId: 4 })
     expect(suggestPair([rec(2, 500, '"A"'), rec(1, 201, '"B"', true)])).toEqual({ baseId: 1, targetId: 2 })
+  })
+
+  it('スタブは動いても結果を差し替えていなければ、スタブなしと同じ扱いにする', () => {
+    // 古い #3 は差し替えなし、新しい #2 は差し替えあり
+    expect(suggestPair([rec(4, 500, '"A"'), proceeded(3, 201, '"A"'), rec(2, 201, '"A"', true)])).toEqual({ baseId: 3, targetId: 4 })
+    // 同順位なので新しいほう
+    expect(suggestPair([rec(4, 500, '"A"'), proceeded(3, 201, '"A"'), rec(2, 201, '"A"')])).toEqual({ baseId: 3, targetId: 4 })
+  })
+
+  it('replaced のない古い応答では、stubbed を差し替えとみなす', () => {
+    const legacy = { ...rec(3, 201, '"A"'), stubbed: true }
+    expect(suggestPair([rec(4, 500, '"A"'), legacy, rec(2, 201, '"A"')])).toEqual({ baseId: 2, targetId: 4 })
   })
 
   it('同順位なら新しいものを選ぶ', () => {
@@ -215,9 +229,12 @@ describe('firstCallLabel と pairWarnings', () => {
   it('引数が違うとき、基準のスタブが動いたときだけ注意する。片方に firstCall がなければ引数は見ない', () => {
     const a = { ...base, firstCall: fc('"A"') }
     const b = { ...base, id: 2, firstCall: fc('"B"') }
-    expect(pairWarnings(a, b)).toEqual({ argumentsDiffer: true, baseStubbed: false })
-    expect(pairWarnings(a, { ...a, id: 2 })).toEqual({ argumentsDiffer: false, baseStubbed: false })
-    expect(pairWarnings({ ...a, stubbed: true }, a)).toEqual({ argumentsDiffer: false, baseStubbed: true })
+    expect(pairWarnings(a, b)).toEqual({ argumentsDiffer: true, baseReplaced: false })
+    expect(pairWarnings(a, { ...a, id: 2 })).toEqual({ argumentsDiffer: false, baseReplaced: false })
+    expect(pairWarnings({ ...a, stubbed: true, replaced: true }, a)).toEqual({ argumentsDiffer: false, baseReplaced: true })
+    // 差し替えていなければ注意しない。古い応答(replaced なし)は stubbed で見る
+    expect(pairWarnings({ ...a, stubbed: true, replaced: false }, a).baseReplaced).toBe(false)
+    expect(pairWarnings({ ...a, stubbed: true }, a).baseReplaced).toBe(true)
     expect(pairWarnings(a, { ...base, id: 2 }).argumentsDiffer).toBe(false)
     expect(pairWarnings(base, b).argumentsDiffer).toBe(false)
   })

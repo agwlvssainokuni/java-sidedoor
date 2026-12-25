@@ -15,8 +15,8 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { firstCallLabel, formatStarted, isFailedStatus, pairWarnings, ROLLBACK_SCRIPT } from '../recording'
-import type { OpMessage, ScriptAlt } from './OpStatus'
+import { firstCallLabel, formatStarted, isFailedStatus, isReplaced, pairWarnings, ROLLBACK_SCRIPT } from '../recording'
+import type { OpMessage, ScriptShape, ScriptShapeId } from './OpStatus'
 import type { RecordScript, RecordSummary } from '../types'
 import { reveal } from '../reveal'
 import { openId, useRecording } from '../useRecording'
@@ -31,34 +31,38 @@ interface Props {
   /** 記録のタブが選ばれている。初めて true になったときから API を呼ぶ。 */
   active: boolean
   /** 対象を選んでスタブのタブを開く。script があれば戻り値のスクリプトも置き換える(登録はしない)。 */
-  onPrepareStub: (className: string, method: string, script?: string, message?: OpMessage, alt?: ScriptAlt) => void
+  onPrepareStub: (className: string, method: string, script?: string, message?: OpMessage, shapes?: ScriptShape[]) => void
 }
 
 /** 記録から作ったスクリプトを入れたあとに、スタブのタブへ示す文言。notes はスクリプトの先頭のコメントにもあるので、並べない。 */
-function scriptMessage(s: RecordScript, notes: string[], conditional: boolean | undefined): OpMessage {
+function scriptMessage(s: RecordScript, id: ScriptShapeId, notes: string[]): OpMessage {
   // 引数のないメソッドは、形を分ける意味がないので触れない。
-  const always = conditional === false && !s.method.endsWith('()')
+  const always = id === 'unconditional' && s.conditional !== undefined && !s.method.endsWith('()')
+  const replaces = id !== 'combined' && s.registered === true
   const shape =
-    conditional === true
-      ? '記録と同じ引数のときだけこの結果を返し、ほかの引数では元の処理を行います。'
-      : always
-        ? '引数によらず、いつもこの結果を返すので、ほかの処理でも、元の処理を行わなくなります。'
-        : ''
+    id === 'combined'
+      ? '登録済みのスクリプトに、この引数の分を書き足しています。'
+      : id === 'conditional'
+        ? '記録と同じ引数のときだけこの結果を返し、ほかの引数では元の処理を行います。'
+        : always
+          ? '引数によらず、いつもこの結果を返すので、ほかの処理でも、元の処理を行わなくなります。'
+          : ''
+  const text = shape + (replaces ? '登録すると、いまのスタブと置き換わります。' : '')
   return notes.length === 0
-    ? { kind: always ? 'warn' : 'ok', text: `記録と同じ結果になることを確かめたスクリプトを入れました。${shape}「登録」を押すと効きます。` }
-    : { kind: 'warn', text: `作ったスクリプトには注意があります。${shape}先頭のコメントを確かめ、必要なら直してから登録してください。` }
+    ? { kind: always || replaces ? 'warn' : 'ok', text: `記録と同じ結果になることを確かめたスクリプトを入れました。${text}「登録」を押すと効きます。` }
+    : { kind: 'warn', text: `作ったスクリプトには注意があります。${text}先頭のコメントを確かめ、必要なら直してから登録してください。` }
 }
 
-/** 作ったスクリプトを入れる。引数によらず返す形があれば、切り替えられるようにする。 */
+/** 作ったスクリプトを入れる。選べる形が複数あれば、書き足した形、条件つき、いつも返す形の順に並べて、先頭を入れる。 */
 function applyScript(s: RecordScript, prepare: Props['onPrepareStub']) {
-  const u = s.unconditional
-  prepare(
-    s.className,
-    s.method,
-    s.script,
-    scriptMessage(s, s.notes, s.conditional),
-    u && { script: u.script, message: scriptMessage(s, u.notes, false), unconditional: true },
-  )
+  const shapes: ScriptShape[] = []
+  const add = (id: ScriptShapeId, f: { script: string; notes: string[] }) =>
+    shapes.push({ id, script: f.script, message: scriptMessage(s, id, f.notes) })
+  if (s.combined) add('combined', s.combined)
+  // 条件のない形(古い応答を含む)は、いつも返す形として扱う。
+  add(s.conditional === true ? 'conditional' : 'unconditional', s)
+  if (s.unconditional) add('unconditional', s.unconditional)
+  prepare(s.className, s.method, shapes[0]!.script, shapes[0]!.message, shapes)
 }
 
 function RecordItem({
@@ -83,7 +87,7 @@ function RecordItem({
         </div>
         <span className="rec-meta">
           <span className={`badge ${isFailedStatus(r.status) ? 'ng' : 'ok'}`}>{r.status}</span>
-          {r.stubbed && <span className="badge warn">スタブが動いた</span>}
+          {isReplaced(r) && <span className="badge warn">スタブで差し替え</span>}
           <span className="muted">{formatStarted(r.startedAt)}</span>
           <span className="muted">呼出し {r.callCount} 件</span>
           <span className="muted mono">#{r.id}</span>
@@ -273,7 +277,7 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
               <span className="muted">
                 基準 #{rec.baseId} と比較先 #{rec.targetId} を比べます。
                 {warnings?.argumentsDiffer && '最初の呼出しの引数が違います。'}
-                {warnings?.baseStubbed && '基準ではスタブが動いています。'}
+                {warnings?.baseReplaced && '基準に、スタブで差し替えた結果があります。'}
               </span>
             )}
             {!rec.canCompare && <span className="muted">基準と比較先に、違う記録を1件ずつ選ぶと比べられます。</span>}

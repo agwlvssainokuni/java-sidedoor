@@ -15,7 +15,7 @@
  */
 
 import type { CSSProperties } from 'react'
-import { shortName, startedTransaction } from '../recording'
+import { isReplaced, shortName, startedTransaction } from '../recording'
 import { toShortMethod } from '../targets'
 import type { DifferenceSide, RecordCall, RecordDetail } from '../types'
 import { Button } from './Button'
@@ -95,7 +95,11 @@ export function RecordCalls({
             <div className="call-head">
               <span className="mono call-name">{toShortMethod(c.method)}</span>
               {startedTransaction(c) && <span className="badge info">トランザクションを開始</span>}
-              {c.stubbed && <span className="badge warn">スタブが動いた</span>}
+              {isReplaced(c) ? (
+                <span className="badge warn">スタブで差し替え</span>
+              ) : (
+                c.stubbed && <span className="badge off">スタブから元の処理</span>
+              )}
               <Button
                 className="small"
                 onClick={() => onPrepare(c.className, c.method)}

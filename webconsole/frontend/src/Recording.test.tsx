@@ -54,7 +54,7 @@ const detail13 = {
     { index: 0, depth: 0, className: SVC, method: REGISTER, arguments: ['"bob"'], outcome: 'THREW',
       exception: { type: 'a.b.DuplicateException', message: 'dup bob' }, transaction: `${SVC}.register` },
     { index: 1, depth: 1, className: REPO, method: FIND, arguments: ['"bob"'], outcome: 'RETURNED',
-      result: 'Optional[Customer{id=1}]', transaction: `${SVC}.register`, stubbed: true },
+      result: 'Optional[Customer{id=1}]', transaction: `${SVC}.register`, stubbed: true, replaced: true },
   ],
 }
 const detail12 = {
@@ -610,10 +610,11 @@ describe('記録のタブ: 最初の呼出しとスタブの印', () => {
   const ORDER = 'a.b.OrderService'
   const PLACE = 'place(java.lang.String, java.lang.String, int)'
   const first = (a: string) => ({ className: ORDER, method: PLACE, arguments: [`"${a}"`, '"C001"', '1'] })
-  const rec = (id: number, status: number, a?: string, stubbed = false): RecordSummary => ({
+  // stubbed が true のときは、結果を差し替えている。proceed は、スタブは動いたが元の処理の結果をそのまま返した。
+  const rec = (id: number, status: number, a?: string, stubbed = false, proceed = false): RecordSummary => ({
     ...summary(id, 'POST /api/orders', status),
     ...(a === undefined ? {} : { firstCall: first(a) }),
-    ...(stubbed ? { stubbed: true } : {}),
+    ...(stubbed ? { stubbed: true, replaced: !proceed } : {}),
   })
   const label = (a: string) => `OrderService#place("${a}", "C001", 1)`
   const itemOf = (id: number) => inRec().getAllByRole('listitem').find((li) => li.textContent?.includes(`#${id}`) && within(li).queryByRole('radio', { name: new RegExp(`^基準にする: #${id} `) }))!
@@ -624,7 +625,7 @@ describe('記録のタブ: 最初の呼出しとスタブの印', () => {
   }
   const note = () => inRec().getByText(/を比べます。/)
 
-  it('一覧の各行に、最初の呼出しをリクエストの右に等幅で示し、全体を title に入れる。スタブが動いたものには印を付ける', async () => {
+  it('一覧の各行に、最初の呼出しをリクエストの右に等幅で示し、全体を title に入れる。スタブで差し替えたものにだけ印を付ける', async () => {
     records = [rec(3, 500, 'A-001', true), rec(2, 201, 'A-001')]
     const user = userEvent.setup()
     await open(user)
@@ -633,26 +634,50 @@ describe('記録のタブ: 最初の呼出しとスタブの印', () => {
     expect(call[0]).toHaveAttribute('title', label('A-001'))
     expect(call[0]).toHaveClass('mono', 'muted')
     expect(call[0]!.previousElementSibling).toHaveTextContent('POST /api/orders')
-    expect(within(itemOf(3)).getByText('スタブが動いた')).toHaveClass('badge', 'warn')
-    expect(within(itemOf(2)).queryByText('スタブが動いた')).not.toBeInTheDocument()
+    expect(within(itemOf(3)).getByText('スタブで差し替え')).toHaveClass('badge', 'warn')
+    expect(within(itemOf(2)).queryByText('スタブで差し替え')).not.toBeInTheDocument()
+  })
+
+  it('スタブは動いたが結果を差し替えていない記録には、印を付けない', async () => {
+    records = [rec(3, 500, 'A-001', true, true), rec(2, 201, 'A-001')]
+    const user = userEvent.setup()
+    await open(user)
+    await inRec().findAllByText(label('A-001'))
+    expect(inRec().queryByText('スタブで差し替え')).not.toBeInTheDocument()
+    expect(inRec().queryByText(/スタブが動いた/)).not.toBeInTheDocument()
+  })
+
+  it('replaced のない古い応答では、stubbed を差し替えとみなして印を付ける', async () => {
+    records = [{ ...rec(3, 500, 'A-001'), stubbed: true }, rec(2, 201, 'A-001')]
+    const user = userEvent.setup()
+    await open(user)
+    expect(await within(await waitFor(() => itemOf(3))).findByText('スタブで差し替え')).toHaveClass('badge', 'warn')
+  })
+
+  it('差し替えていない stubbed の成功は、スタブなしと同じ扱いで、新しいほうを基準にし、注意は出さない', async () => {
+    records = [rec(20, 500, 'A-001'), rec(19, 201, 'A-001', true, true), rec(18, 201, 'A-001')]
+    const user = userEvent.setup()
+    await open(user)
+    expect(baseRadio(19)).toBeChecked()
+    expect(note()).toHaveTextContent(/^基準 #19 と比較先 #20 を比べます。$/)
   })
 
   it('firstCall も stubbed もない古い応答では、何も出さず、今までどおり選ぶ', async () => {
     const user = userEvent.setup()
     await open(user)
     expect(inRec().queryByText(/#place|Service#/)).not.toBeInTheDocument()
-    expect(inRec().queryByText('スタブが動いた')).not.toBeInTheDocument()
+    expect(inRec().queryByText('スタブで差し替え')).not.toBeInTheDocument()
     expect(baseRadio(12)).toBeChecked()
     expect(inRec().getByText('基準 #12 と比較先 #13 を比べます。')).toBeInTheDocument()
   })
 
-  it('自動では、引数が同じ成功を、スタブが動いていても先に選び、その id を送る。基準のスタブは注意する', async () => {
+  it('自動では、引数が同じ成功を、スタブで差し替えていても先に選び、その id を送る。基準のスタブは注意する', async () => {
     records = [rec(20, 500, 'A-001'), rec(19, 201, 'B-002'), rec(18, 201, 'A-001', true)]
     const user = userEvent.setup()
     await open(user)
     expect(baseRadio(18)).toBeChecked()
     expect(targetRadio(20)).toBeChecked()
-    expect(note()).toHaveTextContent('基準 #18 と比較先 #20 を比べます。基準ではスタブが動いています。')
+    expect(note()).toHaveTextContent('基準 #18 と比較先 #20 を比べます。基準に、スタブで差し替えた結果があります。')
     expect(note()).not.toHaveTextContent('引数が違います')
     await user.click(compareButton())
     await inRec().findByRole('region', { name: '比較の結果' })
@@ -660,7 +685,7 @@ describe('記録のタブ: 最初の呼出しとスタブの印', () => {
     expect([req.params.get('base'), req.params.get('target')]).toEqual(['18', '20'])
   })
 
-  it('引数が同じなら、スタブが動いていない成功を選び、注意は出さない', async () => {
+  it('引数が同じなら、スタブで差し替えていない成功を選び、注意は出さない', async () => {
     records = [rec(20, 500, 'A-001'), rec(19, 201, 'A-001', true), rec(18, 201, 'A-001')]
     const user = userEvent.setup()
     await open(user)
@@ -668,7 +693,7 @@ describe('記録のタブ: 最初の呼出しとスタブの印', () => {
     expect(note()).toHaveTextContent(/^基準 #18 と比較先 #20 を比べます。$/)
   })
 
-  it('引数が違う成功しかなければ、それを選び、引数が違うと知らせる。スタブも動いていれば両方を知らせる', async () => {
+  it('引数が違う成功しかなければ、それを選び、引数が違うと知らせる。スタブで差し替えてもいれば両方を知らせる', async () => {
     records = [rec(20, 500, 'A-001'), rec(19, 201, 'B-002')]
     const user = userEvent.setup()
     await open(user)
@@ -676,7 +701,7 @@ describe('記録のタブ: 最初の呼出しとスタブの印', () => {
     expect(note()).toHaveTextContent(/^基準 #19 と比較先 #20 を比べます。最初の呼出しの引数が違います。$/)
     records = [rec(20, 500, 'A-001'), rec(19, 201, 'B-002', true)]
     await user.click(inRec().getByRole('button', { name: '再読込み' }))
-    await waitFor(() => expect(note()).toHaveTextContent('最初の呼出しの引数が違います。基準ではスタブが動いています。'))
+    await waitFor(() => expect(note()).toHaveTextContent('最初の呼出しの引数が違います。基準に、スタブで差し替えた結果があります。'))
   })
 
   it('手で選んだ組でも注意を出す。片方に firstCall がなければ、引数については何も言わない', async () => {
@@ -685,7 +710,7 @@ describe('記録のタブ: 最初の呼出しとスタブの印', () => {
     await open(user)
     expect(baseRadio(17)).toBeChecked()
     await user.click(baseRadio(19))
-    await waitFor(() => expect(note()).toHaveTextContent('基準 #19 と比較先 #20 を比べます。最初の呼出しの引数が違います。基準ではスタブが動いています。'))
+    await waitFor(() => expect(note()).toHaveTextContent('基準 #19 と比較先 #20 を比べます。最初の呼出しの引数が違います。基準に、スタブで差し替えた結果があります。'))
     await user.click(baseRadio(18))
     await waitFor(() => expect(note()).toHaveTextContent(/^基準 #18 と比較先 #20 を比べます。$/))
     await user.click(baseRadio(17))
@@ -919,14 +944,36 @@ describe('記録のタブ: 1件の内容', () => {
     expect(rows[0]).toHaveTextContent('a.b.DuplicateException')
     expect(rows[0]).toHaveTextContent('dup bob')
     expect(rows[0]).toHaveTextContent('トランザクションを開始')
-    expect(rows[0]).not.toHaveTextContent('スタブが動いた')
+    expect(rows[0]).not.toHaveTextContent('スタブで差し替え')
+    expect(rows[0]).not.toHaveTextContent('スタブから元の処理')
     expect(rows[1]).toHaveTextContent('Optional[Customer{id=1}]')
-    expect(rows[1]).toHaveTextContent('スタブが動いた')
+    expect(rows[1]).toHaveTextContent('スタブで差し替え')
+    expect(rows[1]).not.toHaveTextContent('スタブから元の処理')
     expect(rows[1]).not.toHaveTextContent('トランザクションを開始')
     expect(rows[0]!.style.getPropertyValue('--depth')).toBe('0')
     expect(rows[1]!.style.getPropertyValue('--depth')).toBe('1')
     await user.click(within(rows[1]!).getByRole('button', { name: /^スタブを用意/ }))
     expect(screen.getByLabelText('クラス')).toHaveValue(REPO)
+  })
+
+  it('スタブは動いたが差し替えていない呼出しは、目立たない印「スタブから元の処理」にする。replaced のない古い応答は差し替えとみなす', async () => {
+    const [c0, c1] = detail13.calls
+    details[13] = {
+      ...detail13,
+      calls: [{ ...c0, stubbed: true, replaced: false }, { ...c1, replaced: undefined }, { ...c1, index: 2 }],
+    }
+    const user = userEvent.setup()
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+    await user.click(inRec().getByRole('button', { name: /^内容: #13 / }))
+    const view = await inRec().findByRole('region', { name: '記録の内容' })
+    const rows = await within(view).findAllByRole('listitem')
+    expect(within(rows[0]!).getByText('スタブから元の処理')).toHaveClass('badge', 'off')
+    expect(rows[0]).not.toHaveTextContent('スタブで差し替え')
+    expect(within(rows[1]!).getByText('スタブで差し替え')).toHaveClass('badge', 'warn')
+    expect(rows[1]).not.toHaveTextContent('スタブから元の処理')
+    expect(within(rows[2]!).getByText('スタブで差し替え')).toHaveClass('badge', 'warn')
   })
 
   it('リクエスト全体が例外で終わっていれば、その例外を示す', async () => {
@@ -1561,31 +1608,36 @@ describe('記録のタブ: 結果を見える位置へ寄せる', () => {
   })
 })
 
-describe('記録のタブ: スクリプトの形(引数の条件)', () => {
+describe('記録のタブ: スクリプトの形の選択', () => {
   const FROM_BASE = '基準と同じ結果のスタブを用意'
-  const TO_UNCONDITIONAL = '引数によらず返す形にする'
-  const TO_CONDITIONAL = '同じ引数のときだけ返す形にする'
   const COND_TEXT = '記録と同じ引数のときだけこの結果を返し、ほかの引数では元の処理を行います。'
   const ALWAYS_TEXT = '引数によらず、いつもこの結果を返すので、ほかの処理でも、元の処理を行わなくなります。'
+  const COMBINED_TEXT = '登録済みのスクリプトに、この引数の分を書き足しています。'
+  const REPLACE_TEXT = '登録すると、いまのスタブと置き換わります。'
+  const L_COMBINED = '登録済みのスクリプトに書き足す'
+  const L_COND = 'この引数のときだけ返す'
+  const L_ALWAYS = 'いつも返す'
   const COND = {
     ...SCRIPT_OK,
     script: '// cond\nrecorded()',
     conditional: true,
     unconditional: { script: '// uncond\n({id: 1})', notes: [] as string[] },
   }
+  const COMBINED = { ...COND, registered: true, combined: { script: '// combined\nrecorded()', notes: [] as string[] } }
   const candidate = () => within(inRec().getByRole('region', { name: 'スタブの候補' }))
   const msgOf = () => document.querySelector<HTMLElement>('#op-panel-stub .op-status')!
-  const toUncond = () => screen.queryByRole('button', { name: TO_UNCONDITIONAL })
-  const toCond = () => screen.queryByRole('button', { name: TO_CONDITIONAL })
+  const radio = (name: string) => screen.queryByRole('radio', { name })
+  const group = () => screen.queryByRole('group', { name: 'スクリプトの形' })
+  const radios = () => (group() ? within(group()!).getAllByRole('radio').map((r) => r.closest('label')!.textContent) : [])
   const sentScript = () => calls.filter((c) => c.path === '/record-script').at(-1)!.params
 
-  async function prepare(user: User) {
+  async function prepare(user: User, until: string = L_ALWAYS) {
     render(<App />)
     await openRecording(user)
     await inRec().findAllByRole('listitem')
     await compare(user)
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
-    await screen.findByRole('button', { name: TO_UNCONDITIONAL })
+    await screen.findByRole('radio', { name: until })
   }
   const typeInStub = async (user: User, text: string) => {
     await user.click(screen.getByRole('textbox', { name: '戻り値のスクリプト' }))
@@ -1624,21 +1676,66 @@ describe('記録のタブ: スクリプトの形(引数の条件)', () => {
     await user.click(await inRec().findByRole('button', { name: /^内容: #13/ }))
     const buttons = await inRec().findAllByRole('button', { name: /^同じ結果のスタブを用意/ })
     await user.click(buttons[1]!)
-    await screen.findByRole('button', { name: TO_UNCONDITIONAL })
+    await screen.findByRole('radio', { name: L_ALWAYS })
     expect(Object.fromEntries(sentScript())).toEqual({ id: '13', call: '1' })
   })
 
-  it('条件つきの形では、その説明を示し、「引数によらず返す形にする」を文言の外に出す', async () => {
+  it('形が2つなら、文言のすぐ下に「スクリプトの形」の組を出し、条件つきの形を初めから選ぶ', async () => {
     recordScript = () => json(200, COND)
     const user = userEvent.setup()
     await prepare(user)
+    expect(radios()).toEqual([L_COND, L_ALWAYS])
+    expect(radio(L_COND)).toBeChecked()
+    expect(radio(L_ALWAYS)).not.toBeChecked()
+    expect(group()!.tagName).toBe('FIELDSET')
+    expect(msgOf().nextElementSibling).toBe(group())
     expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${COND_TEXT}「登録」を押すと効きます。`)
-    expect(msgOf()).not.toContainElement(toUncond())
-    expect(toCond()).not.toBeInTheDocument()
+    expect(msgOf().querySelector('.notice')).toHaveClass('ok')
     expect(stubEditorText()).toBe(COND.script)
   })
 
-  it('スクリプトを入れたとき・切り替えたときは、「登録」と説明を見える位置へ寄せる。対象を選ぶだけなら動かさない', async () => {
+  it('書き足した形があれば、先頭に並べて初めから選び、そのスクリプトと説明を入れる(緑)', async () => {
+    recordScript = () => json(200, COMBINED)
+    const user = userEvent.setup()
+    await prepare(user, L_COMBINED)
+    expect(radios()).toEqual([L_COMBINED, L_COND, L_ALWAYS])
+    expect(radio(L_COMBINED)).toBeChecked()
+    expect(stubEditorText()).toBe(COMBINED.combined.script)
+    expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${COMBINED_TEXT}「登録」を押すと効きます。`)
+    expect(msgOf()).not.toHaveTextContent(REPLACE_TEXT)
+    expect(msgOf().querySelector('.notice')).toHaveClass('ok')
+  })
+
+  it('書き足した形に notes があれば、注意の文言になる', async () => {
+    recordScript = () => json(200, { ...COMBINED, combined: { script: '// c', notes: ['orders は含めていません'] } })
+    const user = userEvent.setup()
+    await prepare(user, L_COMBINED)
+    expect(msgOf()).toHaveTextContent(`注意があります。${COMBINED_TEXT}`)
+    expect(msgOf().querySelector('.notice')).toHaveClass('warn')
+  })
+
+  it('いつも返す形がなければ(書き足しと条件つきの2つ)、その2つだけ並べる', async () => {
+    recordScript = () => json(200, { ...COMBINED, unconditional: undefined })
+    const user = userEvent.setup()
+    await prepare(user, L_COMBINED)
+    expect(radios()).toEqual([L_COMBINED, L_COND])
+  })
+
+  it('形が1つだけなら、ラジオボタンの組を出さない', async () => {
+    recordScript = () => json(200, { ...SCRIPT_OK, conditional: false })
+    const user = userEvent.setup()
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+    await compare(user)
+    await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
+    await waitFor(() => expect(stubEditorText()).toBe(SCRIPT_OK.script))
+    await settle()
+    expect(group()).toBeNull()
+    expect(screen.queryByRole('radio', { name: L_ALWAYS })).toBeNull()
+  })
+
+  it('スクリプトを入れたとき・選び直したときは、「登録」と説明とラジオボタンを見える位置へ寄せる。対象を選ぶだけなら動かさない', async () => {
     recordScript = () => json(200, COND)
     const user = userEvent.setup()
     await prepare(user)
@@ -1646,8 +1743,8 @@ describe('記録のタブ: スクリプトの形(引数の条件)', () => {
     await waitFor(() => expect(op()).toHaveLength(1))
     expect(op()[0]).toContainElement(screen.getByRole('button', { name: '登録' }))
     expect(op()[0]).toContainElement(msgOf())
-    expect(op()[0]).toContainElement(toUncond())
-    await user.click(toUncond()!)
+    expect(op()[0]).toContainElement(group())
+    await user.click(radio(L_ALWAYS)!)
     await waitFor(() => expect(op()).toHaveLength(2))
     await user.click(screen.getByRole('tab', { name: '記録' }))
     await user.click(candidate().getByRole('button', { name: /^スタブを用意/ }))
@@ -1663,60 +1760,108 @@ describe('記録のタブ: スクリプトの形(引数の条件)', () => {
     expect(msgOf().querySelector('.notice')).toHaveClass('warn')
   })
 
-  it('切り替えるとエディタと文言が替わり、フォーカスはボタンに残り、往復できる。登録はしない', async () => {
-    recordScript = () => json(200, COND)
+  it('選ぶとエディタと文言と色が替わり、フォーカスは選んだラジオボタンに残り、往復できる。登録はしない', async () => {
+    recordScript = () => json(200, COMBINED)
     const user = userEvent.setup()
-    await prepare(user)
-    const b = toUncond()!
-    await user.click(b)
-    await waitFor(() => expect(stubEditorText()).toBe(COND.unconditional.script))
-    expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${ALWAYS_TEXT}`)
+    await prepare(user, L_COMBINED)
+    await user.click(radio(L_ALWAYS)!)
+    await waitFor(() => expect(stubEditorText()).toBe(COMBINED.unconditional.script))
+    expect(radio(L_ALWAYS)).toBeChecked()
+    expect(radio(L_ALWAYS)).toHaveFocus()
+    expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${ALWAYS_TEXT}${REPLACE_TEXT}`)
     expect(msgOf()).not.toHaveTextContent('ほかの引数')
     expect(msgOf().querySelector('.notice')).toHaveClass('warn') // ほかの処理に影響するので、注意の色にする
-    const back = await screen.findByRole('button', { name: TO_CONDITIONAL })
-    expect(back).toHaveFocus()
-    expect(toUncond()).not.toBeInTheDocument()
-    await user.click(back)
-    await waitFor(() => expect(stubEditorText()).toBe(COND.script))
-    expect(msgOf()).toHaveTextContent(COND_TEXT)
+    await user.click(radio(L_COND)!)
+    await waitFor(() => expect(stubEditorText()).toBe(COMBINED.script))
+    expect(msgOf()).toHaveTextContent(`${COND_TEXT}${REPLACE_TEXT}`)
+    expect(msgOf().querySelector('.notice')).toHaveClass('warn') // 登録済みなので、置き換わる
+    expect(radio(L_COND)).toHaveFocus()
+    await user.click(radio(L_COMBINED)!)
+    await waitFor(() => expect(stubEditorText()).toBe(COMBINED.combined.script))
+    expect(msgOf()).toHaveTextContent(COMBINED_TEXT)
     expect(msgOf().querySelector('.notice')).toHaveClass('ok')
-    expect(await screen.findByRole('button', { name: TO_UNCONDITIONAL })).toHaveFocus()
+    expect(radio(L_COMBINED)).toHaveFocus()
     await settle()
     expect(count('PUT', '/stub')).toBe(0)
   })
 
-  it('引数によらず返す形に notes があれば、注意の文言に替わる', async () => {
+  it('矢印キーでも選べる', async () => {
+    recordScript = () => json(200, COND)
+    const user = userEvent.setup()
+    await prepare(user)
+    radio(L_COND)!.focus()
+    await user.keyboard('{ArrowDown}')
+    await waitFor(() => expect(stubEditorText()).toBe(COND.unconditional.script))
+    expect(radio(L_ALWAYS)).toBeChecked()
+    expect(radio(L_ALWAYS)).toHaveFocus()
+    await user.keyboard('{ArrowUp}')
+    await waitFor(() => expect(stubEditorText()).toBe(COND.script))
+    expect(radio(L_COND)).toBeChecked()
+  })
+
+  it('いつも返す形に notes があれば、注意の文言に替わる', async () => {
     recordScript = () => json(200, { ...COND, unconditional: { script: '// u', notes: ['orders は含めていません'] } })
     const user = userEvent.setup()
     await prepare(user)
-    await user.click(toUncond()!)
+    await user.click(radio(L_ALWAYS)!)
     await waitFor(() => expect(msgOf()).toHaveTextContent(`注意があります。${ALWAYS_TEXT}`))
     expect(msgOf().querySelector('.notice')).toHaveClass('warn')
-    await user.click(await screen.findByRole('button', { name: TO_CONDITIONAL }))
+    await user.click(radio(L_COND)!)
     await waitFor(() => expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${COND_TEXT}`))
   })
 
-  it('エディタを直したら、ボタンを出さない。直した内容を元に戻せば、また出る', async () => {
+  it('registered が true なら、条件つきの形にも「置き換わる」と加え、注意の色にする', async () => {
+    recordScript = () => json(200, { ...COND, registered: true })
+    const user = userEvent.setup()
+    await prepare(user)
+    expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${COND_TEXT}${REPLACE_TEXT}「登録」を押すと効きます。`)
+    expect(msgOf().querySelector('.notice')).toHaveClass('warn')
+    await user.click(radio(L_ALWAYS)!)
+    await waitFor(() => expect(msgOf()).toHaveTextContent(`${ALWAYS_TEXT}${REPLACE_TEXT}`))
+  })
+
+  it('registered が false なら、置き換わるとは加えない', async () => {
+    recordScript = () => json(200, { ...COND, registered: false })
+    const user = userEvent.setup()
+    await prepare(user)
+    expect(msgOf()).not.toHaveTextContent(REPLACE_TEXT)
+    expect(msgOf().querySelector('.notice')).toHaveClass('ok')
+  })
+
+  it('registered が true で形が1つ(いつも返す)でも、置き換わると示す', async () => {
+    recordScript = () => json(200, { ...SCRIPT_OK, conditional: false, registered: true })
+    const user = userEvent.setup()
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+    await compare(user)
+    await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
+    await waitFor(() => expect(msgOf()).toHaveTextContent(`${ALWAYS_TEXT}${REPLACE_TEXT}`))
+    expect(msgOf().querySelector('.notice')).toHaveClass('warn')
+    expect(group()).toBeNull()
+  })
+
+  it('エディタを直したら、ラジオボタンを出さない。直した内容を元に戻せば、また出る', async () => {
     recordScript = () => json(200, COND)
     const user = userEvent.setup()
     await prepare(user)
     await typeInStub(user, 'x')
-    await waitFor(() => expect(toUncond()).not.toBeInTheDocument())
+    await waitFor(() => expect(group()).toBeNull())
     await user.keyboard('{Backspace}')
-    expect(await screen.findByRole('button', { name: TO_UNCONDITIONAL })).toBeInTheDocument()
+    expect(await screen.findByRole('radio', { name: L_ALWAYS })).toBeInTheDocument()
   })
 
-  it('切り替えた形を直したときも、ボタンを出さない', async () => {
+  it('選び直した形を直したときも、ラジオボタンを出さない', async () => {
     recordScript = () => json(200, COND)
     const user = userEvent.setup()
     await prepare(user)
-    await user.click(toUncond()!)
-    await screen.findByRole('button', { name: TO_CONDITIONAL })
+    await user.click(radio(L_ALWAYS)!)
+    await waitFor(() => expect(stubEditorText()).toBe(COND.unconditional.script))
     await typeInStub(user, 'x')
-    await waitFor(() => expect(toCond()).not.toBeInTheDocument())
+    await waitFor(() => expect(group()).toBeNull())
   })
 
-  it('引数のあるメソッドで条件のない形なら、「いつも返す」と示し、ボタンは出さない', async () => {
+  it('引数のあるメソッドで条件のない形なら、「いつも返す」と示し、ラジオボタンは出さない', async () => {
     recordScript = () => json(200, { ...SCRIPT_OK, conditional: false })
     const user = userEvent.setup()
     render(<App />)
@@ -1726,8 +1871,8 @@ describe('記録のタブ: スクリプトの形(引数の条件)', () => {
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
     await waitFor(() => expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${ALWAYS_TEXT}「登録」を押すと効きます。`))
     expect(msgOf().querySelector('.notice')).toHaveClass('warn')
-    expect(toUncond()).not.toBeInTheDocument()
-    expect(toCond()).not.toBeInTheDocument()
+    expect(group()).toBeNull()
+    expect(msgOf()).not.toHaveTextContent(REPLACE_TEXT)
   })
 
   it('引数のないメソッドと、conditional のない古い応答では、形の説明を加えない', async () => {
@@ -1741,46 +1886,60 @@ describe('記録のタブ: スクリプトの形(引数の条件)', () => {
     await waitFor(() => expect(msgOf()).toHaveTextContent('確かめたスクリプトを入れました。「登録」を押すと効きます。'))
     expect(msgOf()).not.toHaveTextContent('引数')
     expect(msgOf().querySelector('.notice')).toHaveClass('ok')
+    expect(group()).toBeNull()
   })
 
-  it('対象が替わると、ボタンは消える', async () => {
+  it('registered のない古い応答では、今までどおり(何も加えず、色も変えない)', async () => {
+    recordScript = () => json(200, SCRIPT_OK)
+    const user = userEvent.setup()
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+    await compare(user)
+    await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
+    await waitFor(() => expect(msgOf()).toHaveTextContent('確かめたスクリプトを入れました。「登録」を押すと効きます。'))
+    expect(msgOf()).not.toHaveTextContent('置き換わります')
+    expect(msgOf().querySelector('.notice')).toHaveClass('ok')
+  })
+
+  it('対象が替わると、ラジオボタンは消える', async () => {
     recordScript = () => json(200, COND)
     const user = userEvent.setup()
     await prepare(user)
-    // 別の対象のスタブを用意する(前の対象の形のボタンは、新しい対象には出さない)。
+    // 別の対象のスタブを用意する(前の対象の形の選択は、新しい対象には出さない)。
     await user.click(screen.getByRole('tab', { name: '記録' }))
     await user.click(await inRec().findByRole('button', { name: /^内容: #13/ }))
     const view = () => within(inRec().getByRole('region', { name: '記録の内容' }))
     await user.click(await view().findByRole('button', { name: /^スタブを用意: CustomerService#/ }))
     await waitFor(() => expect(screen.getByLabelText('クラス')).toHaveValue(SVC))
-    expect(toUncond()).not.toBeInTheDocument()
+    expect(group()).toBeNull()
     await user.click(screen.getByRole('tab', { name: '記録' }))
     await user.click(await view().findByRole('button', { name: /^スタブを用意: CustomerRepository#/ }))
     await waitFor(() => expect(screen.getByLabelText('クラス')).toHaveValue(REPO))
-    expect(toUncond()).not.toBeInTheDocument()
+    expect(group()).toBeNull()
   })
 
-  it('登録すると、ボタンは消える', async () => {
+  it('登録すると、ラジオボタンは消える', async () => {
     recordScript = () => json(200, COND)
     const user = userEvent.setup()
     await prepare(user)
     await waitFor(() => expect(screen.getByRole('button', { name: '登録' })).toHaveAttribute('aria-disabled', 'false'))
     await user.click(screen.getByRole('button', { name: '登録' }))
     expect(await screen.findByText('登録しました。')).toBeInTheDocument()
-    expect(toUncond()).not.toBeInTheDocument()
+    expect(group()).toBeNull()
   })
 
-  it('一覧から別のスタブを選ぶと、ボタンは消える', async () => {
+  it('一覧から別のスタブを選ぶと、ラジオボタンは消える', async () => {
     recordScript = () => json(200, COND)
     stubList = [{ className: SVC, method: REGISTER, script: '1' }]
     const user = userEvent.setup()
     await prepare(user)
     await user.click(await within(screen.getByRole('region', { name: 'スタブ一覧' })).findByTitle(`${SVC}#${REGISTER}`))
     await waitFor(() => expect(stubEditorText()).toBe('1'))
-    expect(toUncond()).not.toBeInTheDocument()
+    expect(group()).toBeNull()
   })
 
-  it('記録の内容から別のスクリプトを入れると、ボタンは新しい形のものになる', async () => {
+  it('記録の内容から別のスクリプトを入れると、ラジオボタンは新しい形のものになる', async () => {
     recordScript = () => json(200, COND)
     const user = userEvent.setup()
     await prepare(user)
@@ -1789,14 +1948,14 @@ describe('記録のタブ: スクリプトの形(引数の条件)', () => {
     await user.click(await inRec().findByRole('button', { name: /^内容: #13/ }))
     await user.click((await inRec().findAllByRole('button', { name: /^同じ結果のスタブを用意/ }))[1]!)
     await waitFor(() => expect(stubEditorText()).toBe(SCRIPT_OK.script))
-    expect(toUncond()).not.toBeInTheDocument()
+    expect(group()).toBeNull()
   })
 
-  it('スクリーンリーダー向けの通知(role=status)に、ボタンを含めない', async () => {
+  it('スクリーンリーダー向けの通知(role=status)に、ラジオボタンを含めない', async () => {
     recordScript = () => json(200, COND)
     const user = userEvent.setup()
     await prepare(user)
-    expect(toUncond()!.closest('[role="status"]')).toBeNull()
+    expect(radio(L_COND)!.closest('[role="status"]')).toBeNull()
   })
 
   it('比べるの案内は、同じ引数のときに結果を返すと説明する', async () => {

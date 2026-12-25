@@ -23,7 +23,8 @@ import { FailureView } from './components/FailureView'
 import { HistoryList } from './components/HistoryList'
 import { RecordingPanel } from './components/RecordingPanel'
 import { OpStatus } from './components/OpStatus'
-import type { OpMessage, ScriptAlt } from './components/OpStatus'
+import { ShapePicker } from './components/ShapePicker'
+import type { OpMessage, ScriptShape, ScriptShapeId } from './components/OpStatus'
 import { ResultView } from './components/ResultView'
 import type { ResultState } from './components/ResultView'
 import { StubList } from './components/StubList'
@@ -57,8 +58,8 @@ const keyOf = (className: string, method: string) => `${className}#${method}`
 // 登録状況と操作結果は、どの対象についてのものかを key で持つ。
 // 表示は現在の対象と key が一致するものだけにして、別の対象に前の結果が出ないようにする。
 interface KeyedReg { key: string; status: Registered }
-/** shown は、alt を出してよい間のエディタの内容(入れたスクリプトのまま)。 */
-interface KeyedMsg { key: string; msg: OpMessage; shown?: string; alt?: ScriptAlt }
+/** shown は、shapes を出してよい間のエディタの内容(選んでいる形のスクリプトのまま)。chosen は選んでいる形。 */
+interface KeyedMsg { key: string; msg: OpMessage; shown?: string; shapes?: ScriptShape[]; chosen?: ScriptShapeId }
 const NO_MSG: OpMessage = { kind: 'none' }
 
 export function App() {
@@ -101,28 +102,24 @@ export function App() {
   useEffect(() => {
     if (inserted > 0) reveal(stubOpEl.current)
   }, [inserted])
-  /** 入れたスクリプトの、もう一方の形に替える。 */
-  const switchScript = () => {
-    if (!stubAlt || stubMsg.shown === undefined) return
-    stubText.current = stubAlt.script
-    setStubDoc(replaced(stubAlt.script))
-    setStubMsg({
-      key: stubMsg.key,
-      msg: stubAlt.message,
-      shown: stubAlt.script,
-      alt: { script: stubMsg.shown, message: stubMsg.msg, unconditional: !stubAlt.unconditional },
-    })
+  /** 選んだ形のスクリプトと文言に替える。 */
+  const chooseShape = (id: ScriptShapeId) => {
+    const s = stubShapes?.find((x) => x.id === id)
+    if (!s) return
+    stubText.current = s.script
+    setStubDoc(replaced(s.script))
+    setStubMsg({ key: stubMsg.key, msg: s.message, shown: s.script, shapes: stubShapes, chosen: id })
     setInserted((n) => n + 1)
   }
-  // 別の対象になったら、形の切替えは戻っても出さない(エディタは前の対象のスクリプトのままなので、取り違えやすい)。
+  // 別の対象になったら、形の選択は戻っても出さない(エディタは前の対象のスクリプトのままなので、取り違えやすい)。
   useEffect(() => {
-    setStubMsg((p) => (p.alt && p.key !== targetKey ? { ...p, alt: undefined } : p))
+    setStubMsg((p) => (p.shapes && p.key !== targetKey ? { ...p, shapes: undefined } : p))
   }, [targetKey])
   const [listMsg, setListMsg] = useState<OpMessage>(NO_MSG)
 
   const registered: Registered | null = reg && reg.key === targetKey ? reg.status : null
   const shownStubMsg = stubMsg.key === targetKey ? stubMsg.msg : NO_MSG
-  const stubAlt = stubMsg.key === targetKey ? stubMsg.alt : undefined
+  const stubShapes = stubMsg.key === targetKey ? stubMsg.shapes : undefined
 
   const resultEl = useRef<HTMLDivElement>(null)
   const running = result.kind === 'running'
@@ -352,13 +349,13 @@ export function App() {
   }
 
   /** 記録のタブから、対象を選んでスタブのタブを開く。script があるときだけエディタを置き換える。 */
-  function prepareStub(className: string, m: string, script?: string, message?: OpMessage, alt?: ScriptAlt) {
+  function prepareStub(className: string, m: string, script?: string, message?: OpMessage, shapes?: ScriptShape[]) {
     target.applyTarget({ className, method: m, beanName: '' })
     if (script !== undefined) {
       replaceStub(script)
       setInserted((n) => n + 1)
     }
-    if (message) setStubMsg({ key: keyOf(className, m), msg: message, shown: script, alt })
+    if (message) setStubMsg({ key: keyOf(className, m), msg: message, shown: script, shapes, chosen: shapes?.[0]?.id })
     setTab('stub')
     // 押したボタンは隠れるので、キーボードの位置を見失わないようにする。
     document.getElementById('op-tab-stub')?.focus()
@@ -482,13 +479,9 @@ export function App() {
                   </Button>
                 </div>
                 <OpStatus message={shownStubMsg} />
-                {/* 人が直した内容を消さないよう、入れたスクリプトのままの間だけ出す。 */}
-                {shownStubMsg.kind !== 'none' && stubAlt && stubScript === stubMsg.shown && (
-                  <div className="actions bar">
-                    <Button className="small" onClick={switchScript}>
-                      {stubAlt.unconditional ? '引数によらず返す形にする' : '同じ引数のときだけ返す形にする'}
-                    </Button>
-                  </div>
+                {/* 人が直した内容を消さないよう、選んでいる形のスクリプトのままの間だけ出す。 */}
+                {shownStubMsg.kind !== 'none' && stubShapes && stubMsg.chosen && stubScript === stubMsg.shown && (
+                  <ShapePicker shapes={stubShapes} chosen={stubMsg.chosen} onChoose={chooseShape} />
                 )}
               </div>
               {SavePane}

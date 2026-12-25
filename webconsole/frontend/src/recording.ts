@@ -34,9 +34,12 @@ export function sameFirstCall(a: RecordSummary, b: RecordSummary): boolean {
   return JSON.stringify(a.firstCall) === JSON.stringify(b.firstCall)
 }
 
-/** 基準にする成功の優先順。値が小さいほど優先: 最初の呼出しが同じ、スタブが動いていない。 */
+/** スタブが結果を差し替えたか。古い対象アプリには replaced がないので、stubbed で代える。 */
+export const isReplaced = (x: { stubbed?: boolean; replaced?: boolean }): boolean => x.replaced ?? !!x.stubbed
+
+/** 基準にする成功の優先順。値が小さいほど優先: 最初の呼出しが同じ、スタブで差し替えていない。 */
 const baseRank = (target: RecordSummary, r: RecordSummary): number =>
-  (sameFirstCall(target, r) ? 0 : 2) + (r.stubbed ? 1 : 0)
+  (sameFirstCall(target, r) ? 0 : 2) + (isReplaced(r) ? 1 : 0)
 
 /** records[i] より古い、同じリクエストの成功のうち、基準にふさわしいもの。同順位なら新しいもの。records は新しい順。 */
 const previousSuccess = (records: RecordSummary[], i: number): RecordSummary | undefined => {
@@ -90,10 +93,10 @@ export function firstCallLabel(c: RecordFirstCall): string {
 }
 
 /** 選んだ組についての注意。基準と比較先の、片方でも最初の呼出しがなければ引数は見ない。 */
-export function pairWarnings(base: RecordSummary, target: RecordSummary): { argumentsDiffer: boolean; baseStubbed: boolean } {
+export function pairWarnings(base: RecordSummary, target: RecordSummary): { argumentsDiffer: boolean; baseReplaced: boolean } {
   return {
     argumentsDiffer: !!base.firstCall && !!target.firstCall && !sameFirstCall(base, target),
-    baseStubbed: !!base.stubbed,
+    baseReplaced: isReplaced(base),
   }
 }
 
