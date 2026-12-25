@@ -238,7 +238,9 @@ class CallRecordingTest {
             assertThat(script.get("className").stringValue()).isEqualTo(PurchaseOrderRepository.class.getName());
             assertThat(script.get("method").stringValue()).isEqualTo("findByCustomerNameOrderById(java.lang.String)");
             assertThat(script.get("notes")).isEmpty();
-            assertThat(script.get("script").stringValue()).matches("(?s)// 記録 #\\d+ の .*\\n\\[]");
+            assertThat(script.get("script").stringValue())
+                    .matches("(?s)// 記録 #\\d+ の .*\\n  if \\(arg0 === \"bob\"\\) return \\[]\\n.*");
+            assertThat(script.at("/unconditional/script").stringValue()).matches("(?s)// 記録 #\\d+ の .*\\n\\[]");
 
             putStub(script, script.get("script").stringValue());
             for (int i = 0; i < 3; i++) {
@@ -259,9 +261,12 @@ class CallRecordingTest {
             assertThat(statistics.getPrepareStatementCount()).isZero();
             assertThat(script.get("notes").valueStream().map(JsonNode::stringValue))
                     .containsExactly("orders は含めていません(PersistentBag)");
-            assertThat(script.get("script").stringValue()).matches("(?s)// 記録 #\\d+ の findByName\\(String\\) と同じ結果にする\\n"
-                    + "// 注意: orders は含めていません\\(PersistentBag\\)\\n"
-                    + "\\(\\{id: \\d+, name: \"alice\", since: \"2026-01-02\"}\\)");
+            String comments = "// 記録 #\\d+ の findByName\\(String\\) と同じ結果にする\\n"
+                    + "// 注意: orders は含めていません\\(PersistentBag\\)\\n";
+            String customer = "\\{id: \\d+, name: \"alice\", since: \"2026-01-02\"}";
+            assertThat(script.get("script").stringValue()).matches(comments + "const recorded = \\(\\) => \\{\\n"
+                    + "  if \\(arg0 === \"alice\"\\) return " + customer + "\\n  return proceed\\(\\) .*\\n}\\nrecorded\\(\\)");
+            assertThat(script.at("/unconditional/script").stringValue()).matches(comments + "\\(" + customer + "\\)");
 
             putStub(script, script.get("script").stringValue());
             assertThat(user.send("POST", "/api/customers/alice/orders", "[]").status()).isEqualTo(200);
@@ -270,14 +275,16 @@ class CallRecordingTest {
         @Test
         void 例外の記録から作ったスクリプトは初めての名前でも同じ型の例外になる() {
             JsonNode comparison = compareTwice("/api/customers/bob/jdbc", null);
-            JsonNode script = recordScript(records(2).getFirst(), comparison.at("/differences/0/target"));
+            JsonNode target = recordScript(records(2).getFirst(), comparison.at("/differences/0/target"));
+            // 記録にない名前にも効くよう、引数によらず返す形を使う。
+            JsonNode script = target.get("unconditional");
             assertThat(script.get("notes").valueStream().map(JsonNode::stringValue)).containsExactly(
                     "例外の cause の型が違います(JdbcSQLIntegrityConstraintViolationException → null)");
             assertThat(script.get("script").stringValue()).matches("(?s)// 記録 #\\d+ の insert\\(String,LocalDate\\) と同じ結果にする\\n"
                     + "// 注意: [^\\n]*\\n"
                     + "throw new \\(Java\\.type\\(\"org\\.springframework\\.dao\\.DuplicateKeyException\"\\)\\)\\(\".*\"\\)");
 
-            putStub(script, script.get("script").stringValue());
+            putStub(target, script.get("script").stringValue());
             assertThat(user.send("POST", "/api/customers/newname/jdbc", null).status()).isEqualTo(500);
             JsonNode exception = records(3).getFirst().get("exception");
             assertThat(exception.get("type").stringValue()).isEqualTo(DuplicateKeyException.class.getName());

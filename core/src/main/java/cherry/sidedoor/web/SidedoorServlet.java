@@ -274,11 +274,23 @@ public class SidedoorServlet extends HttpServlet {
 
     private Object writeScript(HttpServletRequest request) {
         RequestRecord record = record(requiredId(request, "id"));
-        long index = requiredId(request, "call");
-        CallRecord call = record.calls().stream().filter(each -> each.index() == index).findFirst()
-                .orElseThrow(() -> new SidedoorException(ErrorCode.RECORD_NOT_FOUND,
-                        "記録 %d に呼出しがありません: %d".formatted(record.id(), index)));
-        return scriptGenerator.generate(record, call);
+        CallRecord call = call(record, requiredId(request, "call"));
+        return scriptGenerator.generate(record, call, counterpart(request, call));
+    }
+
+    /** 比べた相手の呼出し。指定がなければ null。 */
+    private @Nullable CallRecord counterpart(HttpServletRequest request, CallRecord call) {
+        if (request.getParameter("target") == null && request.getParameter("targetCall") == null) {
+            return null;
+        }
+        long target = requiredId(request, "target");
+        long targetCall = requiredId(request, "targetCall");
+        CallRecord counterpart = call(record(target), targetCall);
+        if (!counterpart.target().equals(call.target())) {
+            throw new SidedoorException(ErrorCode.INVALID_REQUEST,
+                    "target と targetCall には、同じメソッドの呼出しを指定してください");
+        }
+        return counterpart;
     }
 
     private Object compareRecords(HttpServletRequest request) {
@@ -293,6 +305,12 @@ public class SidedoorServlet extends HttpServlet {
             throw new SidedoorException(ErrorCode.RECORD_NOT_FOUND, "記録がありません: " + id);
         }
         return record;
+    }
+
+    private static CallRecord call(RequestRecord record, long index) {
+        return record.calls().stream().filter(call -> call.index() == index).findFirst()
+                .orElseThrow(() -> new SidedoorException(ErrorCode.RECORD_NOT_FOUND,
+                        "記録 %d に呼出しがありません: %d".formatted(record.id(), index)));
     }
 
     private static long requiredId(HttpServletRequest request, String name) {
