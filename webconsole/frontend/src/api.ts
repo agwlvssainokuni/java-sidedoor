@@ -18,6 +18,7 @@ import type {
   ApiError,
   ApiResult,
   BeanInfo,
+  CallRef,
   Comparison,
   InvokeResponse,
   MethodInfo,
@@ -177,6 +178,12 @@ export function fetchComparison(base: number, target: number, signal?: AbortSign
   return request<Comparison>('/comparison' + query({ base: String(base), target: String(target) }), { signal })
 }
 
-export function fetchRecordScript(id: number, call: number, signal?: AbortSignal) {
-  return request<RecordScript>('/record-script' + query({ id: String(id), call: String(call) }), { signal })
+/** target は、比べた相手の記録とその中の呼出し。2つの呼出しで値の違う引数を、条件から外すために送る。 */
+export function fetchRecordScript(id: number, call: number, signal?: AbortSignal, target?: CallRef) {
+  const params: Record<string, string> = { id: String(id), call: String(call) }
+  if (target) {
+    params.target = String(target.id)
+    params.targetCall = String(target.call)
+  }
+  return request<RecordScript>('/record-script' + query(params), { signal })
 }

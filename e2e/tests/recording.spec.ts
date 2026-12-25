@@ -107,8 +107,15 @@ test.describe('呼出しの記録と比較', () => {
       .getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
     await expect(page.getByRole('tab', { name: 'スタブ' })).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByLabel('メソッド')).toHaveValue(STUBBED1)
-    await expect(page.getByRole('textbox', { name: '戻り値のスクリプト' }))
-      .toHaveText(/^\/\/ 記録 #\d+ の toBeStubbed1\(Integer,Integer\) と同じ結果にする\s*7$/)
+    const editor = page.getByRole('textbox', { name: '戻り値のスクリプト' })
+    const title = /^\/\/ 記録 #\d+ の toBeStubbed1\(Integer,Integer\) と同じ結果にする/
+    await expect(editor).toHaveText(title)
+    await expect(editor).toContainText('if (arg0 === 3 && arg1 === 4) return 7')
+    await expect(editor).toContainText('return proceed()')
+    await page.getByRole('button', { name: '引数によらず返す形にする' }).click()
+    await expect(editor).toHaveText(new RegExp(`${title.source}\\s*7$`))
+    await page.getByRole('button', { name: '同じ引数のときだけ返す形にする' }).click()
+    await expect(editor).toContainText('if (arg0 === 3 && arg1 === 4) return 7')
     await expect(page.getByText('記録と同じ結果になることを確かめたスクリプトを入れました。')).toBeVisible()
     expect((await stack.demoFetch(STUBBED1_URL)).status).toBe(500)
 
@@ -117,6 +124,8 @@ test.describe('呼出しの記録と比較', () => {
     const again = await stack.demoFetch(STUBBED1_URL)
     expect(again.status).toBe(200)
     expect(await again.text()).toBe(first)
+    // 記録にない引数では、元の処理を行う。
+    expect(await (await stack.demoFetch('/api/sample/stubbed1/int?p1=10&p2=20')).text()).toBe('30')
   })
 
   test('ノートパソコンの高さの画面でも、記録がたまっていても、比べた結果がすぐ見える', async ({ page }) => {

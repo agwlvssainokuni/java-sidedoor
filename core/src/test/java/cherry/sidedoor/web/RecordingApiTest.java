@@ -158,13 +158,43 @@ class RecordingApiTest {
         long id = recorded("/items/1").get("id").longValue();
         Response response = client.get("/record-script?id=" + id + "&call=1");
         assertThat(response.status()).as(response.body()).isEqualTo(200);
+        String title = "// 記録 #" + id + " の find(int) と同じ結果にする\\n";
         assertThat(response.body()).isEqualTo("{\"className\":\"" + ITEMS + "\",\"method\":\"find(int)\","
-                + "\"script\":\"// 記録 #" + id + " の find(int) と同じ結果にする\\n\\\"item1\\\"\",\"notes\":[]}");
+                + "\"script\":\"" + title + "const recorded = () => {\\n  if (arg0 === 1) return \\\"item1\\\"\\n"
+                + "  return proceed()  // 記録にない引数では、元の処理を行う\\n}\\nrecorded()\",\"notes\":[],"
+                + "\"conditional\":true,\"unconditional\":{\"script\":\"" + title + "\\\"item1\\\"\",\"notes\":[]}}");
         assertThat(client.get("/stubs").body()).isEqualTo("{\"stubs\":[]}");
 
         assertError(client.get("/record-script?id=" + id + "&call=2"), 404, "RECORD_NOT_FOUND");
         assertError(client.get("/record-script?id=" + (id + 1) + "&call=0"), 404, "RECORD_NOT_FOUND");
         assertError(client.get("/record-script?id=" + id), 400, "INVALID_REQUEST");
+    }
+
+    @Test
+    void 比べた相手と値の違う引数はスクリプトの条件に含めない() {
+        long target = recorded("/items/2").get("id").longValue();
+        app.get("/items/1");
+        long id = records(2).getFirst().get("id").longValue();
+        Response response = client.get("/record-script?id=" + id + "&call=1&target=" + target + "&targetCall=1");
+        assertThat(response.status()).as(response.body()).isEqualTo(200);
+        assertThat(response.body()).isEqualTo("{\"className\":\"" + ITEMS + "\",\"method\":\"find(int)\","
+                + "\"script\":\"// 記録 #" + id + " の find(int) と同じ結果にする\\n"
+                + "// arg0 は、比べた呼出しと値が違うので、条件に含めていません\\n"
+                + "// 条件にできる引数がないので、引数によらず、いつもこの結果を返します\\n\\\"item1\\\"\","
+                + "\"notes\":[],\"conditional\":false}");
+        assertThat(client.get("/record-script?id=" + id + "&call=1&target=" + id + "&targetCall=1").json()
+                .get("conditional").booleanValue()).isTrue();
+
+        String script = "/record-script?id=" + id + "&call=1";
+        for (String query : List.of("&target=" + target, "&targetCall=1", "&target=&targetCall=1",
+                "&target=" + target + "&targetCall=x", "&target=1.5&targetCall=1")) {
+            assertError(client.get(script + query), 400, "INVALID_REQUEST");
+        }
+        Response other = client.get(script + "&target=" + target + "&targetCall=0");
+        assertError(other, 400, "INVALID_REQUEST");
+        assertThat(other.text("/message")).contains("同じメソッドの呼出し");
+        assertError(client.get(script + "&target=" + target + "&targetCall=2"), 404, "RECORD_NOT_FOUND");
+        assertError(client.get(script + "&target=" + (id + 1) + "&targetCall=1"), 404, "RECORD_NOT_FOUND");
     }
 
     @Test

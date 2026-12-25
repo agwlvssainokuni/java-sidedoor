@@ -21,7 +21,7 @@ import { AUTO_REFRESH_MS, isUnsupported, selectPair, suggestPair } from './recor
 import type { PairIds } from './recording'
 import { sameJson } from './sameJson'
 import { useVisible } from './useVisible'
-import type { Comparison, Failure, RecordDetail, RecordScript, RecordSummary } from './types'
+import type { CallRef, Comparison, Failure, RecordDetail, RecordScript, RecordSummary } from './types'
 
 export type RecordingStatus =
   | { kind: 'idle' } // 記録のタブをまだ開いていない
@@ -319,12 +319,12 @@ export function useRecording(active: boolean) {
   }
 
   /** 記録した呼出しと同じ結果になるスクリプトを作る。成功したら onDone に渡す。同時には1つだけ。 */
-  const makeScript = async (key: string, id: number, call: number, onDone: (s: RecordScript) => void) => {
+  const makeScript = async (key: string, id: number, call: number, target: CallRef | undefined, onDone: (s: RecordScript) => void) => {
     if (scriptCtl.current) return
     const c = new AbortController()
     scriptCtl.current = c
     setScript({ kind: 'loading', key })
-    const r = await api.fetchRecordScript(id, call, c.signal)
+    const r = await api.fetchRecordScript(id, call, c.signal, target)
     if (c.signal.aborted) return
     scriptCtl.current = null
     if (r.ok) {

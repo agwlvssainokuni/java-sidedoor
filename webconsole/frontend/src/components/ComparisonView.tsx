@@ -46,6 +46,7 @@ function DiffBody({
   onPrepare,
   script,
   baseId,
+  targetId,
   scriptKey,
   primary,
 }: {
@@ -53,10 +54,14 @@ function DiffBody({
   onPrepare: Props['onPrepare']
   script: ScriptOps
   baseId: number
+  targetId: number
   scriptKey: string
   primary?: boolean
 }) {
   const base = ALIGNABLE.has(diff.kind) ? diff.base : undefined
+  // 同じメソッドの呼出しのときだけ、相手の引数と比べて、値の違う引数を条件から外せる。
+  const t = diff.target
+  const sameMethod = base && t && base.method !== undefined && t.method === base.method && t.className === base.className
   return (
     <>
       <div className="diff-sides">
@@ -70,6 +75,7 @@ function DiffBody({
             scriptKey={scriptKey}
             id={baseId}
             call={base.index}
+            target={sameMethod ? { id: targetId, call: t.index } : undefined}
             label="基準と同じ結果のスタブを用意"
             name={shortName(base.className, base.method ?? '')}
             primary={primary}
@@ -106,6 +112,7 @@ export function ComparisonView({ comparison, script, onPrepare, onPrepareRollbac
         onPrepare={onPrepare}
         script={script}
         baseId={comparison.base}
+        targetId={comparison.target}
         scriptKey="candidate"
         primary={!outsideCalls}
       />
@@ -115,7 +122,7 @@ export function ComparisonView({ comparison, script, onPrepare, onPrepareRollbac
           : '最も見込みのある違いです。原因と断定するものではありません。'}
       </p>
       <p className="hint">
-        「基準と同じ結果のスタブを用意」は、基準の結果を返すスクリプトを作ります。「スタブを用意」は、対象を選ぶだけで、スクリプトは変えません。
+        「基準と同じ結果のスタブを用意」は、基準と同じ引数のときに、基準の結果を返すスクリプトを作ります。「スタブを用意」は、対象を選ぶだけで、スクリプトは変えません。
       </p>
     </section>
   )
@@ -173,7 +180,7 @@ export function ComparisonView({ comparison, script, onPrepare, onPrepareRollbac
                 <DiffTitle diff={d} />
                 {i === suggested && <span className="badge ok">候補</span>}
               </div>
-              <DiffBody diff={d} onPrepare={onPrepare} script={script} baseId={comparison.base} scriptKey={`diff-${i}`} />
+              <DiffBody diff={d} onPrepare={onPrepare} script={script} baseId={comparison.base} targetId={comparison.target} scriptKey={`diff-${i}`} />
             </li>
           ))}
         </ol>

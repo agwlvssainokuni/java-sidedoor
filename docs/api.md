@@ -241,12 +241,18 @@
 | `VALUE` | 戻り値の要約が違う(採番や時刻のように、原因ではない違いも含む) |
 | `CALL` | 呼び出したメソッドが違う。ここから後は比べない。片方の呼出しが先に終わっていれば、その側を省略する |
 
-`GET /record-script?id=&call=`: 記録(`id`)の中の呼出し(`calls` の `index`)と同じ結果になる、スタブのスクリプトを作る。登録はしない。対象アプリのクラスのオブジェクトを試しに組み立てて、記録と同じになるかを確かめる。
+`GET /record-script?id=&call=[&target=&targetCall=]`: 記録(`id`)の中の呼出し(`calls` の `index`)と同じ結果になる、スタブのスクリプトを作る。登録はしない。対象アプリのクラスのオブジェクトを試しに組み立てて、記録と同じになるかを確かめる。
+
+できるだけ、記録と同じ引数のときだけその結果を返し、ほかの引数では元の処理を行う形にする。`target` と `targetCall` には、比べた相手の記録と、その中の対応する呼出しを指定する。2つの呼出しで値の違う引数(日時など)は、次の呼出しでも変わると考えられるので、条件に含めない。指定するなら両方とし、同じメソッドの呼出しでなければ `INVALID_REQUEST`。
 
 ```json
 { "className": "a.b.CustomerRepository", "method": "findByName(java.lang.String)",
-  "script": "// 記録 #12 の findByName(String) と同じ結果にする\n// 注意: orders は含めていません(PersistentBag)\n({id: 1, name: \"bob\"})",
-  "notes": [ "orders は含めていません(PersistentBag)" ] }
+  "script": "// 記録 #12 の findByName(String) と同じ結果にする\n// 注意: orders は含めていません(PersistentBag)\nconst recorded = () => {\n  if (arg0 === \"bob\") return {id: 1, name: \"bob\"}\n  return proceed()  // 記録にない引数では、元の処理を行う\n}\nrecorded()",
+  "notes": [ "orders は含めていません(PersistentBag)" ],
+  "conditional": true,
+  "unconditional": {
+    "script": "// 記録 #12 の findByName(String) と同じ結果にする\n// 注意: orders は含めていません(PersistentBag)\n({id: 1, name: \"bob\"})",
+    "notes": [ "orders は含めていません(PersistentBag)" ] } }
 ```
 
 | 項目 | 内容 |
@@ -254,6 +260,8 @@
 | `className`、`method` | スタブを登録する対象。呼出しの `className`、`method` と同じ |
 | `script` | そのまま登録できるスクリプト。`notes` と同じ内容を、先頭のコメントに含む |
 | `notes` | 記録と同じにならない点と、そのままでは使えない理由。空なら、同じ結果になることを確かめてある |
+| `conditional` | `script` が、記録と同じ引数のときだけ結果を返す形なら `true`。引数によらず、いつも返す形なら `false`(引数がない、条件にできる引数がない、結果がすべて同じで引数の組が50を超える、のどれかのとき) |
+| `unconditional` | 引数によらず、いつも結果を返す形の `script` と `notes`。`conditional` が `true` のときだけ付く |
 
 比べるのは、戻り値か、投げた例外(型、メッセージ、原因の型、独自の項目)である。メソッドが引数のオブジェクトを書き換えることなど、ほかの作用は含まない。
 

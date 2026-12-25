@@ -15,6 +15,7 @@
  */
 
 import { isUnsupported } from '../recording'
+import type { CallRef } from '../types'
 import type { ScriptState } from '../useRecording'
 import { Button } from './Button'
 import { FailureView } from './FailureView'
@@ -23,7 +24,7 @@ import { FailureView } from './FailureView'
 export interface ScriptOps {
   state: ScriptState
   /** key は押したボタンを区別する。id は記録、call は呼出しの index。 */
-  run: (key: string, id: number, call: number) => void
+  run: (key: string, id: number, call: number, target?: CallRef) => void
 }
 
 interface Props {
@@ -31,6 +32,8 @@ interface Props {
   scriptKey: string
   id: number
   call: number
+  /** 比べた相手の呼出し。引数の違いを条件から外すために送る。 */
+  target?: CallRef
   label: string
   /** aria-label の <クラスの単純名>#<メソッド> の部分 */
   name: string
@@ -38,14 +41,14 @@ interface Props {
 }
 
 /** 「同じ結果のスタブを用意」。読込み中は押せず、進行と失敗は、押したボタンの近くに示す。 */
-export function ScriptButton({ ops, scriptKey, id, call, label, name, primary }: Props) {
+export function ScriptButton({ ops, scriptKey, id, call, target, label, name, primary }: Props) {
   const { state } = ops
   const mine = state.kind !== 'idle' && state.key === scriptKey
   return (
     <>
       <Button
         className={primary ? 'small primary' : 'small'}
-        onClick={() => ops.run(scriptKey, id, call)}
+        onClick={() => ops.run(scriptKey, id, call, target)}
         disabled={state.kind === 'loading'}
         aria-label={`${label}: ${name}`}
       >

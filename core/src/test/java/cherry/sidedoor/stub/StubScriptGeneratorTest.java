@@ -61,6 +61,7 @@ import java.util.stream.Stream;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -78,11 +79,13 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 
 import cherry.sidedoor.ErrorCode;
 import cherry.sidedoor.SidedoorException;
+import cherry.sidedoor.record.CallRecord;
 import cherry.sidedoor.record.CallRecorder;
 import cherry.sidedoor.record.CallRecording;
 import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.record.RequestRecording;
+import cherry.sidedoor.record.ValueSnapshot.Omitted;
 import cherry.sidedoor.resolve.ClassResolver;
 import cherry.sidedoor.resolve.MethodNotation;
 import cherry.sidedoor.script.ScriptEvaluator;
@@ -229,6 +232,24 @@ public class StubScriptGeneratorTest {
         }
 
         Fragile(String name, boolean unchecked) {
+            this.name = name;
+        }
+
+        public String getName() {
+            return name;
+        }
+    }
+
+    /** 組み立てた回数を数える。 */
+    public static class Counted {
+
+        static int count;
+
+        private final String name;
+
+        @JsonCreator
+        public Counted(@JsonProperty("name") String name) {
+            count++;
             this.name = name;
         }
 
@@ -433,6 +454,12 @@ public class StubScriptGeneratorTest {
         String lookup(@Nullable Object key, String other) { return "元の処理: " + key; }
 
         String lookupLong(long key) { return "元の処理: " + key; }
+
+        String describe(Object value) { return "元の処理: " + value; }
+
+        void accept(String key) { throw new IllegalStateException("元の処理: " + key); }
+
+        Counted counted(String key) { return original(); }
     }
 
     @Aspect
@@ -495,12 +522,33 @@ public class StubScriptGeneratorTest {
 
     /** ここまでに記録した呼出しの1つから、スクリプトを作って登録する。 */
     private StubScript generate(int call) {
-        recorder.finish(recording, 200);
-        RequestRecord record = recorder.records().getFirst();
-        StubScript script = generator.generate(record, record.calls().get(call));
+        return generate(call, null);
+    }
+
+    private StubScript generate(int call, @Nullable CallRecord counterpart) {
+        RequestRecord record = finish();
+        StubScript script = generator.generate(record, record.calls().get(call), counterpart);
         registry.register(script.className(), script.method(), script.script());
-        recording = recorder.start("GET /");
         return script;
+    }
+
+    /** ここまでの記録を終え、次の記録を始める。 */
+    private RequestRecord finish() {
+        recorder.finish(recording, 200);
+        recording = recorder.start("GET /");
+        return recorder.records().getFirst();
+    }
+
+    /** 比べる相手の呼出しを、別のリクエストとして記録する。記録の途中では使わない。 */
+    private CallRecord counterpart(String name, @Nullable Object... arguments) {
+        start(name, arguments).returned("相手");
+        return finish().calls().getFirst();
+    }
+
+    private void registerUnconditional(StubScript script) {
+        assertThat(script.conditional()).isTrue();
+        assertThat(script.unconditional()).isNotNull();
+        registry.register(script.className(), script.method(), script.unconditional().script());
     }
 
     private StubScript generate(String method, @Nullable Object value) {
@@ -518,6 +566,12 @@ public class StubScriptGeneratorTest {
     private static String body(StubScript script) {
         return script.script().lines().filter(line -> !line.startsWith("//")).reduce((a, b) -> a + "\n" + b)
                 .orElseThrow();
+    }
+
+    /** 題と注意を除いた、ただのコメント。 */
+    private static List<String> comments(StubScript script) {
+        return script.script().lines().skip(1).filter(line -> line.startsWith("// ") && !line.startsWith("// 注意: "))
+                .toList();
     }
 
     private static Customer bob() {
@@ -781,11 +835,249 @@ public class StubScriptGeneratorTest {
         assertThat(Trap.sprung).isTrue();
     }
 
+    static Stream<Arguments> pairs() {
+        return Stream.of(
+                Arguments.of(1, 2),
+                Arguments.of(1L << 53, (1L << 53) + 1),
+                Arguments.of("a", "b"),
+                Arguments.of("", null),
+                Arguments.of("1", 1),
+                Arguments.of(new BigDecimal("1.50"), new BigDecimal("1.51")),
+                Arguments.of(LocalDate.of(2026, 1, 2), LocalDate.of(2026, 1, 3)),
+                Arguments.of(LocalDateTime.of(2026, 1, 2, 3, 4), LocalDateTime.of(2026, 1, 2, 3, 5)),
+                Arguments.of(new Date(1), new Date(2)),
+                Arguments.of(Status.ACTIVE, Status.CLOSED),
+                Arguments.of(null, "null"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("pairs")
+    void 記録と同じ引数のときだけ結果を返しほかの引数では元の処理を行う(@Nullable Object key, @Nullable Object other) {
+        start("lookup", key, "x").returned("記録");
+        StubScript script = generate(0);
+        assertThat(script.conditional()).isTrue();
+        assertThat(script.notes()).isEmpty();
+        assertThat(comments(script)).isEmpty();
+        assertThat(invoke("lookup", key, "x")).isEqualTo("記録");
+        assertThat(invoke("lookup", other, "x")).isEqualTo("元の処理: " + other);
+        assertThat(invoke("lookup", key, "y")).isEqualTo("元の処理: " + key);
+
+        registerUnconditional(script);
+        assertThat(invoke("lookup", other, "y")).isEqualTo("記録");
+    }
+
     @Test
-    void 何度呼ばれても結果が同じならいつもその結果を返す() {
+    void 引数によらずいつも返す形も添える() {
+        String name = "長い名前".repeat(10);
+        Customer customer = new Customer(1L, name, LocalDate.of(2026, 1, 2), Status.ACTIVE);
+        customer.getOrders().add(Stream.of(1));
+        start("find", "a").returned(Optional.of(customer));
+        StubScript script = generate(0);
+        String note = "orders は含めていません(Head)";
+        String title = "// 記録 #1 の find(String) と同じ結果にする\n// 注意: " + note + "\n";
+        assertThat(script.notes()).containsExactly(note);
+        assertThat(script.script()).isEqualTo(title + """
+                const recorded = () => {
+                  if (arg0 === "a") return {
+                    id: 1,
+                    name: "%s",
+                    since: "2026-01-02",
+                    status: "ACTIVE"
+                  }
+                  return proceed()  // 記録にない引数では、元の処理を行う
+                }
+                recorded()""".formatted(name));
+        assertThat(script.unconditional()).isEqualTo(new StubScript.Form(title + """
+                ({
+                  id: 1,
+                  name: "%s",
+                  since: "2026-01-02",
+                  status: "ACTIVE"
+                })""".formatted(name), List.of(note)));
+
+        assertThat(invoke("find", "a")).asInstanceOf(InstanceOfAssertFactories.OPTIONAL)
+                .get().extracting("name").isEqualTo(name);
+        assertThat(catchThrowable(() -> invoke("find", "b"))).hasMessage("元の処理が動きました");
+        registerUnconditional(script);
+        assertThat(invoke("find", "b")).asInstanceOf(InstanceOfAssertFactories.OPTIONAL).isPresent();
+    }
+
+    @Test
+    void 戻り値がなくても例外でも記録と同じ引数のときだけ同じ結果にする() {
+        start("accept", "a").returned(null);
+        assertThat(body(generate(0))).contains("  if (arg0 === \"a\") return undefined\n");
+        invoke("accept", "a");
+        assertThat(catchThrowable(() -> invoke("accept", "b"))).hasMessage("元の処理: b");
+
+        start("lookup", "a", "x").threw(new IllegalArgumentException("だめ"));
+        generate(0);
+        assertThat(catchThrowable(() -> invoke("lookup", "a", "x"))).isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("だめ");
+        assertThat(invoke("lookup", "b", "x")).isEqualTo("元の処理: b");
+    }
+
+    @Test
+    void 写せない引数は条件に含めず条件にできる引数がなければいつも返す() {
+        start("lookup", List.of(1), "x").returned("1");
+        StubScript script = generate(0);
+        assertThat(script.conditional()).isTrue();
+        assertThat(script.notes()).isEmpty();
+        assertThat(comments(script)).containsExactly("// arg0 は、写せない値なので、条件に含めていません");
+        assertThat(invoke("lookup", List.of(2), "x")).isEqualTo("1");
+        assertThat(invoke("lookup", List.of(1), "y")).isEqualTo("元の処理: [1]");
+
+        start("describe", List.of(1)).returned("1");
+        script = generate(0);
+        assertThat(script.conditional()).isFalse();
+        assertThat(script.unconditional()).isNull();
+        assertThat(script.notes()).isEmpty();
+        assertThat(script.script()).endsWith("""
+                 と同じ結果にする
+                // arg0 は、写せない値なので、条件に含めていません
+                // 条件にできる引数がないので、引数によらず、いつもこの結果を返します
+                "1\"""");
+        assertThat(invoke("describe", List.of(2))).isEqualTo("1");
+
+        script = generate("string", "a");
+        assertThat(script.conditional()).isFalse();
+        assertThat(script.unconditional()).isNull();
+        assertThat(comments(script)).isEmpty();
+    }
+
+    @Test
+    void 比べた呼出しと値の違う引数は条件に含めない() {
+        CallRecord counterpart = counterpart("lookup", LocalDateTime.of(2026, 1, 2, 3, 4), "x");
+        start("lookup", LocalDateTime.of(2026, 1, 1, 3, 4), "x").returned("1");
+        StubScript script = generate(0, counterpart);
+        assertThat(script.notes()).isEmpty();
+        assertThat(script.script()).endsWith("""
+                 と同じ結果にする
+                // arg0 は、比べた呼出しと値が違うので、条件に含めていません
+                const recorded = () => {
+                  if (arg1 === "x") return "1"
+                  return proceed()  // 記録にない引数では、元の処理を行う
+                }
+                recorded()""");
+        assertThat(script.unconditional()).isNotNull();
+        assertThat(script.unconditional().script()).endsWith(" と同じ結果にする\n\"1\"");
+        assertThat(invoke("lookup", LocalDateTime.of(2026, 1, 3, 3, 4), "x")).isEqualTo("1");
+        assertThat(invoke("lookup", "a", "y")).isEqualTo("元の処理: a");
+
+        start("lookup", "a", "y").returned("1");
+        script = generate(0, counterpart);
+        assertThat(script.conditional()).isFalse();
+        assertThat(comments(script)).containsExactly("// arg0 は、比べた呼出しと値が違うので、条件に含めていません",
+                "// arg1 は、比べた呼出しと値が違うので、条件に含めていません",
+                "// 条件にできる引数がないので、引数によらず、いつもこの結果を返します");
+        assertThat(invoke("lookup", "b", "z")).isEqualTo("1");
+
+        counterpart = counterpart("lookup", "a", "x");
+        start("lookup", "a", "x").returned("1");
+        assertThat(body(generate(0, counterpart))).contains("arg0 === \"a\" && arg1 === \"x\"");
+    }
+
+    @Test
+    void 比べた呼出しの写しが消えていれば要約で比べる() {
+        CallRecord call = counterpart("lookup", "a", "x");
+        CallRecord counterpart = new CallRecord(call.index(), call.depth(), call.finishOrder(), call.target(),
+                call.arguments(), Collections.nCopies(2, new Omitted("古い記録")), call.result(), new Omitted("古い記録"),
+                null, null, false, false);
+        start("lookup", "a", "y").returned("1");
+        StubScript script = generate(0, counterpart);
+        assertThat(comments(script)).containsExactly("// arg1 は、比べた呼出しと値が違うので、条件に含めていません");
+        assertThat(body(script)).contains("if (arg0 === \"a\") return");
+        assertThat(invoke("lookup", "a", "z")).isEqualTo("1");
+        assertThat(invoke("lookup", "b", "y")).isEqualTo("元の処理: b");
+    }
+
+    /** 比べた相手と違う引数だけで結果が分かれていれば、区別できない。 */
+    @Test
+    void 条件から外した引数で結果が分かれていれば注意を示す() {
+        CallRecord counterpart = counterpart("lookup", 3, "x");
+        start("lookup", 1, "x").returned("1");
+        start("lookup", 2, "x").returned("2");
+        StubScript script = generate(1, counterpart);
+        assertThat(script.notes()).singleElement().asString().startsWith("引数で区別できない呼出しに、結果の違うものがあります");
+        assertThat(comments(script)).containsExactly("// arg0 は、比べた呼出しと値が違うので、条件に含めていません");
+        assertThat(invoke("lookup", 4, "x")).isEqualTo("2");
+        assertThat(invoke("lookup", 4, "y")).isEqualTo("元の処理: 4");
+    }
+
+    @Test
+    void 同じ結果になる引数の組は一つの条件にまとめ要求した呼出しの結果を先頭にする() {
         start("lookup", "a", "x").returned("1");
         start("lookup", "b", "y").returned("1");
-        assertThat(body(generate(1))).isEqualTo("\"1\"");
+        StubScript script = generate(1);
+        assertThat(script.notes()).isEmpty();
+        assertThat(body(script)).isEqualTo("""
+                const recorded = () => {
+                  if ((arg0 === "b" && arg1 === "y") || (arg0 === "a" && arg1 === "x")) return "1"
+                  return proceed()  // 記録にない引数では、元の処理を行う
+                }
+                recorded()""");
+        assertThat(invoke("lookup", "a", "x")).isEqualTo("1");
+        assertThat(invoke("lookup", "b", "y")).isEqualTo("1");
+        assertThat(invoke("lookup", "a", "y")).isEqualTo("元の処理: a");
+
+        start("lookupLong", 1L).returned("奇数");
+        start("lookupLong", 2L).returned("偶数");
+        start("lookupLong", 3L).returned("奇数");
+        start("lookupLong", 4L).returned("偶数");
+        start("lookupLong", 4L).returned("偶数");
+        script = generate(3);
+        assertThat(script.notes()).isEmpty();
+        assertThat(body(script)).isEqualTo("""
+                const recorded = () => {
+                  if (arg0 === 4 || arg0 === 2) return "偶数"
+                  if (arg0 === 1 || arg0 === 3) return "奇数"
+                  return proceed()  // 記録にない引数では、元の処理を行う
+                }
+                recorded()""");
+        assertThat(invoke("lookupLong", 3L)).isEqualTo("奇数");
+        assertThat(invoke("lookupLong", 2L)).isEqualTo("偶数");
+        assertThat(invoke("lookupLong", 5L)).isEqualTo("元の処理: 5");
+
+        // いつも返す形では、結果の違う呼出しにも同じ結果を返す。
+        assertThat(script.unconditional()).isNotNull();
+        assertThat(script.unconditional().notes())
+                .containsExactly("同じメソッドが 5 回呼ばれ、結果が違いますが、どの呼出しにも、この結果を返します");
+        registerUnconditional(script);
+        assertThat(invoke("lookupLong", 1L)).isEqualTo("偶数");
+    }
+
+    @Test
+    void 同じ結果になる引数の組が多すぎればいつも返す() {
+        IntStream.range(0, 50).forEach(i -> start("lookup", i, "x").returned("1"));
+        StubScript script = generate(49);
+        assertThat(script.conditional()).isTrue();
+        assertThat(script.notes()).isEmpty();
+        // 長い条件は、組ごとに改行する。
+        assertThat(body(script)).contains("""
+                  if ((arg0 === 49 && arg1 === "x")
+                      || (arg0 === 0 && arg1 === "x")
+                """);
+        assertThat(invoke("lookup", 48, "x")).isEqualTo("1");
+        assertThat(invoke("lookup", 50, "x")).isEqualTo("元の処理: 50");
+
+        IntStream.range(0, 51).forEach(i -> start("lookup", i, "x").returned("1"));
+        script = generate(0);
+        assertThat(script.conditional()).isFalse();
+        assertThat(script.unconditional()).isNull();
+        assertThat(script.notes()).isEmpty();
+        assertThat(comments(script)).containsExactly("// 引数の組が 51 あるので、引数によらず、いつもこの結果を返します");
+        assertThat(invoke("lookup", 51, "x")).isEqualTo("1");
+    }
+
+    /** 対象アプリのコンストラクタが動くので、同じ値は1度だけ組み立てる。 */
+    @Test
+    void 同じ結果は一度だけ組み立てて確かめる() {
+        for (String key : List.of("a", "b", "c")) {
+            start("counted", key).returned(new Counted("同じ"));
+        }
+        start("counted", "d").returned(new Counted("違う"));
+        Counted.count = 0;
+        assertThat(generate(0).notes()).isEmpty();
+        assertThat(Counted.count).isEqualTo(2);
     }
 
     @Test
@@ -798,14 +1090,15 @@ public class StubScriptGeneratorTest {
         assertThat(script.notes()).isEmpty();
         assertThat(body(script)).isEqualTo("""
                 const recorded = () => {
-                  if (arg0 === "2") return "2"
-                  if (arg0 === "a") return "1"
-                  if (arg0 === null) return null
-                  if (arg0 === "e") throw new (Java.type("java.lang.IllegalStateException"))("だめ")
+                  if (arg0 === "2" && arg1 === "x") return "2"
+                  if (arg0 === "a" && arg1 === "x") return "1"
+                  if (arg0 === null && arg1 === "x") return null
+                  if (arg0 === "e" && arg1 === "x") throw new (Java.type("java.lang.IllegalStateException"))("だめ")
                   return proceed()  // 記録にない引数では、元の処理を行う
                 }
                 recorded()""");
-        assertThat(invoke("lookup", "a", "z")).isEqualTo("1");
+        assertThat(invoke("lookup", "a", "x")).isEqualTo("1");
+        assertThat(invoke("lookup", "a", "z")).isEqualTo("元の処理: a");
         assertThat(invoke("lookup", "2", "x")).isEqualTo("2");
         assertThat(invoke("lookup", null, "x")).isNull();
         assertThat(catchThrowable(() -> invoke("lookup", "e", "x"))).hasMessage("だめ");
@@ -843,11 +1136,19 @@ public class StubScriptGeneratorTest {
 
     @Test
     void 引数で区別できなければ指定した呼出しの結果にして注意を示す() {
-        start("lookup", List.of(1), "x").returned("1");
-        start("lookup", List.of(2), "x").returned("2");
+        start("describe", List.of(1)).returned("1");
+        start("describe", List.of(2)).returned("2");
         StubScript script = generate(1);
         assertThat(body(script)).isEqualTo("\"2\"");
         assertThat(script.notes()).singleElement().asString().contains("2 回呼ばれ", "引数では区別できません");
+
+        start("lookup", List.of(1), "x").returned("1");
+        start("lookup", List.of(2), "x").returned("2");
+        script = generate(1);
+        assertThat(script.notes()).containsExactly("arg0 は、写せない値なので、条件に含めていません",
+                "引数で区別できない呼出しに、結果の違うものがあります。そのうちの1つの結果を返します");
+        assertThat(comments(script)).isEmpty();
+        assertThat(invoke("lookup", List.of(1), "x")).isEqualTo("2");
 
         start("lookup", 0.0, "x").returned("1");
         start("lookup", -0.0, "x").returned("2");

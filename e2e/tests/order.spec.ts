@@ -30,12 +30,13 @@ test.describe('注文のシナリオ', () => {
     await stack?.stop()
   })
 
-  const post = async (url: string, body: unknown) =>
-    (await stack.demoFetch(url, {
+  const send = (url: string, body: unknown) =>
+    stack.demoFetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-    })).status
+    })
+  const post = async (url: string, body: unknown) => (await send(url, body)).status
   const order = (orderNo: string, productCode: string) =>
     post('/api/orders', { orderNo, customerId: 'C001', productCode, quantity: 1 })
   const ship = (orderNo: string) => post('/api/shipments', { orderNo })
@@ -117,6 +118,9 @@ test.describe('注文のシナリオ', () => {
     await expect(candidate).toContainText('OrderRepository#findByOrderNo(String)')
     await candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
     await expect(page.getByLabel('クラス')).toHaveValue(`${SHOP}.repository.OrderRepository`)
+    // 長いスクリプトでも、「登録」と、形の切替えが画面の中にある。
+    await expect(page.getByRole('button', { name: '登録' })).toBeInViewport({ ratio: 1 })
+    await expect(page.getByRole('button', { name: '引数によらず返す形にする' })).toBeInViewport({ ratio: 1 })
     await page.getByRole('button', { name: '登録' }).click()
     await expect(page.getByText('登録しました。')).toBeVisible()
     // 注文の状態の確認は通り、次は配送業者への二重の依頼で失敗する。
@@ -125,5 +129,16 @@ test.describe('注文のシナリオ', () => {
     await expect(page.getByRole('region', { name: '記録の一覧' }).getByRole('listitem').first()).toContainText('409')
     await page.getByRole('button', { name: '比べる' }).click()
     await expect(candidate).toContainText('CarrierClient#book(String,String)')
+    await candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
+    await expect(page.getByLabel('クラス')).toHaveValue(`${SHOP}.external.CarrierClient`)
+    await page.getByRole('button', { name: '登録' }).click()
+    await expect(page.getByText('登録しました。')).toBeVisible()
+    expect(await ship('E-004')).toBe(201)
+
+    // スタブを残したまま別の注文を出荷しても、その注文の内容になる。
+    expect(await order('E-007', 'P002')).toBe(201)
+    const other = await send('/api/shipments', { orderNo: 'E-007' })
+    expect(other.status).toBe(201)
+    expect(await other.json()).toMatchObject({ orderNo: 'E-007', trackingNo: 'TRK-E-007' })
   })
 })

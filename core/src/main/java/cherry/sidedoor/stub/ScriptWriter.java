@@ -61,7 +61,8 @@ import cherry.sidedoor.record.ValueSnapshot.Scalar;
  */
 record ScriptWriter(boolean explicit, Set<Property> excluded) {
 
-    private static final int MAX_WIDTH = 80;
+    /** 1行に書く長さの目安。 */
+    static final int MAX_WIDTH = 80;
 
     private static final int INDENT = 2;
 
