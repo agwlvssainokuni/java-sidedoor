@@ -67,10 +67,15 @@ final class RecordStubCommand extends BaseCommand {
      * 作るスタブ。
      *
      * @param target {@code className} と {@code method} を持つもの
-     * @param form {@code COMBINED}(登録済みのスクリプトに書き足す)、{@code CONDITIONAL}(条件に合う引数のときだけ返す)、
-     *     {@code UNCONDITIONAL}(いつも返す)、{@code ROLLBACK}(更新だけを取り消す)
+     * @param name 同じメソッドのほかのスタブと区別する名前。なければ空文字
+     * @param form {@code CONDITIONAL}(条件に合う引数のときだけ返す)、{@code UNCONDITIONAL}(いつも返す)、{@code ROLLBACK}(更新だけを取り消す)
      */
-    private record Stub(JsonNode target, String form, String script, List<String> warnings) {
+    private record Stub(JsonNode target, String name, String form, String script, List<String> warnings) {
+
+        /** 名前があれば、{@code @名前} を付ける。 */
+        String named(String method) {
+            return name.isEmpty() ? method : method + "@" + name;
+        }
     }
 
     /** ファイルを作れない。 */
@@ -101,7 +106,7 @@ final class RecordStubCommand extends BaseCommand {
         try (Api api = new Api(settings)) {
             JsonNode comparison = get(api, "/comparison", query);
             Stub stub = source.rollback ? rollback(comparison) : aligned(api, comparison);
-            Path file = file(api, stub.target());
+            Path file = file(api, stub);
             write(file, stub.script());
             print(settings, comparison, stub, file);
             return 0;
@@ -124,7 +129,7 @@ final class RecordStubCommand extends BaseCommand {
         if (point.isMissingNode()) {
             throw new UnavailableException("更新を取り消す場所がありません。トランザクションを始めたメソッドは、記録した呼出しの中にありません");
         }
-        return new Stub(point, "ROLLBACK", point.path("script").asString(),
+        return new Stub(point, "", "ROLLBACK", point.path("script").asString(),
                 List.of("決済やメールの送信のような、データベースの外への作用は取り消せません。別に差し替えてください"));
     }
 
@@ -144,7 +149,7 @@ final class RecordStubCommand extends BaseCommand {
         if (comparison.path("outsideCalls").asBoolean()) {
             warnings.add("記録した呼出しの外で失敗した可能性があります。--rollback で、更新を取り消すスタブを作れます");
         }
-        return new Stub(made, chosen.path("form").asString(), chosen.path("script").asString(), warnings);
+        return new Stub(made, chosen.path("name").asString(), chosen.path("form").asString(), chosen.path("script").asString(), warnings);
     }
 
     private JsonNode difference(JsonNode comparison) throws UnavailableException {
@@ -165,13 +170,13 @@ final class RecordStubCommand extends BaseCommand {
     }
 
     /** Web コンソールで保存するときと同じ名前。オーバーロードを区別できる短い表記は、クラスを読める対象アプリに聞く。 */
-    private Path file(Api api, JsonNode target) throws UnavailableException {
-        String className = target.path("className").asString();
-        String method = target.path("method").asString();
+    private Path file(Api api, Stub stub) throws UnavailableException {
+        String className = stub.target().path("className").asString();
+        String method = stub.target().path("method").asString();
         String name = get(api, "/methods", Map.of("className", className)).path("methods").valueStream()
                 .filter(each -> each.path("method").asString().equals(method))
                 .map(each -> each.path("shortMethod").asString()).findFirst().orElse(method);
-        return dir.resolve(className).resolve(name + ".js");
+        return dir.resolve(className).resolve(stub.named(name) + ".js");
     }
 
     private void write(Path file, String script) throws UnavailableException {
@@ -193,6 +198,9 @@ final class RecordStubCommand extends BaseCommand {
             doc.put("file", file.toString());
             doc.set("className", stub.target().path("className"));
             doc.set("method", stub.target().path("method"));
+            if (!stub.name().isEmpty()) {
+                doc.put("name", stub.name());
+            }
             doc.set("base", comparison.path("base"));
             doc.set("target", comparison.path("target"));
             doc.put("form", stub.form());
@@ -203,7 +211,7 @@ final class RecordStubCommand extends BaseCommand {
         }
         var out = root().out();
         out.println("OK " + file);
-        out.println("  target: " + RecordCommand.target(stub.target()));
+        out.println("  target: " + stub.named(RecordCommand.target(stub.target())));
         out.println("  compared: base=" + RecordCommand.number(comparison.path("base")) + " target="
                 + RecordCommand.number(comparison.path("target")));
         out.println("  form: " + stub.form());

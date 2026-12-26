@@ -54,7 +54,7 @@ class RecordStubCommandTest {
 
     private static final String SCRIPT = """
             {"className":"a.b.Gateway","method":"%s","forms":[
-              {"form":"CONDITIONAL","script":"// 注意: x\\n条件つき","notes":["x は含めていません"],"warnings":["条件を絞っています"]},
+              {"form":"CONDITIONAL","name":"A-1,800.00","script":"// 注意: x\\n条件つき","notes":["x は含めていません"],"warnings":["条件を絞っています"]},
               {"form":"UNCONDITIONAL","script":"いつも","notes":[],"warnings":["いつも返します"]}]}""".formatted(CHARGE);
 
     private static final String METHODS = """
@@ -114,12 +114,12 @@ class RecordStubCommandTest {
         assertThat(requests).hasSize(3).startsWith("/comparison").last().isEqualTo("/methods?className=a.b.Gateway");
         assertThat(requests.get(1).split("[?&]")).containsExactlyInAnyOrder("/record-script", "id=179828753400001",
                 "call=6", "target=179828753400003", "targetCall=7");
-        Path file = dir.resolve("a.b.Gateway").resolve("charge(String,BigDecimal).js");
+        Path file = dir.resolve("a.b.Gateway").resolve("charge(String,BigDecimal)@A-1,800.00.js");
         assertThat(files()).containsExactly(file);
         assertThat(file).content().isEqualTo("// 注意: x\n条件つき\n");
         assertThat(run.out()).isEqualTo("""
                 OK %s
-                  target: a.b.Gateway#%s
+                  target: a.b.Gateway#%s@A-1,800.00
                   compared: base=#1 target=#3
                   form: CONDITIONAL
                   warning: x は含めていません
@@ -128,6 +128,7 @@ class RecordStubCommandTest {
         assertThat(ScriptFile.collect(List.of(dir))).singleElement().satisfies(made -> {
             assertThat(made.className()).isEqualTo("a.b.Gateway");
             assertThat(made.method()).isEqualTo("charge(String,BigDecimal)");
+            assertThat(made.name()).isEqualTo("A-1,800.00");
         });
     }
 
@@ -139,21 +140,21 @@ class RecordStubCommandTest {
         assertThat(requests).isEmpty();
     }
 
+    /** 別のリクエストの分は、名前が違うので、先に作ったファイルを置き換えない。 */
     @Test
-    void 応答の先頭の形を使い注意は応答の順に出す() throws Exception {
-        respond("/record-script", """
-                {"className":"a.b.Gateway","method":"%s","forms":[
-                  {"form":"COMBINED","script":"書き足し","notes":[],"warnings":["置き換わります"]},
-                  {"form":"UNCONDITIONAL","script":"いつも","notes":["n"],"warnings":["w"]}]}""".formatted(CHARGE));
-        Run run = run(tmp.toString());
-        assertThat(files()).singleElement().satisfies(file -> assertThat(file).hasContent("書き足し\n"));
-        assertThat(run.out()).contains("form: COMBINED\n", "warning: 置き換わります").doesNotContain("warning: n", "warning: w");
+    void 勧める名前が違えば別のファイルになる() throws Exception {
+        assertThat(run(tmp.toString()).code()).isZero();
+        respond("/record-script", SCRIPT.replace("A-1,800.00", "B-2,800.00"));
+        assertThat(run(tmp.toString()).code()).isZero();
+        assertThat(files()).extracting(file -> file.getFileName().toString()).containsExactlyInAnyOrder(
+                "charge(String,BigDecimal)@A-1,800.00.js", "charge(String,BigDecimal)@B-2,800.00.js");
     }
 
     @Test
     void alwaysならいつも返す形にする() throws Exception {
         Run run = run(tmp.toString(), "--always");
-        assertThat(files()).singleElement().satisfies(file -> assertThat(file).hasContent("いつも\n"));
+        assertThat(files()).containsExactly(tmp.resolve("a.b.Gateway").resolve("charge(String,BigDecimal).js"));
+        assertThat(files().getFirst()).hasContent("いつも\n");
         assertThat(run.out()).contains("form: UNCONDITIONAL\n", "warning: いつも返します")
                 .doesNotContain("x は含めていません", "条件を絞っています");
         // いつも返す形だけなら、alwaysでなくても、その形になる。
@@ -231,8 +232,8 @@ class RecordStubCommandTest {
     @Test
     void json出力は成功でも失敗でも1つの文書にする() throws Exception {
         JsonNode made = Json.MAPPER.readTree(run(tmp.toString(), "--format", "json").out());
-        assertThat(made.propertyNames()).containsExactly("file", "className", "method", "base", "target", "form",
-                "warnings");
+        assertThat(made.propertyNames()).containsExactly("file", "className", "method", "name", "base", "target",
+                "form", "warnings");
         assertThat(made.path("file").asString()).isEqualTo(files().getFirst().toString());
         assertThat(made.path("base").asLong()).isEqualTo(179828753400001L);
         assertThat(made.path("warnings").toString()).isEqualTo("[\"x は含めていません\",\"条件を絞っています\"]");
