@@ -117,6 +117,7 @@
 | T-TEC-8 | ライセンスヘッダの検査 | Spotless で、Java・`*.gradle.kts`・フロントエンドと e2e の TypeScript・CSS のヘッダだけを検査し、`check` に含める。コードの整形規則は入れない | ヘッダの付け忘れをビルドで検出する |
 | T-TEC-9 | CI | GitHub Actions で、main への push と pull request のたびに、Linux・macOS・Windows で `./gradlew build` を行い、Linux では jar から結合テスト(e2e)も行う。2 つの job は並行して動かす | OS ごとの差(改行、パス、シンボリックリンクなど)を早く見つける。結合テストは実ブラウザを要するので Linux だけにする |
 | T-TEC-10 | 組込みの確認 | Spring Security・Spring Data JPA・DevTools をすべて使うアプリへの組込みを、テスト専用のモジュール `integration` で確かめ、`./gradlew build` に含める。DevTools は実プロセスで動かす | 依存の更新で組込みが壊れたことを CI で見つける。DevTools の再起動はテストの中では働かない |
+| T-TEC-11 | core のパッケージ | 役割ごとに分け、依存の向きを [architecture.md §3](architecture.md#3-core) の表のとおりとする。値の残し方は `value` に閉じ込め、記録からは `ValueCapture` だけを通して使う。決定日: 2026-12-26 | 記録、値の写し、スクリプト作りは、それぞれ別の理由で変わる。1つのパッケージに置くと、どこまで影響するかが分かりにくい |
 
 ## 8. 組込み
 

@@ -47,6 +47,20 @@ cli は Spring を使わないため、環境変数だけを読む。cli では�
 
 ## 3. core
 
+パッケージ(`cherry.sidedoor` の下)は、役割ごとに次のように分ける。依存は表の右の列だけとし、循環させない。
+
+| パッケージ | 役割 | 依存 |
+| :--- | :--- | :--- |
+| `value` | 値を、後で変わらない形に残す(要約、写し、秘密の値の隠し方、2つの写しの比べ方) | なし |
+| `resolve` | 名前からクラス、メソッド、Bean を決める | なし |
+| `script` | スクリプトの評価と、型の変換 | `value` |
+| `invoke` | メソッドの呼出し | `resolve`、`script` |
+| `record` | リクエストごとの呼出しの記録と、2つの記録の比較 | `value` |
+| `stub` | スタブの登録と、呼出しの横取り。対象アプリが使う `StubInterception` と `StubFileLoader` もここにある | `record`、`resolve`、`script` |
+| `generate` | 記録した呼出しからの、スタブのスクリプト作り | `record`、`resolve`、`script`、`value` |
+| `web` | HTTP API と、リクエストの記録のためのフィルタ | `autoconfigure` のほかのすべて(`script` を除く) |
+| `autoconfigure` | Spring Boot の自動構成 | すべて |
+
 ### 3.1 組込み
 
 - Spring Boot の自動構成で部品を登録する。Web、AspectJ、トランザクションの部品(`spring-tx`)は必須の依存にしない(ないクラスパスでも起動できる)。
