@@ -23,3 +23,8 @@ create table orders (
     tracking_no  varchar(60),
     ordered_at   timestamp      not null
 );
+
+create table staff (
+    id   varchar(20)  primary key,
+    name varchar(100) not null
+);

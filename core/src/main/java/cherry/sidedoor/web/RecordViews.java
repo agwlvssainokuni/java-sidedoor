@@ -71,11 +71,11 @@ final class RecordViews {
                     record.calls().size(), trueOrNull(stubbed),
                     stubbed ? record.calls().stream().anyMatch(CallRecord::replaced) : null,
                     trueOrNull(record.calls().stream().anyMatch(CallRecord::rolledBack)),
-                    record.calls().isEmpty() ? null : FirstCallView.of(record.calls().getFirst()), calls);
+                    record.calls().isEmpty() ? null : FirstCallView.of(record.firstCall()), calls);
         }
     }
 
-    /** 本文の違うリクエストを見分ける手がかりとして添える、最初の呼出し。 */
+    /** 本文の違うリクエストを見分ける手がかりとして添える、コントローラに入ってから最初の呼出し。 */
     record FirstCallView(String className, String method, List<String> arguments) {
 
         static FirstCallView of(CallRecord call) {

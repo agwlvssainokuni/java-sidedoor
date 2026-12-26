@@ -251,6 +251,38 @@ test.describe('注文のシナリオ', () => {
     await expect(editor).not.toContainText('arg0 ===')
   })
 
+  test('ログインのような呼出しが先に動いても、同じ注文の成功を基準に選ぶ', async ({ page }) => {
+    await stack.clearStubs()
+    expect((await stack.demoFetch('/sidedoor/v1/records', { method: 'DELETE' })).status).toBe(200)
+    expect((await stack.demoFetch('/sidedoor/v1/recording', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    })).status).toBe(200)
+    // 操作する人は、どの注文でも同じ。
+    for (const [orderNo, status] of [['K-001', 201], ['K-002', 201], ['K-001', 409]] as const) {
+      expect((await stack.demoFetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Staff-Id': 'S001' },
+        body: JSON.stringify({ orderNo, customerId: 'C001', productCode: 'P002', quantity: 1 }),
+      })).status).toBe(status)
+    }
+
+    await page.goto(stack.consoleUrl)
+    await page.getByRole('tab', { name: '記録' }).click()
+    const items = page.getByRole('region', { name: '記録の一覧' }).getByRole('listitem')
+    await expect(items).toHaveCount(3)
+    for (const [i, orderNo] of ['K-001', 'K-002', 'K-001'].entries()) {
+      await expect(items.nth(i)).toContainText(`OrderService#place("${orderNo}", "C001", "P002", 1)`)
+    }
+    await expect(items.nth(0).getByRole('radio', { name: /^比較先にする/ })).toBeChecked()
+    await expect(items.nth(2).getByRole('radio', { name: /^基準にする/ })).toBeChecked()
+    await expect(page.getByText('最初の呼出しの引数が違います。')).toHaveCount(0)
+    // 先に動いた呼出しも、記録には残る。
+    await items.nth(0).getByRole('button', { name: /^内容/ }).click()
+    await expect(page.getByRole('region', { name: '記録の内容' }).getByText(`${SHOP}.service.StaffService`)).toBeVisible()
+  })
+
   test('スタブ一覧で、スタブが動いた回数が分かる', async ({ page }) => {
     await stack.clearStubs()
     for (const [className, script] of [['external.MailClient', 'undefined'], ['admin.ShopAdmin', '({customers: [], stocks: [], orders: []})']] as const) {

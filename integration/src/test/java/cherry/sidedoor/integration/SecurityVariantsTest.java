@@ -16,12 +16,18 @@
 
 package cherry.sidedoor.integration;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.config.Customizer.withDefaults;
 
+import java.util.Base64;
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
+import org.aspectj.lang.ProceedingJoinPoint;
+import org.aspectj.lang.annotation.Around;
+import org.aspectj.lang.annotation.Aspect;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
@@ -38,12 +44,17 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.WebSecurityCustomizer;
+import org.springframework.security.core.userdetails.User;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import cherry.sidedoor.integration.ApiClient.Response;
+import cherry.sidedoor.stub.StubInterception;
+import tools.jackson.databind.JsonNode;
 
 /** Spring Security の構成の違いを、JPA を使わない最小のアプリで試す。 */
 class SecurityVariantsTest {
@@ -52,7 +63,7 @@ class SecurityVariantsTest {
     @EnableAutoConfiguration(exclude = { DataSourceAutoConfiguration.class, HibernateJpaAutoConfiguration.class,
             DataJpaRepositoriesAutoConfiguration.class })
     @EnableMethodSecurity
-    @Import({ Greeting.class, HomeController.class })
+    @Import({ Greeting.class, HomeController.class, GreetingController.class })
     static class SecuredApplication {
     }
 
@@ -74,6 +85,21 @@ class SecurityVariantsTest {
         @GetMapping("/home")
         String home() {
             return "home";
+        }
+    }
+
+    @RestController
+    static class GreetingController {
+
+        private final Greeting greeting;
+
+        GreetingController(Greeting greeting) {
+            this.greeting = greeting;
+        }
+
+        @GetMapping("/greeting")
+        String greeting() {
+            return greeting.hello();
         }
     }
 
@@ -251,6 +277,57 @@ class SecurityVariantsTest {
         @Bean
         SecurityFilterChain securityFilterChain(HttpSecurity http) {
             return http.authorizeHttpRequests(authorize -> authorize.anyRequest().authenticated())
+                    .httpBasic(withDefaults()).build();
+        }
+    }
+
+    /** 認証の引数は、どのリクエストでも同じなので、リクエストを見分ける手がかりにならない。 */
+    @Test
+    void 認証のたびに利用者を読んでもコントローラに入ってからの呼出しを最初の呼出しとする() {
+        run(RecordedAccounts.class, client -> {
+            client.send("PUT", "/sidedoor/v1/recording", "{\"enabled\": true}");
+            String alice = "Basic " + Base64.getEncoder().encodeToString("alice:pass".getBytes(UTF_8));
+            assertThat(client.send("GET", "/greeting", null, "Authorization", alice).body()).isEqualTo("hello");
+            // 要求を処理するスレッドは1つなので、前のリクエストの記録は終わっている。
+            JsonNode record = client.get("/sidedoor/v1/record?id=1").json();
+            assertThat(record.get("calls").valueStream().map(call -> call.get("method").stringValue()))
+                    .containsExactly("loadUserByUsername(java.lang.String)", "hello()");
+            assertThat(record.at("/firstCall/method").stringValue()).isEqualTo("hello()");
+        });
+    }
+
+    static class Accounts implements UserDetailsService {
+
+        @Override
+        public UserDetails loadUserByUsername(String username) {
+            return User.withUsername(username).password("{noop}pass").authorities(List.of()).build();
+        }
+    }
+
+    @Aspect
+    static class AccountsAspect {
+
+        private final StubInterception stubs;
+
+        AccountsAspect(StubInterception stubs) {
+            this.stubs = stubs;
+        }
+
+        @Around("within(cherry.sidedoor.integration.SecurityVariantsTest.Accounts)"
+                + " || within(cherry.sidedoor.integration.SecurityVariantsTest.Greeting)")
+        Object around(ProceedingJoinPoint pjp) throws Throwable {
+            return stubs.around(pjp);
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @Import({ Accounts.class, AccountsAspect.class })
+    static class RecordedAccounts {
+
+        @Bean
+        SecurityFilterChain securityFilterChain(HttpSecurity http) {
+            return http.authorizeHttpRequests(authorize -> authorize.requestMatchers("/sidedoor/**").permitAll()
+                    .anyRequest().authenticated()).csrf(csrf -> csrf.ignoringRequestMatchers("/sidedoor/**"))
                     .httpBasic(withDefaults()).build();
         }
     }

@@ -35,6 +35,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -370,6 +371,34 @@ class RecordingApiTest {
     void enabledは必須の真偽値である(String body) {
         assertError(client.put("/recording", body), 400, "INVALID_REQUEST");
         assertThat(client.get("/recording").body()).isEqualTo("{\"enabled\":false}");
+    }
+
+    @ParameterizedTest
+    @CsvSource(textBlock = """
+            /items/1                       | 0
+            /items/1?filtered              | 1
+            /items/1?intercepted           | 1
+            /items/1?filtered&intercepted  | 2
+            /callable?id=2&filtered        | 1
+            /send-error?filtered           | 1
+            """, delimiter = '|')
+    void 最初の呼出しはコントローラに入ってからのものとする(String path, int authentications) {
+        JsonNode record = recorded(path);
+        assertThat(methods(record).stream().filter(method -> method.startsWith("authenticate")))
+                .hasSize(authentications);
+        assertThat(record.at("/firstCall/method").stringValue()).isEqualTo("load(int)");
+        assertThat(list().getFirst().get("firstCall")).isEqualTo(record.get("firstCall"));
+    }
+
+    @ParameterizedTest
+    @CsvSource(textBlock = """
+            /none?filtered              | "filter"
+            /none?intercepted           | "interceptor"
+            /none?filtered&intercepted  | "filter"
+            /denied                     | 403
+            """, delimiter = '|', quoteCharacter = '`')
+    void コントローラの中で呼び出さなければ全体の最初の呼出しとする(String path, String argument) {
+        assertThat(recorded(path).at("/firstCall/arguments/0").stringValue()).isEqualTo(argument);
     }
 
     @Test

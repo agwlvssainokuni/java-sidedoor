@@ -34,6 +34,7 @@ import cherry.sidedoor.demo.shop.external.DuplicatePaymentException;
 import cherry.sidedoor.demo.shop.service.AlreadyShippedException;
 import cherry.sidedoor.demo.shop.service.NotFoundException;
 import cherry.sidedoor.demo.shop.service.OutOfStockException;
+import cherry.sidedoor.demo.shop.service.UnknownStaffException;
 
 /** 注文のシナリオの業務上の失敗を、{@link ProblemDetail} にする。 */
 @RestControllerAdvice(basePackages = "cherry.sidedoor.demo.shop.web")
@@ -42,6 +43,11 @@ public class ShopExceptionHandler {
     @ExceptionHandler(NotFoundException.class)
     public ProblemDetail notFound(NotFoundException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+    }
+
+    @ExceptionHandler(UnknownStaffException.class)
+    public ProblemDetail unauthorized(UnknownStaffException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, e.getMessage());
     }
 
     @ExceptionHandler({ OutOfStockException.class, DuplicatePaymentException.class, AlreadyShippedException.class,

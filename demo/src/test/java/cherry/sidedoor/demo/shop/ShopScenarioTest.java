@@ -127,6 +127,17 @@ class ShopScenarioTest {
         return place(orderNo, "C001", productCode);
     }
 
+    private Result placeAs(String staffId) {
+        return exchange(client.post().uri("/api/orders").header("X-Staff-Id", staffId)
+                .contentType(MediaType.APPLICATION_JSON).body(Map.of("orderNo", orderNo, "customerId", "C001",
+                        "productCode", productCode, "quantity", 1)));
+    }
+
+    private Result shipAs(String staffId) {
+        return exchange(client.post().uri("/api/shipments").header("X-Staff-Id", staffId)
+                .contentType(MediaType.APPLICATION_JSON).body(Map.of("orderNo", orderNo)));
+    }
+
     private Result ship(String no) {
         return exchange(client.post().uri("/api/shipments").contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("orderNo", no)));
@@ -667,5 +678,53 @@ class ShopScenarioTest {
         assertThat(get("/api/stocks/{code}", "NONE").status()).isEqualTo(404);
         assertThat(ship("NONE").status()).isEqualTo(404);
         assertThat(stock()).isEqualTo(1);
+    }
+
+    @Test
+    void 操作する人のヘッダがなければ確かめずに今までどおり動く() {
+        record(true);
+        assertThat(place().status()).isEqualTo(201);
+        assertThat(ship().status()).isEqualTo(201);
+        JsonNode records = records(2);
+        for (JsonNode record : records) {
+            JsonNode calls = get("/sidedoor/v1/record?id={id}", record.get("id").asLong()).body().get("calls");
+            assertThat(calls.valueStream().map(c -> c.get("className").stringValue()))
+                    .noneMatch(name -> name.endsWith("StaffService") || name.endsWith("StaffRepository"));
+        }
+    }
+
+    @Test
+    void 操作する人を付けると注文の前に確かめ記録の最初の呼出しは注文になる() {
+        record(true);
+        assertThat(placeAs("S001").status()).isEqualTo(201);
+        JsonNode record = records(1).get(0);
+        JsonNode calls = get("/sidedoor/v1/record?id={id}", record.get("id").asLong()).body().get("calls");
+        assertThat(calls.get(0).get("className").stringValue()).isEqualTo(PACKAGE + "service.StaffService");
+        assertThat(calls.get(0).get("method").stringValue()).startsWith("require");
+        assertThat(calls.get(0).get("arguments").get(0).stringValue()).contains("S001");
+        assertThat(calls.get(1).get("className").stringValue()).isEqualTo(PACKAGE + "repository.StaffRepository");
+        assertThat(calls.get(1).get("method").stringValue()).startsWith("findById");
+        assertThat(record.at("/firstCall/className").stringValue()).isEqualTo(PACKAGE + "service.OrderService");
+        assertThat(record.at("/firstCall/method").stringValue()).startsWith("place");
+    }
+
+    @Test
+    void いない人は401で注文は登録されない() {
+        Result unknown = placeAs("S999");
+        assertThat(unknown.status()).isEqualTo(401);
+        assertThat(unknown.body().get("detail").stringValue()).contains("S999");
+        assertThat(get("/api/orders/{no}", orderNo).status()).isEqualTo(404);
+        assertThat(stock()).isEqualTo(1);
+    }
+
+    @Test
+    void 出荷でも操作する人を確かめる() {
+        assertThat(place().status()).isEqualTo(201);
+        Result unknown = shipAs("S999");
+        assertThat(unknown.status()).isEqualTo(401);
+        assertThat(get("/api/orders/{no}", orderNo).body().get("status").stringValue()).isEqualTo("ACCEPTED");
+        Result shipped = shipAs("S002");
+        assertThat(shipped.status()).isEqualTo(201);
+        assertThat(shipped.body().get("status").stringValue()).isEqualTo("SHIPPED");
     }
 }

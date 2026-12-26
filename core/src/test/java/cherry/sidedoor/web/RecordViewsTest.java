@@ -48,7 +48,7 @@ class RecordViewsTest {
 
     private static RequestRecord record(boolean... rolledBack) {
         return new RequestRecord(1, OffsetDateTime.parse("2026-01-02T03:04:05.678+09:00"), "POST /", 200, null, false,
-                List.of(call(0, rolledBack[0]), call(1, rolledBack[1])), 0);
+                List.of(call(0, rolledBack[0]), call(1, rolledBack[1])), 0, 0);
     }
 
     private static String calls(String outer, String inner) {

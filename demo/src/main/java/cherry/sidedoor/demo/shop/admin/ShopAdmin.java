@@ -31,6 +31,7 @@ import cherry.sidedoor.demo.shop.memory.BookedOrders;
 import cherry.sidedoor.demo.shop.repository.Customer;
 import cherry.sidedoor.demo.shop.repository.Order;
 import cherry.sidedoor.demo.shop.repository.OrderStatus;
+import cherry.sidedoor.demo.shop.repository.Staff;
 import cherry.sidedoor.demo.shop.repository.Stock;
 
 /**
@@ -64,6 +65,8 @@ public class ShopAdmin {
                         .query((rs, n) -> new Customer(rs.getString("id"), rs.getString("name"),
                                 rs.getString("address"), rs.getString("email")))
                         .list(),
+                jdbc.sql("select id, name from staff order by id")
+                        .query((rs, n) -> new Staff(rs.getString("id"), rs.getString("name"))).list(),
                 jdbc.sql("select product_code, name, unit_price, quantity from stock order by product_code")
                         .query((rs, n) -> new Stock(rs.getString("product_code"), rs.getString("name"),
                                 rs.getBigDecimal("unit_price"), rs.getInt("quantity")))
@@ -83,6 +86,7 @@ public class ShopAdmin {
         jdbc.sql("delete from orders").update();
         jdbc.sql("delete from stock").update();
         jdbc.sql("delete from customer").update();
+        jdbc.sql("delete from staff").update();
         ResourceDatabasePopulator populator = new ResourceDatabasePopulator(new ClassPathResource("data.sql"));
         populator.setSqlScriptEncoding("UTF-8");
         populator.execute(dataSource);

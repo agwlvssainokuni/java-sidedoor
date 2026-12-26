@@ -109,10 +109,13 @@ class ShopAdminTest {
     }
 
     @Test
-    void 一覧には顧客と在庫と注文が並ぶ() {
+    void 一覧には顧客と操作する人と在庫と注文が並ぶ() {
         JsonNode initial = get("/api/shop");
         assertThat(initial.get("customers").valueStream().map(c -> c.get("id").stringValue()))
                 .containsExactly("C001", "C002");
+        assertThat(initial.get("staff").valueStream().map(s -> s.get("id").stringValue()))
+                .containsExactly("S001", "S002");
+        assertThat(initial.get("staff").get(0).get("name").stringValue()).isEqualTo("佐藤 一郎");
         assertThat(initial.get("stocks").valueStream().map(s -> s.get("productCode").stringValue()))
                 .containsExactly("P001", "P002");
         assertThat(initial.get("stocks").get(0).get("name").stringValue()).isEqualTo("万年筆");
@@ -154,6 +157,7 @@ class ShopAdminTest {
         assertThat(shop.get("orders")).hasSize(1);
         assertThat(shop.get("stocks").get(0).get("quantity").asInt()).isZero();
         assertThat(shop.get("customers")).hasSize(2);
+        assertThat(shop.get("staff")).hasSize(2);
 
         JsonNode reset = mapper.readTree(client.post().uri("/api/shop/reset").retrieve().body(String.class));
         assertThat(reset.get("orders")).isEmpty();

@@ -1713,6 +1713,16 @@ public class StubScriptGeneratorTest {
         assertThat(invoke("enterAs", new Slip("A2", "C1", 9, new BigDecimal("1.50"), null), "x")).isEqualTo("記録");
     }
 
+    /** 認証の引数は、どのリクエストでも同じなので、見分けに使えない。 */
+    @Test
+    void コントローラに入る前の呼出しの引数は見ない() {
+        start("lookup", "C1", "").returned("認証");
+        recording.enterHandler();
+        start("lookup", "A1", "").returned("最初");
+        start("enter", new Slip("A1", "C1", 2, new BigDecimal("1.50"), null)).returned("記録");
+        assertThat(comments(generate(2))).containsExactly("// arg0 は、slipNo で見分けています");
+    }
+
     @Test
     void 最初の呼出しの引数と同じ値の項目がなければ宣言の順に10個まで使う() {
         Wide wide = Wide.from(1);

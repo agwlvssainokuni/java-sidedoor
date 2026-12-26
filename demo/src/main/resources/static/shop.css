@@ -89,6 +89,8 @@ a { color: var(--accent); }
 .guide .hint { margin: 0.2rem 0 0; }
 #reset-title { margin-bottom: 0.2rem; }
 .tables { margin-bottom: 1rem; }
+.operator { margin-bottom: 1rem; }
+.operator .field { max-width: 22rem; }
 
 .form { display: grid; gap: 0.6rem 0.9rem; grid-template-columns: minmax(0, 1fr); margin-top: 0.4rem; }
 @media (min-width: 560px) and (max-width: 639px), (min-width: 900px) {
