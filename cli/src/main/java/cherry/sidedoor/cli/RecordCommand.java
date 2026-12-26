@@ -295,6 +295,13 @@ final class RecordCommand {
                 lines.add("warning: 記録した呼出しの外で失敗した可能性があります"
                         + (rollbackPoints.isEmpty() ? "" : "。rollback のメソッドに、更新を取り消すスタブを試してください"));
             }
+            if (body.has("uncompared")) {
+                lines.add("warning: 中身を比べられなかった呼出しがあります: " + body.path("uncompared").valueStream()
+                        .map(RecordCommand::target).collect(Collectors.joining(", ")));
+            }
+            if (body.path("truncated").asBoolean()) {
+                lines.add("warning: 呼出しが多すぎて、途中から記録していません");
+            }
             rollbackPoints.forEach(point -> lines.add("rollback: " + target(point)));
             if (body.has("suggested")) {
                 lines.add("candidate: " + title(differences, body.path("suggested").asInt()));

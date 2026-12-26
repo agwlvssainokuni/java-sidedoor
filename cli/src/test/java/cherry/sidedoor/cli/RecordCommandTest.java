@@ -263,6 +263,23 @@ class RecordCommandTest {
     }
 
     @Test
+    void 比べられなかった呼出しと途中から記録していないことを知らせる() throws Exception {
+        String body = """
+                {"base":1,"target":2,"differences":[],
+                 "uncompared":[{"index":0,"className":"a.b.Items","method":"all()","reason":"PersistentBag"},
+                               {"index":3,"className":"a.b.Stocks","method":"find(int)","reason":"大きすぎます"}],
+                 "truncated":true,"rollbackPoints":[]}""";
+        try (FakeServer s = new FakeServer(r -> ok(body))) {
+            assertThat(run("record", "compare", "--url", s.url()).out()).isEqualTo("""
+                    base=#1 target=#2
+                    differences=0
+                    warning: 中身を比べられなかった呼出しがあります: a.b.Items#all(), a.b.Stocks#find(int)
+                    warning: 呼出しが多すぎて、途中から記録していません
+                    """);
+        }
+    }
+
+    @Test
     void 違いがなければ要点だけ() throws Exception {
         String body = "{\"base\":1,\"target\":2,\"differences\":[],\"rollbackPoints\":[]}";
         try (FakeServer s = new FakeServer(r -> ok(body))) {
