@@ -229,6 +229,30 @@ class CopyTest {
         }
     }
 
+    /** 親の型変数が、子の型変数のままになっている。 */
+    static class ListHolder<E> extends Holder<List<E>> {
+
+        ListHolder(List<E> data) {
+            super(data);
+        }
+    }
+
+    /** 上限だけでは、Long か Integer かが決まらない。 */
+    record Range<N extends Number>(N from, N to) {
+    }
+
+    /** 型変数が自身を参照する。 */
+    static class Node<N extends Node<N>> {
+
+        @Nullable N next;
+
+        int depth;
+    }
+
+    @SuppressWarnings("rawtypes")
+    static class RawNode extends Node {
+    }
+
     record Items<K, T>(List<T> items, Map<K, T> index, Optional<T> first) {
     }
 
@@ -288,6 +312,16 @@ class CopyTest {
                     assertThat(copy.data).isEqualTo(P2);
                     assertThat(copy.array).containsExactly(P2);
                 });
+    }
+
+    @Test
+    void 型変数の上限や子の型変数までしか分からない項目も元の値に合わせる() {
+        assertThat(eval("copy(arg0, {to: 9})", new Range<>(1L, 5L))).isEqualTo(new Range<>(1L, 9L));
+        assertThat(eval("copy(arg0, {data: [9]})", new ListHolder<>(List.of(1L))))
+                .isInstanceOfSatisfying(ListHolder.class, copy -> assertThat(copy.data).isEqualTo(List.of(9L)));
+        assertThat(eval("copy(arg0, new Map([['to', 9]]))", new Range<>(1L, 5L))).isEqualTo(new Range<>(1L, 9L));
+        assertThat(eval("copy(arg0, {next: arg0, depth: 1})", new RawNode())).isInstanceOfSatisfying(RawNode.class,
+                copy -> assertThat(copy.next).isInstanceOf(RawNode.class).isNotSameAs(copy));
     }
 
     /** 親の型変数が決まっていれば、元の値がなくても変換できる。 */

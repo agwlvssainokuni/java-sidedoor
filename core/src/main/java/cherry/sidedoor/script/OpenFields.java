@@ -51,14 +51,19 @@ final class OpenFields {
 
     /** 型変数が何かが決まらない項目か。 */
     static boolean isOpen(Field field, Class<?> owner) {
-        return isOpen(ResolvableType.forField(field, owner), owner);
+        return isOpen(ResolvableType.forField(field, owner), owner, 0);
     }
 
-    private static boolean isOpen(ResolvableType type, Class<?> owner) {
+    private static boolean isOpen(ResolvableType type, Class<?> owner, int depth) {
+        if (depth > ValueConverter.MAX_TYPE_DEPTH) {
+            return false;
+        }
         return switch (type.getType()) {
-            case TypeVariable<?> variable -> type.resolve() == null || variable.getGenericDeclaration() == owner;
-            case ParameterizedType _ -> Stream.of(type.getGenerics()).anyMatch(each -> isOpen(each, owner));
-            case GenericArrayType _ -> isOpen(type.getComponentType(), owner);
+            // 上限(T extends Number)だけでは、Long か Integer かが決まらない。
+            case TypeVariable<?> variable when type.resolve() == null || variable.getGenericDeclaration() == owner -> true;
+            case TypeVariable<?> _, ParameterizedType _ ->
+                Stream.of(type.getGenerics()).anyMatch(each -> isOpen(each, owner, depth + 1));
+            case GenericArrayType _ -> isOpen(type.getComponentType(), owner, depth + 1);
             default -> false;
         };
     }

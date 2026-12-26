@@ -54,12 +54,10 @@ interface ScriptFunction extends ProxyExecutable {
         if (!(toJava(argument) instanceof Map<?, ?> fields)) {
             return null;
         }
-        if (!argument.isHostObject()) {
-            for (String name : argument.getMemberKeys()) {
-                if (ScriptValues.isUndefined(argument.getMember(name))) {
-                    throw new MisuseException("項目 %s の値が undefined です。null にするなら null と書いてください。Java の値の項目を読むときは、getName() のように、メソッドを呼んでください"
-                            .formatted(name));
-                }
+        for (String name : argument.getMemberKeys()) {
+            if (ScriptValues.isUndefined(argument.getMember(name))) {
+                throw new MisuseException("項目 %s の値が undefined です。null にするなら null と書いてください。Java の値の項目を読むときは、getName() のように、メソッドを呼んでください"
+                        .formatted(name));
             }
         }
         return fields;
