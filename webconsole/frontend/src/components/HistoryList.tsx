@@ -17,7 +17,7 @@
 import { scriptPreview } from '../history'
 import type { HistoryEntry, HistoryFailure } from '../history'
 import { Button } from './Button'
-import { ClassName } from './ClassName'
+import { ClassName, MethodName } from './ClassName'
 import { toShortMethod } from '../targets'
 
 const FAILURES: Record<HistoryFailure, string> = { THREW: '例外', ERROR: 'エラー' }
@@ -45,7 +45,7 @@ export function HistoryList({ entries, onSelect, onClear }: Props) {
           <li key={`${e.at}-${i}`}>
             <button type="button" className="item" onClick={() => onSelect(e)} title={e.script || '(引数なし)'}>
               <span className="item-head">
-                <span className="mono item-main">{toShortMethod(e.method)}</span>
+                <span className="mono item-main"><MethodName name={toShortMethod(e.method)} /></span>
                 {e.failure && FAILURES[e.failure] && <span className="badge ng">{FAILURES[e.failure]}</span>}
               </span>
               <span className="mono item-arg">{scriptPreview(e.script)}</span>

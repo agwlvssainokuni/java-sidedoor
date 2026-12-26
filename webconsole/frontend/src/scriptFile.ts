@@ -40,7 +40,11 @@ export function scriptFileName(shortMethod: string): string {
 }
 
 export function downloadText(fileName: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/javascript;charset=utf-8' }))
+  downloadBlob(fileName, new Blob([text], { type: 'text/javascript;charset=utf-8' }))
+}
+
+export function downloadBlob(fileName: string, blob: Blob) {
+  const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
   a.download = fileName
@@ -48,4 +52,12 @@ export function downloadText(fileName: string, text: string) {
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+/** まとめて保存する ZIP の名前。ブラウザの現地時刻を使う。 */
+export function stubArchiveFileName(now: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0')
+  const date = `${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}`
+  const time = `${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`
+  return `sidedoor-stubs-${date}-${time}.zip`
 }

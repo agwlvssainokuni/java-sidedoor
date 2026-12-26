@@ -17,22 +17,27 @@
 package cherry.sidedoor.autoconfigure;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
-import java.util.List;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.Filter;
 import jakarta.servlet.Servlet;
+import jakarta.servlet.ServletOutputStream;
+import jakarta.servlet.http.HttpServlet;
 
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.context.ApplicationContext;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.context.annotation.ImportCandidates;
@@ -47,6 +52,7 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
 import org.springframework.boot.webmvc.autoconfigure.DispatcherServletAutoConfiguration;
 import org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.convert.ConversionService;
 import org.springframework.core.env.MapPropertySource;
@@ -200,6 +206,27 @@ class SidedoorAutoConfigurationTest {
             context.getBean("sidedoorServlet", ServletRegistrationBean.class).getServlet().service(request, response);
             assertThat(response.getContentAsString()).startsWith("{\"enabled\":true,");
             assertThat(context.getBean(CallRecorder.class).isEnabled()).isTrue();
+        });
+    }
+
+    /** ダウンロードを途中でやめたとき。書きかけの ZIP に、エラーの JSON を重ねない。 */
+    @Test
+    void ZIPを書き始めてからの失敗はエラーの応答にしない() {
+        web.run(context -> {
+            MockHttpServletRequest request = new MockHttpServletRequest("GET", "/sidedoor/v1/stub-archive");
+            request.setPathInfo("/v1/stub-archive");
+            AtomicInteger opened = new AtomicInteger();
+            MockHttpServletResponse response = new MockHttpServletResponse() {
+                @Override
+                public ServletOutputStream getOutputStream() {
+                    opened.incrementAndGet();
+                    throw new UncheckedIOException(new IOException("切断"));
+                }
+            };
+            HttpServlet servlet = (HttpServlet) context.getBean("sidedoorServlet", ServletRegistrationBean.class).getServlet();
+            assertThatExceptionOfType(UncheckedIOException.class).isThrownBy(() -> servlet.service(request, response));
+            assertThat(opened).hasValue(1);
+            assertThat(response.getContentType()).isEqualTo("application/zip");
         });
     }
 

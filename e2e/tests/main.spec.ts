@@ -14,11 +14,15 @@
  * limitations under the License.
  */
 
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '../helpers/fixtures'
 import { root, startStack, type Stack } from '../helpers/stack'
 import { EXPECTED_SECURITY_HEADERS, SAMPLE, securityHeaders, selectTarget, setScript } from '../helpers/ui'
+
+/** JDK の jar コマンド(ubuntu・macOS のどちらでも使える)。 */
+const jarCommand = () => (process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', 'jar') : 'jar')
 
 const INT_STUB = 'toBeStubbed1(java.lang.Integer,java.lang.Integer)'
 const STUBBED1_URL = '/api/sample/stubbed1/int?p1=1030&p2=204'
@@ -337,6 +341,51 @@ for (const keyed of [false, true]) {
       const out = JSON.parse(r.stdout)
       expect(out).toMatchObject({ total: 1, ok: 1, ng: 0 })
       expect(out.results[0].response.value).toBe(7)
+    })
+
+    test('画面: まとめて保存した ZIP を展開し、CLI で登録し直すと元の一覧に戻る', async ({ page }) => {
+      const samples = path.join(root, 'demo', 'stub-samples')
+      expect((await stack.runCli(['stub', 'put', samples])).code).toBe(0)
+      await stack.demoFetch(`/sidedoor/v1/stub?className=${SAMPLE}&method=${INT_STUB}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ script: '// 日本語\r\n9999\r\n' }),
+      })
+      const stubsOf = async () =>
+        (JSON.parse((await stack.runCli(['stub', 'list', '--format', 'json'])).stdout).stubs as {
+          className: string
+          method: string
+          script: string
+        }[]).map(({ className, method, script }) => ({ className, method, script }))
+      const before = await stubsOf()
+      expect(before).toHaveLength(3)
+
+      await page.goto(stack.consoleUrl)
+      const list = page.getByRole('region', { name: 'スタブ一覧' })
+      await expect(list.getByRole('listitem')).toHaveCount(3)
+      const [download] = await Promise.all([
+        page.waitForEvent('download'),
+        list.getByRole('button', { name: 'まとめて保存' }).click(),
+      ])
+      expect(download.suggestedFilename()).toMatch(/^sidedoor-stubs-\d{8}-\d{6}\.zip$/)
+      const dir = test.info().outputPath('archive')
+      mkdirSync(dir, { recursive: true })
+      const zip = path.join(dir, download.suggestedFilename())
+      await download.saveAs(zip)
+      const expanded = path.join(dir, 'expanded')
+      mkdirSync(expanded, { recursive: true })
+      execFileSync(jarCommand(), ['xf', zip], { cwd: expanded })
+
+      await list.getByRole('button', { name: '全解除' }).click()
+      await page.getByRole('button', { name: 'すべて解除する' }).click()
+      await expect(list.getByText('登録済みのスタブはありません。')).toBeVisible()
+      expect(await stubsOf()).toHaveLength(0)
+
+      expect((await stack.runCli(['stub', 'put', expanded])).code).toBe(0)
+      expect(await stubsOf()).toEqual(before)
+      expect(await stubbed1()).toBe('9999')
+      await page.getByRole('button', { name: '再読込み' }).click()
+      await expect(list.getByRole('listitem')).toHaveCount(3)
     })
 
     test('画面: スタブのスクリプトを保存できる', async ({ page }) => {

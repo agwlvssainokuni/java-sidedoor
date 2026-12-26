@@ -85,6 +85,7 @@
 | `GET /stub` | スタブの取得 |
 | `PUT /stub` | スタブの登録・上書き |
 | `DELETE /stub` | スタブの解除 |
+| `GET /stub-archive` | 登録済みのスタブをまとめた ZIP |
 | `GET /beans` | Bean の候補 |
 | `GET /methods` | メソッドの候補 |
 | `GET /recording` | 記録しているかどうか |
@@ -143,8 +144,15 @@
 | `DELETE /stub?className=&method=` | | `{"removed": 1}`。未登録なら `{"removed": 0}` |
 | `GET /stubs[?className=]` | 登録時のクラス名で絞り込める | `{"stubs": [...]}`。クラス名、メソッドの順に並ぶ |
 | `DELETE /stubs[?className=]` | 同上 | `{"removed": <件数>}` |
+| `GET /stub-archive[?className=]` | 同上 | ZIP(`application/zip`)。`<クラス名>/<メソッド>.js` に、スクリプトをそのまま入れる。なければ、中身のない ZIP |
 
-`/stubs` の `className` は登録済みの名前との文字列比較で、存在しないクラスでもエラーにならない。空文字を指定した場合はどれにも一致しない(空のパラメータで全件を解除してしまう事故を防ぐ)。
+`/stubs` と `/stub-archive` の `className` は登録済みの名前との文字列比較で、存在しないクラスでもエラーにならない。空文字を指定した場合はどれにも一致しない(空のパラメータで全件を解除してしまう事故を防ぐ)。
+
+`/stub-archive` のファイル名には、`/methods` の `shortMethod` と同じ表記を使う。展開すると、[スクリプトファイルの規約](architecture.md#36-スクリプトファイル)どおりの配置になる。失敗したときは、ほかの操作と同じ JSON のエラーを返す。
+
+```bash
+curl -OJ -H "X-Sidedoor-Api-Key: $SIDEDOOR_API_KEY" http://localhost:8080/sidedoor/v1/stub-archive   # sidedoor-stubs.zip
+```
 
 ## 5. 入力支援
 

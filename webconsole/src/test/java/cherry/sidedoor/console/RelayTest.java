@@ -66,6 +66,19 @@ class RelayTest {
     }
 
     @Test
+    void バイナリの本文とContent_Typeを変えずに返す() throws Exception {
+        var r = TestSupport.CLIENT.send(
+                java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://localhost:" + port + "/sidedoor/v1/binary"))
+                        .GET().build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat(r.headers().firstValue("Content-Type")).contains("application/zip");
+        assertThat(r.headers().firstValue("Cache-Control")).contains("no-store");
+        assertThat(r.body()).isEqualTo(FakeBackend.BINARY);
+        assertSecurityHeaders(r);
+    }
+
+    @Test
     void 生のパスとクエリを保存し_コンテキストパスを付け_必要なヘッダだけを渡す() throws Exception {
         String target = "/sidedoor/v1/stub?className=a.B&method=toBeStubbed1(Integer,Integer)&x=%5Bz%5D%2F%20%E3%81%82&e=";
         var r = TestSupport.send(port, "GET", target, null, "Accept", "application/json", "Cookie", "sid=1",

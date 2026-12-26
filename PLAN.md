@@ -160,6 +160,7 @@
   - [x] Java のメソッドを括弧なしで値に使ったときと、オブジェクトを展開して写そうとしたときに、書き方を示す
   - [x] Web コンソールで、API が見つからないことと、古い core を区別する
   - [x] Web コンソールのクラス名を、パッケージの区切りで折り返す
+- [x] 登録済みのスタブを、クラス名のディレクトリ込みの ZIP でまとめて保存できるようにする
 
 ## 検証の記録
 
@@ -167,10 +168,10 @@
 
 | 対象 | 件数 |
 | :--- | ---: |
-| core(JUnit) | 1414 |
+| core(JUnit) | 1424 |
 | demo(JUnit) | 72 |
 | cli(JUnit) | 39 |
-| webconsole サーバ(JUnit) | 39 |
-| webconsole 画面(Vitest) | 371 |
+| webconsole サーバ(JUnit) | 40 |
+| webconsole 画面(Vitest) | 382 |
 | integration(JUnit) | 99 |
-| e2e(Playwright、共有キーなし・あり) | 92 |
+| e2e(Playwright、共有キーなし・あり) | 94 |

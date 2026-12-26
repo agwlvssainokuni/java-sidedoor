@@ -23,7 +23,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.function.Function;
-import java.util.stream.Collectors;
 
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -48,6 +47,7 @@ import cherry.sidedoor.resolve.ClassResolver;
 import cherry.sidedoor.resolve.MethodNotation;
 import cherry.sidedoor.resolve.MethodResolver;
 import cherry.sidedoor.stub.Stub;
+import cherry.sidedoor.stub.StubArchive;
 import cherry.sidedoor.stub.StubRegistry;
 import cherry.sidedoor.stub.StubScript;
 import cherry.sidedoor.stub.StubScriptCombiner;
@@ -70,6 +70,31 @@ public class SidedoorServlet extends HttpServlet {
     private static final long serialVersionUID = 1L;
 
     private static final Logger LOG = LoggerFactory.getLogger(SidedoorServlet.class);
+
+    /** JSON ではなく、そのまま書く応答の本文。{@link Operation} が返すと、JSON にせずに書く。 */
+    private static final class Attachment {
+
+        private final String contentType;
+
+        private final String fileName;
+
+        private final byte[] content;
+
+        Attachment(String contentType, String fileName, byte[] content) {
+            this.contentType = contentType;
+            this.fileName = fileName;
+            this.content = content;
+        }
+
+        void write(HttpServletResponse response) throws IOException {
+            response.setStatus(HttpServletResponse.SC_OK);
+            response.setContentType(contentType);
+            response.setHeader("Content-Disposition", "attachment; filename=\"" + fileName + "\"");
+            response.setContentLength(content.length);
+            response.getOutputStream().write(content);
+            response.getOutputStream().flush();
+        }
+    }
 
     /** 応答の本文にする値を返す。 */
     private interface Operation {
@@ -96,17 +121,18 @@ public class SidedoorServlet extends HttpServlet {
     private final transient ApiJson json;
 
     /** パス、HTTP メソッドごとの処理。 */
-    private final transient Map<String, Map<String, Operation>> operations = Map.of(
-            "/v1/invocations", Map.of("POST", this::invoke),
-            "/v1/stubs", Map.of("GET", this::listStubs, "DELETE", this::clearStubs),
-            "/v1/stub", Map.of("GET", this::getStub, "PUT", this::putStub, "DELETE", this::removeStub),
-            "/v1/beans", Map.of("GET", this::listBeans),
-            "/v1/methods", Map.of("GET", this::listMethods),
-            "/v1/recording", Map.of("GET", this::getRecording, "PUT", this::putRecording),
-            "/v1/records", Map.of("GET", this::listRecords, "DELETE", this::clearRecords),
-            "/v1/record", Map.of("GET", this::getRecord),
-            "/v1/record-script", Map.of("GET", this::writeScript),
-            "/v1/comparison", Map.of("GET", this::compareRecords));
+    private final transient Map<String, Map<String, Operation>> operations = Map.ofEntries(
+            Map.entry("/v1/invocations", Map.of("POST", this::invoke)),
+            Map.entry("/v1/stubs", Map.of("GET", this::listStubs, "DELETE", this::clearStubs)),
+            Map.entry("/v1/stub-archive", Map.of("GET", this::archiveStubs)),
+            Map.entry("/v1/stub", Map.of("GET", this::getStub, "PUT", this::putStub, "DELETE", this::removeStub)),
+            Map.entry("/v1/beans", Map.of("GET", this::listBeans)),
+            Map.entry("/v1/methods", Map.of("GET", this::listMethods)),
+            Map.entry("/v1/recording", Map.of("GET", this::getRecording, "PUT", this::putRecording)),
+            Map.entry("/v1/records", Map.of("GET", this::listRecords, "DELETE", this::clearRecords)),
+            Map.entry("/v1/record", Map.of("GET", this::getRecord)),
+            Map.entry("/v1/record-script", Map.of("GET", this::writeScript)),
+            Map.entry("/v1/comparison", Map.of("GET", this::compareRecords)));
 
     record StubView(String className, String method, String script, long runs, long replaced) {
 
@@ -152,10 +178,15 @@ public class SidedoorServlet extends HttpServlet {
     protected void service(HttpServletRequest request, HttpServletResponse response) throws IOException {
         int status;
         String body;
+        Attachment attachment = null;
         try {
             // フィルタは、対象アプリの中で転送(forward)された要求には動かないため、ここでも確かめる。
             guard.verify(request);
-            body = json.format(find(request, response).execute(request));
+            Object result = find(request, response).execute(request);
+            if (result instanceof Attachment made) {
+                attachment = made;
+            }
+            body = attachment == null ? json.format(result) : "";
             status = HttpServletResponse.SC_OK;
         } catch (SidedoorException e) {
             body = json.format(ErrorView.of(e));
@@ -165,7 +196,12 @@ public class SidedoorServlet extends HttpServlet {
             body = json.format(ErrorView.ofUnexpected(e));
             status = ErrorCode.INTERNAL_ERROR.status();
         }
-        json.write(response, status, body);
+        // 書き始めてからの失敗(相手が切断したときなど)に、エラーの JSON を重ねない。
+        if (attachment == null) {
+            json.write(response, status, body);
+        } else {
+            attachment.write(response);
+        }
     }
 
     /** パスと HTTP メソッドに対応する処理を探す。パスだけが合うときは、{@code Allow} ヘッダも付ける。 */
@@ -198,6 +234,11 @@ public class SidedoorServlet extends HttpServlet {
 
     private Object listStubs(HttpServletRequest request) {
         return new StubsView(stubRegistry.list(request.getParameter("className")).stream().map(StubView::of).toList());
+    }
+
+    private Object archiveStubs(HttpServletRequest request) throws IOException {
+        return new Attachment("application/zip", "sidedoor-stubs.zip",
+                StubArchive.create(stubRegistry.list(request.getParameter("className"))));
     }
 
     private Object clearStubs(HttpServletRequest request) throws Exception {
@@ -238,14 +279,12 @@ public class SidedoorServlet extends HttpServlet {
         String methodName = request.getParameter("methodName");
         Class<?> type = classResolver.resolve(requiredParameter(request, "className"));
         List<Method> candidates = MethodResolver.candidates(type);
-        Map<String, Long> counts = candidates.stream()
-                .collect(Collectors.groupingBy(MethodNotation::shortened, Collectors.counting()));
+        Function<Method, String> display = MethodNotation.display(candidates);
         return new MethodsView(candidates.stream()
                 .filter(method -> methodName == null || methodName.isBlank()
                         || method.getName().equals(methodName.strip()))
                 .map(method -> new MethodView(MethodNotation.canonical(method),
-                        counts.getOrDefault(MethodNotation.shortened(method), 0L) == 1
-                                ? MethodNotation.shortened(method) : MethodNotation.canonical(method),
+                        display.apply(method),
                         method.getReturnType().getTypeName(), method.getDeclaringClass().getName(),
                         MethodNotation.actual(method, type), MethodNotation.actualReturnType(method, type)))
                 .toList());

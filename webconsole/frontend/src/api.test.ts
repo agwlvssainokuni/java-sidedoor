@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { fetchStub, invoke } from './api'
+import { fetchStub, fetchStubArchive, invoke } from './api'
 
 function respond(status: number, body: string, contentType = 'application/json') {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status, headers: { 'Content-Type': contentType } })))
@@ -61,5 +61,30 @@ describe('api の失敗の区別', () => {
     expect(url).toBe('/sidedoor/v1/invocations')
     expect((init as RequestInit).headers).toMatchObject({ 'Content-Type': 'application/json' })
     expect(JSON.parse((init as RequestInit).body as string)).toEqual({ className: 'a.B', method: 'm()', script: '1' })
+  })
+})
+
+describe('fetchStubArchive', () => {
+  it('application/zip の成功は Blob で返す', async () => {
+    respond(200, 'PK', 'application/zip')
+    const r = await fetchStubArchive()
+    expect(r.ok && (await r.data.text())).toBe('PK')
+    expect(vi.mocked(fetch).mock.calls[0]![1]).toMatchObject({ headers: { Accept: 'application/zip' } })
+  })
+
+  it('成功でも ZIP でなければ not-json(ログイン画面の HTML など)', async () => {
+    respond(200, '<html>login</html>', 'text/html')
+    expect(await fetchStubArchive()).toMatchObject({ ok: false, failure: { type: 'not-json', status: 200 } })
+    respond(200, '{"stubs":[]}', 'application/json')
+    expect(await fetchStubArchive()).toMatchObject({ ok: false, failure: { type: 'not-json', status: 200 } })
+  })
+
+  it('エラーの分類は JSON の API と同じ', async () => {
+    respond(404, JSON.stringify({ code: 'PATH_NOT_FOUND', message: 'x' }))
+    expect(await fetchStubArchive()).toMatchObject({ ok: false, failure: { type: 'http', status: 404 } })
+    respond(401, '')
+    expect(await fetchStubArchive()).toMatchObject({ ok: false, failure: { type: 'unauthorized' } })
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
+    expect(await fetchStubArchive()).toMatchObject({ ok: false, failure: { type: 'network' } })
   })
 })

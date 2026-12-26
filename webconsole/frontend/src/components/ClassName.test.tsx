@@ -15,7 +15,14 @@
  */
 
 import { render } from '@testing-library/react'
-import { ClassName } from './ClassName'
+import { ClassName, MethodName } from './ClassName'
+
+describe('MethodName', () => {
+  it('文字は変えずに、引数の区切りの後で折り返せるようにする', () => {
+    const { container } = render(<MethodName name="add(BigDecimal,BigDecimal)" />)
+    expect(container.innerHTML).toBe('add(BigDecimal,<wbr>BigDecimal)')
+  })
+})
 
 describe('ClassName', () => {
   it('文字は変えずに、パッケージの区切りの後で折り返せるようにする', () => {
