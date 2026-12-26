@@ -1970,10 +1970,9 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
 describe('記録のタブ: 長い例外のメッセージの畳み', () => {
   const LONG = `${'x'.repeat(250)}END`
-  const LONG_HEAD = `${'x'.repeat(160)}…`
   const withMessage = (message: string, target = 13) => {
     const d = structuredClone(detail13)
-    d.calls[0]!.exception.message = message
+    d.calls[0]!.exception!.message = message
     ;(d as any).exception = { type: 'a.b.DuplicateException', message }
     details[target] = d
   }

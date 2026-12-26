@@ -15,5 +15,6 @@
     "noEmit": true,
     "types": ["vite/client", "vitest/globals", "@testing-library/jest-dom"]
   },
+  // 大文字小文字と拡張子だけが違う名前(a.test.ts と A.test.tsx など)を並べない。macOS と Windows では、片方が黙って型検査から漏れる。
   "include": ["src", "vite.config.ts"]
 }
