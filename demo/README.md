@@ -240,17 +240,17 @@ sidedoor record compare                # 違いと、原因の候補を示す
 
 最後の行の `candidate:` に、2回目の失敗の原因になった `PaymentGateway#charge` が出ます。画面の「スタブの候補」に出るのも、同じメソッドです。
 
-続けて、候補からスタブのファイルを作って登録し、同じ注文をもう一度送ります。
+続けて、スタブのファイルをまとめて作って登録し、同じ注文をもう一度送ります。
 
 ```bash
-sidedoor record stub my-order-stubs    # 候補のスタブを、ファイルにする
+sidedoor record stub my-order-stubs    # 決済、注文の登録、メールの送信の3つを、ファイルにする
 sidedoor stub put my-order-stubs       # 登録する
 curl -s -X POST -H 'Content-Type: application/json' \
   -d '{"orderNo": "CLI-1", "customerId": "C001", "productCode": "P002", "quantity": 1}' \
   http://localhost:8080/api/orders; echo
 ```
 
-今度は、別の原因(「注文番号が重複しています」)で失敗します。上の3つのコマンドをもう一度実行すると、`OrderRepository#insert` のスタブが加わり、注文は成功します。何度送っても成功します。終わったら、`sidedoor stub clear` でスタブを解除し、`sidedoor record stop` で記録を止めます。オプションの一覧は[ユーザガイド](../docs/guide.md#34-記録して比べる)にあります。
+注文は成功し、何度送っても成功します。決済の二重受付の先にある、注文番号の重複でも失敗しません。終わったら、`sidedoor stub clear` でスタブを解除し、`sidedoor record stop` で記録を止めます。オプションの一覧は[ユーザガイド](../docs/guide.md#34-記録して比べる)にあります。
 
 ## 12. 記録で値が隠れることを確かめる
 

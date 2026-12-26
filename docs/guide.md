@@ -474,18 +474,29 @@ candidate: [3] EXCEPTION com.example.gateway.PaymentGateway#charge(java.lang.Str
 
 `candidate` が、最も見込みのある候補です。原因と断定するものではありません。
 
-**3. スタブを作って登録する。** 候補を、成功したときと同じ結果にするスクリプトのファイルを作ります。作っただけでは効かないので、中身を確かめてから登録します。
+**3. スタブを作って登録する。** 失敗の原因と、その先で行われなかった処理を、成功したときと同じ結果にするファイルを、まとめて作ります。作っただけでは効かないので、中身を確かめてから登録します。
 
 ```bash
 sidedoor record stub stubs     # stubs/<クラス名>/<メソッド>@<引数の値>.js を作る
 sidedoor stub put stubs        # 登録する
 ```
 
-`warning` が出たら、記録と同じにできなかった点などがあります。ファイルの先頭のコメントを確かめ、必要なら書き足します。
+```text
+compared: base=#1 target=#2
+OK stubs/com.example.gateway.PaymentGateway/charge(String,BigDecimal)@A-1,800.00.js
+  target: com.example.gateway.PaymentGateway#charge(java.lang.String,java.math.BigDecimal)@A-1,800.00
+  form: CONDITIONAL
+OK stubs/com.example.repository.OrderRepository/insert(Order)@A-1,C001,P002,1.js
+  target: com.example.repository.OrderRepository#insert(com.example.repository.Order)@A-1,C001,P002,1
+  form: CONDITIONAL
+total=2
+```
 
-**4. もう一度送る。** 別の原因で失敗したら、2 に戻ります。候補が合わないようなら、次のどちらかを試します。
+`warning` が出たら、記録と同じにできなかった点や、ほかのリクエストにも効くことなどを知らせています。ファイルの先頭のコメントを確かめ、必要なら書き足します。
 
-- **ほかの違いから作る**: `record compare` に `[1]` のように出る番号で選びます。例: `sidedoor record stub stubs --difference 1`
+**4. もう一度送る。** これで、同じリクエストが何度でも成功します。まだ失敗するときは、2 に戻るか、次のどちらかを試します。
+
+- **1つの違いの分だけを作る**: `record compare` に `[1]` のように出る番号で選びます。例: `sidedoor record stub stubs --difference 1`
 - **更新だけを取り消す**: `rollback` のメソッドに、元の処理を動かして更新だけを取り消すスタブを作ります。例: `sidedoor record stub stubs --rollback`。決済やメールの送信のような、データベースの外への作用は取り消せません。その処理が2回目に失敗するときは、2 に戻って、そのスタブも作ります。くわしくは[更新だけを取り消す](#更新だけを取り消す)を見てください。
 
 終わったら、`sidedoor record stop` で記録を止めます。
@@ -496,7 +507,7 @@ sidedoor stub put stubs        # 登録する
 | `sidedoor record list` | 記録したリクエストを、新しい順に一覧する。`#3` のような番号が付く |
 | `sidedoor record show 3` | 番号 3 の記録の、呼出しの順番、引数、戻り値を表示する |
 | `sidedoor record compare` | 2つの記録を比べる |
-| `sidedoor record stub DIR` | 比べた結果から、スタブのファイルを作る |
+| `sidedoor record stub DIR` | 成功した記録と同じ結果になる、スタブのファイルをまとめて作る |
 | `sidedoor record clear` | 記録をすべて消す |
 
 | `compare` と `stub` のオプション | 内容 |
@@ -505,10 +516,10 @@ sidedoor stub put stubs        # 登録する
 
 | `stub` のオプション | 内容 |
 | :--- | :--- |
-| `--difference N` | 候補の代わりに、`[N]` の違いから作る |
+| `--difference N` | まとめる代わりに、`[N]` の違いの分だけを作る |
 | `--rollback` | 更新だけを取り消すスタブを作る |
-| `--always` | 引数によらず、いつも同じ結果を返す形にする。引数が毎回変わるときに使う。ほかの処理でも、元の処理が動かなくなる |
-| `--force` | 同じ名前のファイルを置き換える。同じ引数の分を作り直すときに使う。付けなければ、直した内容を消さないよう、エラーになる |
+| `--always` | `--difference` と一緒に使う。引数によらず、いつも同じ結果を返す形にする。引数が毎回変わるときに使う。ほかの処理でも、元の処理が動かなくなる |
+| `--force` | 内容の違う、同じ名前のファイルを置き換える。付けなければ、直した内容を消さないよう、エラーになる |
 
 **別のリクエストの分も足す。** 同じメソッドに、別の注文なども対応させるときも、同じ手順です。別のリクエストを2回送り、`record stub` でファイルを作り、`stub put` で登録します。ファイルは `<メソッド>@<引数の値>.js` という名前になるので、先に作った分は残り、どちらも効きます([複数のスタブ](#45-1つのメソッドに複数のスタブを当てる))。
 

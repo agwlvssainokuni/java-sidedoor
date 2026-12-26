@@ -94,6 +94,8 @@
 | `DELETE /records` | 記録をすべて消す |
 | `GET /record` | 記録の取得 |
 | `GET /comparison` | 2つの記録の比較 |
+| `GET /record-script` | 記録した呼出し1つと同じ結果になるスクリプト |
+| `GET /replay` | 成功した記録を何度でも成功させる、スタブの組 |
 
 ## 3. `POST /invocations`
 
@@ -299,7 +301,7 @@ curl -OJ -H "X-Sidedoor-Api-Key: $SIDEDOOR_API_KEY" http://localhost:8080/sidedo
 
 `GET /record-script?id=&call=[&target=&targetCall=]`: 記録(`id`)の中の呼出し(`calls` の `index`)と同じ結果になる、スタブのスクリプトを作る。登録はしない。対象アプリのクラスのオブジェクトを試しに組み立てて、記録と同じになるかを確かめる。
 
-できるだけ、記録と同じ引数のときだけその結果を返し、ほかの引数では元の処理を行う形にする。引数がオブジェクトなら、その中の値で見分ける。`target` と `targetCall` には、比べた相手の記録と、その中の対応する呼出しを指定する。2つの呼出しで値の違う引数や、オブジェクトの中の値(日時など)は、次の呼出しでも変わると考えられるので、条件に含めない。指定するなら両方とし、同じメソッドの呼出しでなければ `INVALID_REQUEST`。
+できるだけ、記録と同じ引数のときだけその結果を返し、ほかの引数では次のスタブか元の処理へ進む形にする。引数がオブジェクトなら、その中の値で見分ける。`target` と `targetCall` には、比べた相手の記録と、その中の対応する呼出しを指定する。2つの呼出しで値の違う引数や、オブジェクトの中の値(日時など)は、次の呼出しでも変わると考えられるので、条件に含めない。指定するなら両方とし、同じメソッドの呼出しでなければ `INVALID_REQUEST`。
 
 ```json
 { "className": "a.b.CustomerRepository", "method": "findByName(java.lang.String)",
@@ -330,3 +332,33 @@ curl -OJ -H "X-Sidedoor-Api-Key: $SIDEDOOR_API_KEY" http://localhost:8080/sidedo
 比べるのは、戻り値か、投げた例外(型、メッセージ、原因の型、独自の項目)である。引数のオブジェクトの書換えは、再現せず、`notes` に示す。並びの中や、入れ子の内側のオブジェクトの書換えは、分からないので示さない。
 
 記録か呼出しがなければ `RECORD_NOT_FOUND`、結果の写しがなければ(大きすぎる、秘密の値として隠した、`InputStream` のように組み立てられないなど)理由とともに `SCRIPT_UNAVAILABLE`。
+
+`GET /replay?base=[&target=]`: 成功した記録(`base`)から、同じリクエストを何度でも成功させる、スタブの組を作る。登録はしない。失敗の原因が複数あっても、失敗した所より先で何が起きるかは、成功した記録に残っているので、まとめて作れる。
+
+差し替えるのは、内側の呼出しを記録していない、末端の呼出しだけである。リポジトリや外部サービスのクライアントを差し替え、それを使う処理は、本来のコードを動かす。コントローラに入る前の呼出しは除く。
+
+```json
+{ "stubs": [
+    { "call": 6, "className": "a.b.PaymentGateway", "method": "charge(java.lang.String,java.math.BigDecimal)",
+      "difference": "EXCEPTION", "recommended": true, "name": "A-1,800.00", "form": "CONDITIONAL",
+      "script": "// 記録 #1 の charge(String,BigDecimal) と同じ結果にする\n…", "notes": [], "warnings": [] } ],
+  "unavailable": [
+    { "call": 9, "className": "a.b.Files", "method": "open(java.lang.String)", "difference": "CALL",
+      "reason": "この呼出しの結果からは、スクリプトを作れません: …" } ] }
+```
+
+| 項目 | 内容 |
+| :--- | :--- |
+| `stubs` | 末端の呼出しを、メソッドごとに1つにまとめたもの。呼び出した順。`name`、`form`、`script`、`notes`、`warnings` は、`/record-script` の勧める形と同じ |
+| `unavailable` | スクリプトを作れなかった呼出しと、その理由(`reason`) |
+| `call` | 元にした呼出しの、`base` の `calls` での `index` |
+| `difference` | `target` との違い(`kind`)。`CALL` は、`target` では行われなかったことを表す。違いがないか、`target` がなければ省略 |
+| `recommended` | 登録を勧めるか |
+
+`target`(失敗した記録)があれば、結果が違った呼出しと、`target` では行われなかった呼出しを勧める。次のものは勧めない。
+
+- 毎回変わりそうな値(日時など)だけの違い。
+- `EXCEPTION`・`PRESENCE`・`TYPE` の違いより手前にある `VALUE` の違い。値が違っても、処理は先へ進んでいるので、原因ではない。差し替えると、ほかのリクエストに、記録したときの値(在庫の数など)を見せ続けることになる。
+- 引数で見分けられず、いつも返す形(`UNCONDITIONAL`)になるもの。採番なら、ほかのリクエストにも同じ番号を返してしまう。`EXCEPTION`・`PRESENCE`・`TYPE` の違いのときだけ勧める。
+
+`target` がなければ、`CONDITIONAL` になるものをすべて勧める。失敗を待たずに用意できるが、参照の結果も記録したときの値に固定する。

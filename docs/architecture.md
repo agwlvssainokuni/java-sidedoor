@@ -469,8 +469,8 @@ record status            記録しているかと、隠す値の名前を表示�
 record list              記録したリクエストを、新しい順に一覧する
 record show ID           1つの記録の、呼出しの一覧を表示する
 record compare [--base ID] [--target ID]  2つの記録を比べる
-record stub DIR [--base ID] [--target ID] [--difference N | --rollback] [--always] [--force]
-                         比べた結果から、スタブのファイルを作る
+record stub DIR [--base ID] [--target ID] [--difference N [--always] | --rollback] [--force]
+                         成功した記録と同じ結果になる、スタブのファイルをまとめて作る
 record clear             記録をすべて消す
 ```
 
@@ -511,12 +511,13 @@ JSON 出力は、次の1つの文書だけを標準出力に出す。
 - `record compare` は、省いた側を対象アプリが選ぶ([選び方](api.md#比べる2つの記録の選び方))。両方を省けば、最も新しい失敗と、それに合う成功を比べる。
 - 比べられれば、違いがあってもなくても、終了コードは 0 とする。比べる相手がなければ 1 とする。
 - テキスト出力では、違いを終わった順に並べ、最後に候補(`candidate`)を出す。違いが多くても、端末に残るようにするためである。違いには、`record stub --difference` で選ぶための、1から始まる番号を付ける。
-- `record stub` は、比べて、候補の違い(`--difference` があればその違い)を基準と同じ結果にそろえるスクリプトを得て、`DIR/<クラス名>/<メソッド>@<名前>.js` に書く。名前は応答の `name` で、なければ `<メソッド>.js` とする。登録はしない。ファイル名は、Web コンソールの保存と同じく `/methods` の `shortMethod` による。
-  - 形は、応答の `forms` の先頭とする。`--always` なら、いつも返す形(`UNCONDITIONAL`)にする。
+- `record stub` は、比べた2つの記録で `/replay` を呼び、`recommended` のものを、`DIR/<クラス名>/<メソッド>@<名前>.js` に書く。名前は応答の `name` で、なければ `<メソッド>.js` とする。登録はしない。ファイル名は、Web コンソールの保存と同じく `/methods` の `shortMethod` による。
+  - `--difference N` なら、その違いの分だけを `/record-script` で作る。形は、応答の `forms` の先頭とする。`--always` も付ければ、いつも返す形(`UNCONDITIONAL`)にする。
   - `--rollback` では、`rollbackPoints` の先頭のメソッドに、その `script` を書く。
-  - 同じ名前のファイルがあれば、`--force` がない限り、書かずに失敗(1)とする。
-  - 違いがない、`CALL` の違いを選んだ、更新を取り消す場所がないときは、理由を示して失敗(1)とする。
-  - JSON 出力は `{"file": "...", "className": "...", "method": "...", "name": "...", "base": 1, "target": 2, "form": "CONDITIONAL", "warnings": []}`(`name` は、名前があるときだけ)。失敗では、API の応答本文か `{"error": "..."}` を出す。
+  - 内容の違うファイルがすでにあれば、`--force` がない限り、1つも書かずに失敗(1)とする。同じ内容なら、そのままでよいので、失敗にしない。
+  - 作れなかったもの(`unavailable`)は、違いのあるものだけを、理由とともに警告する。ほかに作れたものがあれば、終了コードは 0 とする。
+  - 勧められるものがない、`CALL` の違いを選んだ、更新を取り消す場所がないときは、理由を示して失敗(1)とする。
+  - JSON 出力は `{"base": 1, "target": 2, "stubs": [{"file": "...", "className": "...", "method": "...", "name": "...", "form": "CONDITIONAL", "warnings": []}], "unavailable": [], "warnings": []}`(`name` は、名前があるときだけ)。失敗では、API の応答本文か `{"error": "..."}` を出す。
 
 ## 5. webconsole
 
