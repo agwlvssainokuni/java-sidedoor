@@ -184,6 +184,34 @@ test.describe('注文のシナリオ', () => {
     await stack.clearStubs()
   })
 
+  test('スタブの値の誤りで失敗したとき、記録の内容の先頭で理由が分かる', async ({ page }) => {
+    await stack.clearStubs()
+    const target = new URLSearchParams({ className: `${SHOP}.external.PaymentGateway`, method: 'charge' })
+    const stubbed = await stack.demoFetch(`/sidedoor/v1/stub?${target}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ script: "({paymentNo: 'T-1', orderNo: arg0, amount: arg1, paidAt: 'today'})" }),
+    })
+    expect(stubbed.status).toBe(200)
+    expect((await stack.demoFetch('/sidedoor/v1/recording', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    })).status).toBe(200)
+    expect(await order('H-001', 'P002')).toBe(500)
+
+    await page.goto(stack.consoleUrl)
+    await page.getByRole('tab', { name: '記録' }).click()
+    const first = page.getByRole('region', { name: '記録の一覧' }).getByRole('listitem').first()
+    await expect(first).toContainText('"H-001"')
+    await first.getByRole('button', { name: /^内容/ }).click()
+    // クラス名が長く、理由は後ろにある。開く操作をしなくても読める。
+    const reason = page.getByRole('region', { name: '記録の内容' }).getByText(/for value \[today\][\s\S]*\["paidAt"\]/)
+    await expect(reason).toHaveCount(1)
+    await expect(reason).toBeInViewport({ ratio: 1 })
+    await stack.clearStubs()
+  })
+
   test('当てる場所を変えても、同じ注文を送り直せる', async () => {
     const put = async (dir: string) => {
       await stack.clearStubs()

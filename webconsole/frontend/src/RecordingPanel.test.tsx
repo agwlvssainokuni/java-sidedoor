@@ -1999,9 +1999,9 @@ describe('記録のタブ: 長い例外のメッセージの畳み', () => {
     withMessage('x'.repeat(201))
     const user = userEvent.setup()
     const region = await openDetail(user)
-    await within(region).findAllByText(`: ${'x'.repeat(160)}…`)
+    await within(region).findByText(`: ${'x'.repeat(160)}…`)
     const btns = toggles(region)
-    expect(btns).toHaveLength(2) // 呼出しと、記録そのもの
+    expect(btns).toHaveLength(1) // 記録そのものの例外は畳まない
     const b = btns[0]!
     expect(b).toHaveTextContent('全文を表示')
     expect(b).toHaveAttribute('aria-expanded', 'false')
@@ -2010,20 +2010,33 @@ describe('記録のタブ: 長い例外のメッセージの畳み', () => {
     expect(b).toHaveTextContent('先頭だけを表示')
     expect(b).toHaveAccessibleName('例外の先頭だけを表示')
     expect(b).toHaveFocus()
-    expect(within(region).getAllByText(`: ${'x'.repeat(201)}`)).toHaveLength(1)
+    expect(within(region).getAllByText(`: ${'x'.repeat(201)}`)).toHaveLength(2)
     await user.click(b)
     await waitFor(() => expect(b).toHaveAttribute('aria-expanded', 'false'))
     expect(b).toHaveFocus()
-    expect(within(region).queryByText(`: ${'x'.repeat(201)}`)).not.toBeInTheDocument()
+    expect(within(region).getAllByText(`: ${'x'.repeat(201)}`)).toHaveLength(1)
   })
 
   it('行数だけが超えるときも畳む。先頭の3行だけを示し、型名は畳まない', async () => {
     withMessage('l1\nl2\nl3\nl4\nl5')
     const user = userEvent.setup()
     const region = await openDetail(user)
-    await waitFor(() => expect(toggles(region)).toHaveLength(2))
-    expect(region.textContent).toContain('a.b.DuplicateException: l1\nl2\nl3…')
-    expect(region.textContent).not.toContain('l4')
+    await waitFor(() => expect(toggles(region)).toHaveLength(1))
+    const call = within(region).getAllByRole('listitem')[0]!
+    expect(call.textContent).toContain('a.b.DuplicateException: l1\nl2\nl3…')
+    expect(call.textContent).not.toContain('l4')
+  })
+
+  it('リクエスト全体の例外は、長くても畳まずに全文を示す', async () => {
+    withMessage(LONG)
+    const user = userEvent.setup()
+    const region = await openDetail(user)
+    const whole = await within(region).findByText(`: ${LONG}`)
+    expect(whole).toHaveClass('exception-message')
+    expect(whole.closest('li')).toBeNull() // 呼出しの中ではない
+    // 呼出しの例外は、畳んだまま。
+    expect(within(region).getByText(`: ${'x'.repeat(160)}…`).closest('li')).not.toBeNull()
+    expect(toggles(region)).toHaveLength(1)
   })
 
   it('引数と戻り値は、長くても畳まない', async () => {
@@ -2049,12 +2062,12 @@ describe('記録のタブ: 長い例外のメッセージの畳み', () => {
       await fireUser.click(inRec().getByRole('button', { name: /^内容: #13 / }))
       const region = inRec().getByRole('region', { name: '記録の内容' })
       await fireUser.click(toggles(region)[0]!)
-      expect(within(region).getAllByText(`: ${LONG}`)).toHaveLength(1)
+      expect(within(region).getAllByText(`: ${LONG}`)).toHaveLength(2) // 記録そのものの分を含む
       records = [summary(14, 'GET /api/new', 200, 1), ...RECORDS]
       await tick(2000)
       expect(inRec().getByText('GET /api/new')).toBeInTheDocument()
       expect(toggles(region)[0]).toHaveAttribute('aria-expanded', 'true')
-      expect(within(region).getAllByText(`: ${LONG}`)).toHaveLength(1)
+      expect(within(region).getAllByText(`: ${LONG}`)).toHaveLength(2) // 記録そのものの分を含む
     } finally {
       vi.useRealTimers()
     }
