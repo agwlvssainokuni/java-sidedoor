@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { Failure } from '../types'
+import type { Failure, ScriptForm } from '../types'
 import { FailureView } from './FailureView'
 
 export type OpMessage =
@@ -24,11 +24,9 @@ export type OpMessage =
   | { kind: 'warn'; text: string }
   | { kind: 'failed'; failure: Failure }
 
-export type ScriptShapeId = 'combined' | 'conditional' | 'unconditional'
-
 /** 記録から作ったスクリプトの、選べる形のひとつ。 */
 export interface ScriptShape {
-  id: ScriptShapeId
+  id: ScriptForm
   script: string
   message: OpMessage
 }

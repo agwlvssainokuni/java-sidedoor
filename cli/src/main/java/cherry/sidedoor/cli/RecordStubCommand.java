@@ -67,8 +67,8 @@ final class RecordStubCommand extends BaseCommand {
      * 作るスタブ。
      *
      * @param target {@code className} と {@code method} を持つもの
-     * @param form {@code combined}(登録済みのスクリプトに書き足す)、{@code conditional}(記録と同じ引数のときだけ返す)、
-     *     {@code unconditional}(いつも返す)、{@code rollback}(更新だけを取り消す)
+     * @param form {@code COMBINED}(登録済みのスクリプトに書き足す)、{@code CONDITIONAL}(条件に合う引数のときだけ返す)、
+     *     {@code UNCONDITIONAL}(いつも返す)、{@code ROLLBACK}(更新だけを取り消す)
      */
     private record Stub(JsonNode target, String form, String script, List<String> warnings) {
     }
@@ -124,36 +124,27 @@ final class RecordStubCommand extends BaseCommand {
         if (point.isMissingNode()) {
             throw new UnavailableException("更新を取り消す場所がありません。トランザクションを始めたメソッドは、記録した呼出しの中にありません");
         }
-        return new Stub(point, "rollback", point.path("script").asString(),
+        return new Stub(point, "ROLLBACK", point.path("script").asString(),
                 List.of("決済やメールの送信のような、データベースの外への作用は取り消せません。別に差し替えてください"));
     }
 
-    /** 基準と同じ結果にそろえるもの。登録済みのスクリプトに書き足せるなら、先に作った分が効かなくならないよう、書き足す。 */
+    /** 基準と同じ結果にそろえるもの。どの形を勧めるかと、形ごとの注意は、対象アプリが決める。 */
     private Stub aligned(Api api, JsonNode comparison) throws UnavailableException {
         JsonNode difference = difference(comparison);
         JsonNode made = get(api, "/record-script", Map.of("id", comparison.path("base").asString(),
                 "call", difference.path("base").path("index").asString(), "target", comparison.path("target").asString(),
                 "targetCall", difference.path("target").path("index").asString()));
-        String form = made.path("conditional").asBoolean() ? "conditional" : "unconditional";
-        JsonNode chosen = made;
-        String other = always ? "unconditional" : "combined";
-        if (made.has(other)) {
-            form = other;
-            chosen = made.path(other);
-        }
+        // 勧める形は先頭にある。いつも返す形は、必ずある。
+        JsonNode chosen = made.path("forms").valueStream()
+                .filter(form -> !always || form.path("form").asString().equals("UNCONDITIONAL")).findFirst().orElseThrow();
 
         List<String> warnings = new ArrayList<>();
         chosen.path("notes").forEach(note -> warnings.add(note.asString()));
+        chosen.path("warnings").forEach(warning -> warnings.add(warning.asString()));
         if (comparison.path("outsideCalls").asBoolean()) {
             warnings.add("記録した呼出しの外で失敗した可能性があります。--rollback で、更新を取り消すスタブを作れます");
         }
-        if (made.path("widened").asBoolean() && !form.equals("unconditional")) {
-            warnings.add("引数の値が違うリクエストと比べたので、値の違う引数を条件から外しています。ほかの処理にも効くことがあります");
-        }
-        if (made.path("registered").asBoolean() && !form.equals("combined")) {
-            warnings.add("登録すると、いまのスタブと置き換わります");
-        }
-        return new Stub(made, form, chosen.path("script").asString(), warnings);
+        return new Stub(made, chosen.path("form").asString(), chosen.path("script").asString(), warnings);
     }
 
     private JsonNode difference(JsonNode comparison) throws UnavailableException {

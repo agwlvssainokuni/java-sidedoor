@@ -291,7 +291,7 @@ class ShopScenarioTest {
                 side.get("index").asInt());
         assertThat(script.status()).isEqualTo(200);
         putStub(script.body().get("className").stringValue(), script.body().get("method").stringValue(),
-                script.body().get("script").stringValue());
+                script.body().at("/forms/0/script").stringValue());
     }
 
     private static String name(JsonNode side) {
@@ -336,17 +336,21 @@ class ShopScenarioTest {
         JsonNode call = get("/sidedoor/v1/record?id={id}", id).body().get("calls").valueStream()
                 .filter(each -> name(each).equals(name)).findFirst().orElseThrow();
         JsonNode script = get("/sidedoor/v1/record-script?id={id}&call={call}", id, call.get("index").asInt()).body();
-        assertThat(script.get("conditional").booleanValue()).isTrue();
-        assertThat(script.get("notes")).isEmpty();
+        assertThat(form(script, "CONDITIONAL").get("notes")).isEmpty();
         return script;
+    }
+
+    private static JsonNode form(JsonNode script, String form) {
+        return script.get("forms").valueStream().filter(each -> each.get("form").stringValue().equals(form)).findFirst()
+                .orElseThrow();
     }
 
     /** {@link #recordScript} のスタブを登録し、そのスクリプトを返す。 */
     private String register(JsonNode record, String name) {
         JsonNode script = recordScript(record, name);
-        putStub(script.get("className").stringValue(), script.get("method").stringValue(),
-                script.get("script").stringValue());
-        return script.get("script").stringValue();
+        String conditional = form(script, "CONDITIONAL").get("script").stringValue();
+        putStub(script.get("className").stringValue(), script.get("method").stringValue(), conditional);
+        return conditional;
     }
 
     @Test
@@ -407,13 +411,13 @@ class ShopScenarioTest {
         }
 
         for (String name : List.of("PaymentGateway.charge", "OrderRepository.insert")) {
-            assertThat(recordScript(records.get(1), name).get("registered").booleanValue()).isFalse();
+            assertThat(recordScript(records.get(1), name).at("/forms/0/form").stringValue()).isEqualTo("CONDITIONAL");
             register(records.get(1), name);
             JsonNode script = recordScript(records.get(0), name);
-            assertThat(script.get("registered").booleanValue()).isTrue();
-            assertThat(script.at("/combined/notes")).isEmpty();
+            assertThat(script.at("/forms/0/form").stringValue()).isEqualTo("COMBINED");
+            assertThat(script.at("/forms/0/notes")).isEmpty();
             putStub(script.get("className").stringValue(), script.get("method").stringValue(),
-                    script.at("/combined/script").stringValue());
+                    script.at("/forms/0/script").stringValue());
             for (String no : orders) {
                 Result result = place(no, "C001", code);
                 if (name.equals("PaymentGateway.charge")) {

@@ -20,8 +20,6 @@ import java.util.List;
 
 import org.jspecify.annotations.Nullable;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
-
 /**
  * 記録した呼出しと同じ結果になる、スタブのスクリプト。
  *
@@ -29,11 +27,10 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * @param conditional 記録と同じ引数のときだけ結果を返すか。そうでなければ、引数によらず、いつも返す
  * @param unconditional 引数によらず、いつも結果を返す形。{@code conditional} が偽なら null
  */
-@JsonInclude(JsonInclude.Include.NON_NULL)
-public record StubScript(String className, String method, String script, List<String> notes, boolean conditional,
+record StubScript(String className, String method, String script, List<String> notes, boolean conditional,
         @Nullable Form unconditional) {
 
     /** スクリプトと、その注意。 */
-    public record Form(String script, List<String> notes) {
+    record Form(String script, List<String> notes) {
     }
 }

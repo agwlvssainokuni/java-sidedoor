@@ -50,13 +50,12 @@ import cherry.sidedoor.resolve.MethodResolver;
 import cherry.sidedoor.stub.Stub;
 import cherry.sidedoor.stub.StubArchive;
 import cherry.sidedoor.stub.StubRegistry;
-import cherry.sidedoor.stub.StubScript;
 import cherry.sidedoor.stub.StubScriptGenerator;
+import cherry.sidedoor.stub.StubScriptGenerator.Counterpart;
 import cherry.sidedoor.web.RecordViews.ComparisonView;
 import cherry.sidedoor.web.RecordViews.RecordView;
 import cherry.sidedoor.web.RecordViews.RecordingView;
 import cherry.sidedoor.web.RecordViews.RecordsView;
-import cherry.sidedoor.web.RecordViews.ScriptView;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -318,32 +317,23 @@ public class SidedoorServlet extends HttpServlet {
     private Object writeScript(HttpServletRequest request) {
         RequestRecord record = record(requiredId(request, "id"));
         CallRecord call = call(record, requiredId(request, "call"));
-        RequestRecord target = counterpart(request);
-        CallRecord counterpart = target == null ? null : counterpart(request, target, call);
-        StubScript made = scriptGenerator.generate(record, call, counterpart);
-        // 途中で登録や解除があっても食い違わないよう、1度だけ得る。
-        Stub registered = stubRegistry.find(made.className(), made.method());
-        return new ScriptView(made, registered != null,
-                registered == null ? null : scriptGenerator.combine(made, registered.script()),
-                // 日時のように毎回変わる引数なら、外れてよい。内容の違うリクエストでは、見分けに要る引数まで外れる。
-                RecordViews.trueOrNull(target != null && counterpart != null && target.differsInArguments(record)
-                        && !counterpart.arguments().equals(call.arguments())));
+        Counterpart counterpart = counterpart(request, call);
+        Stub registered = stubRegistry.find(call.target().className(), call.target().method());
+        return scriptGenerator.propose(record, call, counterpart, registered == null ? null : registered.script());
     }
 
-    /** 比べた相手の記録。指定がなければ null。 */
-    private @Nullable RequestRecord counterpart(HttpServletRequest request) {
-        return request.getParameter("target") == null && request.getParameter("targetCall") == null ? null
-                : record(requiredId(request, "target"));
-    }
-
-    /** 比べた相手の、同じメソッドの呼出し。 */
-    private static CallRecord counterpart(HttpServletRequest request, RequestRecord target, CallRecord call) {
+    /** 比べた相手。指定がなければ null。 */
+    private @Nullable Counterpart counterpart(HttpServletRequest request, CallRecord call) {
+        if (request.getParameter("target") == null && request.getParameter("targetCall") == null) {
+            return null;
+        }
+        RequestRecord target = record(requiredId(request, "target"));
         CallRecord counterpart = call(target, requiredId(request, "targetCall"));
         if (!counterpart.target().equals(call.target())) {
             throw new SidedoorException(ErrorCode.INVALID_REQUEST,
                     "target と targetCall には、同じメソッドの呼出しを指定してください");
         }
-        return counterpart;
+        return new Counterpart(target, counterpart);
     }
 
     private Object compareRecords(HttpServletRequest request) {

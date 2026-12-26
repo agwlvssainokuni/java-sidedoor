@@ -15,12 +15,13 @@
  */
 
 import { useId } from 'react'
-import type { ScriptShape, ScriptShapeId } from './OpStatus'
+import type { ScriptShape } from './OpStatus'
+import type { ScriptForm } from '../types'
 
-const LABELS: Record<ScriptShapeId, string> = {
-  combined: '登録済みのスクリプトに書き足す',
-  conditional: 'この引数のときだけ返す',
-  unconditional: 'いつも返す',
+const LABELS: Record<ScriptForm, string> = {
+  COMBINED: '登録済みのスクリプトに書き足す',
+  CONDITIONAL: 'この引数のときだけ返す',
+  UNCONDITIONAL: 'いつも返す',
 }
 
 /** 記録から作ったスクリプトの形を選ぶ。形が1つなら選ぶ余地がないので出さない。 */
@@ -30,8 +31,8 @@ export function ShapePicker({
   onChoose,
 }: {
   shapes: ScriptShape[]
-  chosen: ScriptShapeId
-  onChoose: (id: ScriptShapeId) => void
+  chosen: ScriptForm
+  onChoose: (id: ScriptForm) => void
 }) {
   const name = useId()
   if (shapes.length < 2) return null

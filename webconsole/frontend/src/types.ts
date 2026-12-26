@@ -216,20 +216,22 @@ export interface CallRef {
   call: number
 }
 
-/** 記録した呼出しと同じ結果になる、スタブのスクリプト。notes が空なら、同じ結果になることを確かめてある。 */
+/** 記録から作るスクリプトの形。 */
+export type ScriptForm = 'COMBINED' | 'CONDITIONAL' | 'UNCONDITIONAL'
+
+/** 選べるスクリプトの形のひとつ。notes が空なら、記録と同じ結果になることを確かめてある。 */
+export interface ProposedForm {
+  form: ScriptForm
+  script: string
+  /** 記録と同じにならない点。スクリプトの先頭のコメントにもある。 */
+  notes: string[]
+  /** この形を登録するときの注意。文の終わりに「。」は付かない。 */
+  warnings: string[]
+}
+
+/** 記録した呼出しと同じ結果になる、スタブのスクリプトの候補。forms は勧める順で、先頭が勧める形。 */
 export interface RecordScript {
   className: string
   method: string
-  script: string
-  notes: string[]
-  /** 記録と同じ引数のときだけ結果を返す形なら true。 */
-  conditional: boolean
-  /** conditional が true のときだけ付く、引数によらず返す形。 */
-  unconditional?: { script: string; notes: string[] }
-  /** 同じメソッドのスタブがいま登録されているか。登録すると置き換わる。 */
-  registered: boolean
-  /** 見分けに要る引数が条件から外れた。true のときだけ付く。 */
-  widened?: boolean
-  /** 登録済みのスクリプトに、この引数の分を書き足した形。 */
-  combined?: { script: string; notes: string[] }
+  forms: ProposedForm[]
 }

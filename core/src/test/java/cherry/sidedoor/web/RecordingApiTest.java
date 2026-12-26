@@ -61,6 +61,10 @@ class RecordingApiTest {
 
     private static final String ITEMS = Items.class.getName();
 
+    private static final String ALWAYS = "引数によらず、いつもこの結果を返すので、ほかの処理でも、元の処理を行わなくなります";
+
+    private static final String REPLACES = "登録すると、いまのスタブと置き換わります";
+
     @LocalServerPort
     private int port;
 
@@ -173,10 +177,11 @@ class RecordingApiTest {
         assertThat(response.status()).as(response.body()).isEqualTo(200);
         String title = "// 記録 #" + number(id) + " の find(int) と同じ結果にする\\n";
         assertThat(response.body()).isEqualTo("{\"className\":\"" + ITEMS + "\",\"method\":\"find(int)\","
-                + "\"script\":\"" + title + "const recorded = () => {\\n  if (arg0 === 1) return \\\"item1\\\"\\n"
-                + "  return proceed()  // 記録にない引数では、元の処理を行う\\n}\\nrecorded()\",\"notes\":[],"
-                + "\"conditional\":true,\"unconditional\":{\"script\":\"" + title + "\\\"item1\\\"\",\"notes\":[]},"
-                + "\"registered\":false}");
+                + "\"forms\":[{\"form\":\"CONDITIONAL\",\"script\":\"" + title
+                + "const recorded = () => {\\n  if (arg0 === 1) return \\\"item1\\\"\\n"
+                + "  return proceed()  // 記録にない引数では、元の処理を行う\\n}\\nrecorded()\",\"notes\":[],\"warnings\":[]},"
+                + "{\"form\":\"UNCONDITIONAL\",\"script\":\"" + title + "\\\"item1\\\"\",\"notes\":[],"
+                + "\"warnings\":[\"" + ALWAYS + "\"]}]}");
         assertThat(client.get("/stubs").body()).isEqualTo("{\"stubs\":[]}");
 
         assertError(client.get("/record-script?id=" + id + "&call=2"), 404, "RECORD_NOT_FOUND");
@@ -190,13 +195,17 @@ class RecordingApiTest {
         return response.json();
     }
 
+    private static List<String> forms(JsonNode script) {
+        return script.get("forms").valueStream().map(form -> form.get("form").stringValue()).toList();
+    }
+
     private void putItemStub(String script) {
         assertThat(client.put(query("/stub", "className", ITEMS, "method", "find"),
                 ApiClient.json(Map.of("script", script))).status()).isEqualTo(200);
     }
 
     @Test
-    void 登録済みのスタブがあればregisteredを真にし書き足せればcombinedを付ける() {
+    void 登録済みのスタブに書き足せればその形を先頭にし置き換わる形ではそのことを知らせる() {
         long first = recorded("/items/1").get("id").longValue();
         app.get("/items/2");
         long second = records(2).getFirst().get("id").longValue();
@@ -204,19 +213,17 @@ class RecordingApiTest {
 
         putItemStub("9999");
         JsonNode script = script(first);
-        assertThat(script.propertyNames()).containsExactly("className", "method", "script", "notes", "conditional",
-                "unconditional", "registered");
-        assertThat(script.get("registered").booleanValue()).isTrue();
+        assertThat(forms(script)).containsExactly("CONDITIONAL", "UNCONDITIONAL");
+        assertThat(script.at("/forms/0/warnings").toString()).isEqualTo("[\"" + REPLACES + "\"]");
+        assertThat(script.at("/forms/1/warnings").toString()).isEqualTo("[\"" + ALWAYS + "\",\"" + REPLACES + "\"]");
 
-        putItemStub(script.get("script").stringValue());
+        putItemStub(script.at("/forms/0/script").stringValue());
         script = script(second);
-        assertThat(script.propertyNames()).containsExactly("className", "method", "script", "notes", "conditional",
-                "unconditional", "registered", "combined");
-        assertThat(script.get("registered").booleanValue()).isTrue();
-        assertThat(script.get("script").stringValue()).doesNotContain("arg0 === 1");
-        assertThat(script.get("combined").propertyNames()).containsExactly("script", "notes");
-        assertThat(script.at("/combined/notes").toString()).isEqualTo("[]");
-        assertThat(script.at("/combined/script").stringValue()).isEqualTo("""
+        assertThat(forms(script)).containsExactly("COMBINED", "CONDITIONAL", "UNCONDITIONAL");
+        assertThat(script.at("/forms/1/script").stringValue()).doesNotContain("arg0 === 1");
+        assertThat(script.at("/forms/0/notes").toString()).isEqualTo("[]");
+        assertThat(script.at("/forms/0/warnings").toString()).isEqualTo("[]");
+        assertThat(script.at("/forms/0/script").stringValue()).isEqualTo("""
                 // 記録 #%d の find(int) と同じ結果にする
                 // 記録 #%d の find(int) と同じ結果にする
                 const recorded = () => {
@@ -229,8 +236,8 @@ class RecordingApiTest {
         assertThat(client.get("/stubs").json().at("/stubs/0/script").stringValue()).doesNotContain("arg0 === 2");
 
         client.delete("/stubs");
-        assertThat(script(second).get("registered").booleanValue()).isFalse();
-        assertThat(script(second).has("combined")).isFalse();
+        assertThat(forms(script(second))).containsExactly("CONDITIONAL", "UNCONDITIONAL");
+        assertThat(script(second).at("/forms/0/warnings")).isEmpty();
     }
 
     /** 応答を作る間に登録や解除があっても、失敗せず、項目が食い違わない。 */
@@ -238,7 +245,7 @@ class RecordingApiTest {
     void 登録と解除が続いていてもスクリプトを返す() throws Exception {
         long id = recorded("/items/1").get("id").longValue();
         enable(false);
-        String made = script(id).get("script").stringValue();
+        String made = script(id).at("/forms/0/script").stringValue();
         AtomicBoolean finished = new AtomicBoolean();
         try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
             Future<?> changing = executor.submit(() -> {
@@ -250,7 +257,9 @@ class RecordingApiTest {
             try {
                 for (int i = 0; i < 100; i++) {
                     JsonNode script = script(id);
-                    assertThat(script.has("combined")).isEqualTo(script.get("registered").booleanValue());
+                    boolean combined = forms(script).contains("COMBINED");
+                    assertThat(script.at("/forms").valueStream().filter(form -> form.toString().contains(REPLACES)))
+                            .hasSize(combined ? 2 : 0);
                 }
             } finally {
                 finished.set(true);
@@ -267,13 +276,14 @@ class RecordingApiTest {
         Response response = client.get("/record-script?id=" + id + "&call=1&target=" + target + "&targetCall=1");
         assertThat(response.status()).as(response.body()).isEqualTo(200);
         assertThat(response.body()).isEqualTo("{\"className\":\"" + ITEMS + "\",\"method\":\"find(int)\","
-                + "\"script\":\"// 記録 #" + number(id) + " の find(int) と同じ結果にする\\n"
+                + "\"forms\":[{\"form\":\"UNCONDITIONAL\",\"script\":\"// 記録 #" + number(id)
+                + " の find(int) と同じ結果にする\\n"
                 + "// arg0 は、比べた呼出しと値が違うので、条件に含めていません\\n"
                 + "// 条件にできる引数がないので、引数によらず、いつもこの結果を返します\\n\\\"item1\\\"\","
-                + "\"notes\":[],\"conditional\":false,\"registered\":false,\"widened\":true}");
+                + "\"notes\":[],\"warnings\":[\"" + ALWAYS + "\"]}]}");
         JsonNode same = client.get("/record-script?id=" + id + "&call=1&target=" + id + "&targetCall=1").json();
-        assertThat(same.get("conditional").booleanValue()).isTrue();
-        assertThat(same.has("widened")).isFalse();
+        assertThat(forms(same)).containsExactly("CONDITIONAL", "UNCONDITIONAL");
+        assertThat(same.at("/forms/0/warnings")).isEmpty();
 
         String script = "/record-script?id=" + id + "&call=1";
         for (String query : List.of("&target=" + target, "&targetCall=1", "&target=&targetCall=1",
@@ -670,27 +680,6 @@ class RecordingApiTest {
         assertError(client.get("/comparison?base=x&target=1"), 400, "INVALID_REQUEST");
         assertError(client.get("/comparison?base=1"), 404, "RECORD_NOT_FOUND");
         assertError(client.get("/comparison?base=999999&target=999999"), 404, "RECORD_NOT_FOUND");
-    }
-
-    /** 引数の値の違う、load(1)(中で find(1))と load(2)(中で find(2))を、続けて呼ぶ要求と比べる。 */
-    @Test
-    void widenedは内容の違うリクエストと比べて引数が条件から外れるときだけ付ける(@Autowired Endpoints endpoints) {
-        endpoints.gate = new Gate();
-        endpoints.gate.opened.countDown();
-        enable(true);
-        app.get("/gate");
-        app.get("/items/1");
-        app.get("/items/2");
-        List<JsonNode> records = records(3);
-        String gate = "&target=" + records.getLast().get("id").longValue() + "&targetCall=";
-        String one = "/record-script?call=1&id=" + records.get(1).get("id").longValue() + gate;
-        String two = "/record-script?call=1&id=" + records.getFirst().get("id").longValue() + gate;
-        // 最初の load の引数が同じなら、内容の同じリクエストとみなす。
-        assertThat(client.get(one + 3).json().get("conditional").booleanValue()).isFalse();
-        assertThat(client.get(one + 3).json().has("widened")).isFalse();
-        assertThat(client.get(two + 1).json().get("widened").booleanValue()).isTrue();
-        assertThat(client.get(two + 3).json().get("conditional").booleanValue()).isTrue();
-        assertThat(client.get(two + 3).json().has("widened")).isFalse();
     }
 
     @Test
