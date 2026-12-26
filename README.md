@@ -56,7 +56,7 @@ Java 25 以上、Spring Boot 4.2 系に対応します。次の3つで組み込�
 | :--- | :--- |
 | `core` | 対象アプリに組み込むライブラリ。HTTP API とスタブの部品を提供する |
 | `webconsole` | ブラウザから操作する Web コンソール |
-| `cli` | スクリプトファイルを一括で処理するコマンド。CI 向け |
+| `cli` | スクリプトファイルの一括処理と、リクエストの記録・比較を行うコマンド。CI 向け |
 | `demo` | 組込みの参照実装 |
 | `integration` | Spring Security・Spring Data JPA・DevTools を使うアプリへの組込みを確かめるテスト |
 | `e2e` | 結合テストと、文書用の画面キャプチャ([使い方](e2e/README.md)) |

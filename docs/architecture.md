@@ -429,6 +429,13 @@ stub remove DIR...       ファイルに対応するスタブを解除する
 stub show DIR...         ファイルに対応するスタブの登録内容を表示する
 stub list [--class NAME]   登録済みのスタブを一覧する
 stub clear [--class NAME]  登録済みのスタブを一括解除する
+record start             リクエストの記録を始める
+record stop              記録を止める(記録は残る)
+record status            記録しているかと、隠す値の名前を表示する
+record list              記録したリクエストを、新しい順に一覧する
+record show ID           1つの記録の、呼出しの一覧を表示する
+record compare [--base ID] [--target ID]  2つの記録を比べる
+record clear             記録をすべて消す
 ```
 
 | 共通オプション | 内容 |
@@ -460,7 +467,14 @@ JSON 出力は、次の1つの文書だけを標準出力に出す。
   "results": [ { "file": "...", "className": "...", "method": "...", "ok": true, "response": {}, "error": "..." } ] }
 ```
 
-`response` は API の応答本文(あれば)、`error` は応答が得られなかったとき、または応答の本文が空か JSON でないときの説明(HTTP ステータスを含む)。`stub list` と `stub clear` では、API の応答本文(エラーを含む)をそのまま出し、応答が得られなければ `{"error": "..."}` を出す。
+`response` は API の応答本文(あれば)、`error` は応答が得られなかったとき、または応答の本文が空か JSON でないときの説明(HTTP ステータスを含む)。`stub list`、`stub clear`、`record` の各コマンドでは、API の応答本文(エラーを含む)をそのまま出し、応答が得られなければ `{"error": "..."}` を出す。
+
+`record` のコマンドは次のとおり。
+
+- `ID` は、`record list` に `#12` と出る番号か、API の `id`。番号の前の `#` は、付けても付けなくてもよい(シェルではコメントの始まりになるので、付けるなら引用符で囲む)。
+- `record compare` は、省いた側を対象アプリが選ぶ([選び方](api.md#比べる2つの記録の選び方))。両方を省けば、最も新しい失敗と、それに合う成功を比べる。
+- 比べられれば、違いがあってもなくても、終了コードは 0 とする。比べる相手がなければ 1 とする。
+- テキスト出力では、違いを終わった順に並べ、最後に候補(`candidate`)を出す。違いが多くても、端末に残るようにするためである。
 
 ## 5. webconsole
 
