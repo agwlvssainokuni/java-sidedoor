@@ -18,6 +18,8 @@ package cherry.sidedoor.web;
 
 import java.io.IOException;
 import java.lang.reflect.Method;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -119,6 +121,8 @@ public class SidedoorServlet extends HttpServlet {
 
     private final transient RequestGuard guard;
 
+    private final String startedAt = OffsetDateTime.now(ZoneId.systemDefault()).toString();
+
     private final transient ApiJson json;
 
     /** パス、HTTP メソッドごとの処理。 */
@@ -150,7 +154,8 @@ public class SidedoorServlet extends HttpServlet {
         }
     }
 
-    record StubsView(List<StubView> stubs) {
+    /** @param startedAt 対象アプリが起動した時刻。違っていれば、前に登録したスタブは失われている */
+    record StubsView(String startedAt, List<StubView> stubs) {
     }
 
     record RemovedView(int removed) {
@@ -241,7 +246,7 @@ public class SidedoorServlet extends HttpServlet {
     }
 
     private Object listStubs(HttpServletRequest request) {
-        return new StubsView(stubRegistry.list(request.getParameter("className")).stream().map(StubView::of).toList());
+        return new StubsView(startedAt, stubRegistry.list(request.getParameter("className")).stream().map(StubView::of).toList());
     }
 
     private Object archiveStubs(HttpServletRequest request) throws IOException {

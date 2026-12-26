@@ -264,6 +264,15 @@ class SidedoorApiTest {
         assertThat(response.text("/value")).isEqualTo("あ");
     }
 
+    /** スタブの一覧の応答。対象アプリを起動した時刻は、確かめてから除く。 */
+    private String stubs(String path) {
+        String body = client.get(path).body();
+        assertThat(body).startsWith("{\"startedAt\":\"20").contains("\",\"stubs\":[");
+        assertThat(client.get(path).json().get("startedAt")).as("起動し直すまで変わらない")
+                .isEqualTo(client.get("/stubs").json().get("startedAt"));
+        return body.replaceFirst("\"startedAt\":\"[^\"]*\",", "");
+    }
+
     @Test
     void スタブを登録し取得し解除する() {
         assertError(client.get(stub("add(long,long)")), 404, "STUB_NOT_FOUND");
@@ -274,12 +283,12 @@ class SidedoorApiTest {
         assertThat(put.status()).isEqualTo(200);
         assertThat(put.body()).isEqualTo(expected);
         assertThat(client.get(stub("add(long,long)")).body()).isEqualTo(expected);
-        assertThat(client.get("/stubs").body()).isEqualTo("{\"stubs\":[" + expected + "]}");
+        assertThat(stubs("/stubs")).isEqualTo("{\"stubs\":[" + expected + "]}");
         assertThat(client.get(query("/stubs", "className", SERVICE)).body()).contains("9999");
-        assertThat(client.get(query("/stubs", "className", "no.such.Type")).body()).isEqualTo("{\"stubs\":[]}");
+        assertThat(stubs(query("/stubs", "className", "no.such.Type"))).isEqualTo("{\"stubs\":[]}");
 
         assertThat(client.delete(stub("add(long,long)")).body()).isEqualTo("{\"removed\":1}");
-        assertThat(client.get("/stubs").body()).isEqualTo("{\"stubs\":[]}");
+        assertThat(stubs("/stubs")).isEqualTo("{\"stubs\":[]}");
     }
 
     @Test
@@ -321,7 +330,7 @@ class SidedoorApiTest {
             assertError(client.get(path), 400, "INVALID_REQUEST");
             assertError(client.delete(path), 400, "INVALID_REQUEST");
         }
-        assertThat(client.get("/stubs").body()).isEqualTo("{\"stubs\":[]}");
+        assertThat(stubs("/stubs")).isEqualTo("{\"stubs\":[]}");
     }
 
     @Test
