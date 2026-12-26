@@ -16,16 +16,25 @@
 
 package cherry.sidedoor.resolve;
 
+import java.lang.reflect.MalformedParameterizedTypeException;
 import java.lang.reflect.Method;
+import java.lang.reflect.Type;
+import java.lang.reflect.TypeVariable;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
+import org.springframework.core.ResolvableType;
 
 /** メソッドの表記。 */
 public final class MethodNotation {
+
+    /** 解決できない型。 */
+    private static final String UNKNOWN = "?";
 
     private MethodNotation() {
     }
@@ -49,6 +58,41 @@ public final class MethodNotation {
         List<Class<?>> resolved = MethodSelection.resolvedParameterTypes(method, type);
         return resolved.equals(List.of(method.getParameterTypes())) ? null
                 : format(method.getName(), resolved.stream(), Class::getSimpleName);
+    }
+
+    /**
+     * 指定されたクラスで型変数を解決した、単純名による戻り値の型。例 {@code Optional<Customer>}
+     *
+     * @return 消去した型の単純名と同じか、分かることが増えないなら null
+     */
+    public static @Nullable String actualReturnType(Method method, Class<?> type) {
+        String actual;
+        try {
+            actual = describe(ResolvableType.forMethodReturnType(method, type), new HashSet<>());
+        } catch (LinkageError | TypeNotPresentException | MalformedParameterizedTypeException e) {
+            // 型引数のクラスがクラスパスにないときなど。
+            return null;
+        }
+        return actual.equals(UNKNOWN) || actual.equals(method.getReturnType().getSimpleName()) ? null : actual;
+    }
+
+    /** @param variables 外側で書いている途中の型変数。{@code T extends Comparable<T>} のような循環を止める */
+    private static String describe(ResolvableType type, Set<Type> variables) {
+        if (type.isArray()) {
+            String component = describe(type.getComponentType(), variables);
+            return component.equals(UNKNOWN) ? UNKNOWN : component + "[]";
+        }
+        Class<?> resolved = type.resolve();
+        boolean variable = type.getType() instanceof TypeVariable<?>;
+        if (resolved == null || (variable && !variables.add(type.getType()))) {
+            return UNKNOWN;
+        }
+        List<String> generics = Stream.of(type.getGenerics()).map(generic -> describe(generic, variables)).toList();
+        if (variable) {
+            variables.remove(type.getType());
+        }
+        return generics.stream().allMatch(UNKNOWN::equals) ? resolved.getSimpleName()
+                : resolved.getSimpleName() + "<" + String.join(",", generics) + ">";
     }
 
     private static String format(Method method, Function<Class<?>, String> typeName) {

@@ -43,6 +43,8 @@ export interface MethodInfo {
   declaringClass: string
   /** 総称型の引数を実際の型で表した表記。表示のためのもので、消去した型と違うときだけある。 */
   actualMethod?: string
+  /** 総称型を含む戻り値の実際の型。例 Optional<Customer>。表示のためのもので、消去した型と違うときだけある。 */
+  actualReturnType?: string
 }
 
 export interface StubInfo {

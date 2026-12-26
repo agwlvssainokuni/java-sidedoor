@@ -124,10 +124,10 @@ public class SidedoorServlet extends HttpServlet {
     record BeansView(List<BeanCandidate> beans) {
     }
 
-    /** {@code actualMethod} は、型変数を解決した引数型が消去した型と違うときだけ出力する。 */
+    /** {@code actualMethod} と {@code actualReturnType} は、型変数を解決した型が消去した型と違うときだけ出力する。 */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record MethodView(String method, String shortMethod, String returnType, String declaringClass,
-            @Nullable String actualMethod) {
+            @Nullable String actualMethod, @Nullable String actualReturnType) {
     }
 
     record MethodsView(List<MethodView> methods) {
@@ -246,7 +246,7 @@ public class SidedoorServlet extends HttpServlet {
                         counts.getOrDefault(MethodNotation.shortened(method), 0L) == 1
                                 ? MethodNotation.shortened(method) : MethodNotation.canonical(method),
                         method.getReturnType().getTypeName(), method.getDeclaringClass().getName(),
-                        MethodNotation.actual(method, type)))
+                        MethodNotation.actual(method, type), MethodNotation.actualReturnType(method, type)))
                 .toList());
     }
 

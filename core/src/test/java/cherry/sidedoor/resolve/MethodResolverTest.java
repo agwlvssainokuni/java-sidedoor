@@ -411,7 +411,8 @@ class MethodResolverTest {
         public void pick(String value) {
         }
 
-        void tag(List<MissingTag> tags) {
+        List<MissingTag> tag(List<MissingTag> tags) {
+            return tags;
         }
     }
 
@@ -563,6 +564,7 @@ class MethodResolverTest {
         assertThatExceptionOfType(TypeNotPresentException.class).isThrownBy(type::getGenericInterfaces);
         assertThat(candidates(type)).containsExactly("pick(java.lang.String)", "tag(java.util.List)");
         assertThat(actual(type, "tag")).isNull();
+        assertThat(MethodNotation.actualReturnType(MethodResolver.resolve(type, "tag"), type)).isNull();
 
         // bridge の呼び先が分からないので、インタフェースのメソッドも残る。
         assertThat(candidates(new MissingTagClassLoader().loadClass(TaggedPickers.class.getName())))

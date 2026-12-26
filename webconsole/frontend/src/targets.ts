@@ -59,7 +59,7 @@ export function toShortMethod(method: string): string {
 /** メソッドの選択肢の文言。選択欄が狭くても読めるよう、実際の型は引数のすぐ後ろに置く。 */
 export function methodLabel(m: MethodInfo): string {
   const types = m.actualMethod?.slice(m.actualMethod.indexOf('(') + 1, -1)
-  return `${m.shortMethod}${types ? ` [実際の型: ${types}]` : ''} → ${simpleClassName(m.returnType)}`
+  return `${m.shortMethod}${types ? ` [実際の型: ${types}]` : ''} → ${m.actualReturnType ?? simpleClassName(m.returnType)}`
 }
 
 export function simpleClassName(className: string): string {
