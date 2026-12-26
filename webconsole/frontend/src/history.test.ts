@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { addHistory, clearHistory, HISTORY_LIMIT, loadHistory } from './history'
+import { addHistory, clearHistory, HISTORY_LIMIT, loadHistory, scriptPreview } from './history'
 import type { HistoryEntry } from './history'
 
 const e = (n: number, script = 's'): HistoryEntry => ({
@@ -68,6 +68,31 @@ describe('history', () => {
     addHistory([], e(1))
     expect(clearHistory()).toEqual([])
     expect(loadHistory()).toEqual([])
+  })
+})
+
+describe('scriptPreview', () => {
+  it('1行のスクリプトはそのまま示す', () => {
+    expect(scriptPreview("['A-001', 3]")).toBe("['A-001', 3]")
+  })
+
+  it('コメントだけの行を除き、改行と空白をまとめる', () => {
+    expect(scriptPreview("// 入れ子の record も作れる。\nconst a = {\r\n  val1: 1,\n};\n  // 並び\n[a,\ta]\n")).toBe('const a = { val1: 1, }; [a, a]')
+  })
+
+  it('文字列の中の // は残す', () => {
+    expect(scriptPreview("'http://localhost/'")).toBe("'http://localhost/'")
+  })
+
+  it('値がなければ、引数なしと示す', () => {
+    for (const s of ['', ' \n ', '// 引数のないメソッドは、値のないスクリプトで呼び出す。\n']) {
+      expect(scriptPreview(s)).toBe('(引数なし)')
+    }
+  })
+
+  it('長ければ、サロゲートペアの途中で切らずに省く', () => {
+    expect(scriptPreview('あ'.repeat(120))).toBe('あ'.repeat(120))
+    expect(scriptPreview('𠮷'.repeat(121))).toBe(`${'𠮷'.repeat(120)}…`)
   })
 })
 

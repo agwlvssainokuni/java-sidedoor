@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { scriptPreview } from '../history'
 import type { HistoryEntry } from '../history'
 import { Button } from './Button'
 import { toShortMethod } from '../targets'
@@ -41,6 +42,7 @@ export function HistoryList({ entries, onSelect, onClear }: Props) {
           <li key={`${e.at}-${i}`}>
             <button type="button" className="item" onClick={() => onSelect(e)} title={e.script || '(引数なし)'}>
               <span className="mono item-main">{toShortMethod(e.method)}</span>
+              <span className="mono item-arg">{scriptPreview(e.script)}</span>
               <span className="mono item-sub">
                 {e.className}
                 {e.beanName && ` @${e.beanName}`}

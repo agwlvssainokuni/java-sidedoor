@@ -241,6 +241,7 @@ for (const keyed of [false, true]) {
       await page.reload()
       const history = page.getByRole('region', { name: '履歴' })
       await expect(history.getByRole('button', { name: /toBeInvoked1/ })).toHaveCount(1)
+      await expect(history.getByText('[5, 6]')).toBeVisible()
       await history.getByRole('button', { name: /toBeInvoked1/ }).click()
       await expect(page.getByLabel('クラス')).toHaveValue(SAMPLE)
       await expect(page.getByLabel('メソッド')).toHaveValue('toBeInvoked1(long,long)')
