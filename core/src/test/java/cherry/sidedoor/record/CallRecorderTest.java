@@ -97,6 +97,25 @@ class CallRecorderTest {
     }
 
     @Test
+    void 番号でもいま動いているアプリの記録を指定できる() {
+        CallRecorder each = new CallRecorder(SecretMask.NONE, Instant.parse("2026-12-26T00:00:00Z"));
+        assertThat(each.find(1)).isNull();
+        for (int i = 1; i <= 101; i++) {
+            RequestRecording recording = each.start("GET /" + i);
+            call(recording, OUTER);
+            each.finish(recording, 200);
+        }
+        RequestRecord newest = each.records().getFirst();
+        assertThat(each.find(101)).isSameAs(newest);
+        assertThat(each.find(newest.id())).isSameAs(newest);
+        assertThat(List.of(0L, 1L, 2L, 101L, 102L, -1L)).filteredOn(each::isPushedOut).containsExactly(1L);
+        assertThat(List.of(0L, 1L, 102L, 99_999L, -1L)).allMatch(id -> each.find(id) == null);
+        each.clear();
+        assertThat(each.find(101)).isNull();
+        assertThat(each.isPushedOut(1)).isFalse();
+    }
+
+    @Test
     void 押し出されて消えた記録を消した記録やまだない記録と区別する() {
         assertThat(recorder.isPushedOut(1)).isFalse();
         for (int i = 1; i <= 102; i++) {

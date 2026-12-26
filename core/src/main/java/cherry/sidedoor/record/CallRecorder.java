@@ -169,11 +169,20 @@ public class CallRecorder {
         }
     }
 
-    /** 記録を得る。なければ null。 */
+    /**
+     * 記録を得る。なければ null。
+     *
+     * @param id 記録の {@code id} か、その番号。番号なら、いま動いているアプリの、最も新しいもの
+     */
     public @Nullable RequestRecord find(long id) {
         synchronized (records) {
-            return records.get(id);
+            return records.get(resolve(id));
         }
+    }
+
+    /** 人には番号だけを見せるので、番号でも指定できるようにする。 */
+    private long resolve(long id) {
+        return id < RequestRecord.NUMBERS ? lastId - Math.floorMod(lastId - id, RequestRecord.NUMBERS) : id;
     }
 
     /**
@@ -197,7 +206,8 @@ public class CallRecorder {
      */
     public boolean isPushedOut(long id) {
         synchronized (records) {
-            return clearedId < id && id <= lastId && !records.containsKey(id);
+            long resolved = resolve(id);
+            return clearedId < resolved && resolved <= lastId && !records.containsKey(resolved);
         }
     }
 }
