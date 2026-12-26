@@ -314,6 +314,11 @@ final class RecordCommand {
             if (difference.has("morePlaces")) {
                 lines.add("  place: ほか " + difference.path("morePlaces").asInt() + " か所");
             }
+            int baseOnly = difference.path("baseOnly").asInt();
+            int targetOnly = difference.path("targetOnly").asInt();
+            if (baseOnly > 1 || targetOnly > 1) {
+                lines.add("  calls: base=" + baseOnly + " target=" + targetOnly + "(最初のものだけを示しています)");
+            }
         }
 
         private static String side(JsonNode difference, String side) {
@@ -321,7 +326,7 @@ final class RecordCommand {
             if (call.isEmpty()) {
                 return "(なし)";
             }
-            // CALL では、両側でメソッドが違う。
+            // CALL は、片方だけの呼出しなので、両側でメソッドが違う。
             String invocation = difference.path("kind").asString().equals("CALL") ? invocation(call)
                     : "(" + join(call.path("arguments"), ", ") + ")";
             return invocation + " -> "

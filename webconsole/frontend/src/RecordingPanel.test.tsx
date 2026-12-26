@@ -740,7 +740,7 @@ describe('記録のタブ: 比較の結果', () => {
     ['EXCEPTION', '例外が違う', { outcome: 'THREW', exception: { type: 'a.b.Boom', message: 'bang' } }, 'a.b.Boom'],
     ['PRESENCE', '戻り値が null・空・0・false かどうかが違う', { outcome: 'RETURNED', result: '0' }, '0'],
     ['VALUE', '戻り値の値が違う', { outcome: 'RETURNED', result: 'Customer{id=9}' }, 'Customer{id=9}'],
-    ['CALL', '呼び出したメソッドが違う', { outcome: 'RETURNED', result: 'x' }, 'x'],
+    ['CALL', '片方だけの呼出し', { outcome: 'RETURNED', result: 'x' }, 'x'],
   ])('kind %s を日本語の言葉で示す', async (kind, label, side, shown) => {
     comparison = () =>
       json(200, { ...COMPARISON, differences: [{ kind, base: { index: 1, className: REPO, method: FIND, arguments: [] }, target: { index: 1, className: REPO, method: FIND, arguments: [], ...side } }] })
@@ -850,6 +850,20 @@ describe('記録のタブ: 比較の結果', () => {
     expect(items[0]).not.toHaveTextContent('候補')
     expect(items[1]).toHaveTextContent('findByName(String)')
     expect(items[1]).toHaveTextContent('候補')
+  })
+
+  it('続けて行った片方だけの呼出しは、最初のものと数を示す。1件なら数は出さない', async () => {
+    const side = { index: 0, className: SVC, method: REGISTER, arguments: [], result: '1' }
+    comparison = () => json(200, { ...COMPARISON, differences: [
+      { kind: 'CALL', base: side, target: side, baseOnly: 3, targetOnly: 1 },
+      { kind: 'CALL', target: side, targetOnly: 2 },
+      { kind: 'CALL', base: side, baseOnly: 1 },
+    ] })
+    await openComparison()
+    const items = within(inRec().getByRole('list', { name: '違いの一覧' })).getAllByRole('listitem')
+    expect(items[0]).toHaveTextContent('続けて、基準だけの呼出しが 3 件、比較先だけの呼出しが 1 件あります。最初のものだけを示しています。')
+    expect(items[1]).toHaveTextContent('続けて、比較先だけの呼出しが 2 件あります。')
+    expect(items[2]).not.toHaveTextContent('続けて、')
   })
 
   it('比較の失敗(RECORD_NOT_FOUND)は FailureView で示す', async () => {

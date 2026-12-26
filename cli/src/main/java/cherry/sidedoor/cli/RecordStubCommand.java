@@ -168,7 +168,7 @@ final class RecordStubCommand extends BaseCommand {
         }
         JsonNode difference = differences.path(index);
         if (difference.path("kind").asString().equals("CALL")) {
-            throw new UnavailableException("違い [%d] は、呼び出したメソッドが違うので、そろえるスタブを作れません".formatted(index + 1));
+            throw new UnavailableException("違い [%d] は、片方だけの呼出しなので、そろえるスタブを作れません".formatted(index + 1));
         }
         return difference;
     }

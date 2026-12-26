@@ -121,6 +121,17 @@ class RecordViewsTest {
     }
 
     @Test
+    void 片方だけの呼出しには最初のものと数を付ける() {
+        RequestRecord empty = new RequestRecord(1, OffsetDateTime.parse("2026-01-02T03:04:05.678+09:00"), "POST /", 200,
+                null, false, List.of(), 0, 0);
+        String base = json.format(ComparisonView.of(record(false, false), empty));
+        assertThat(base).contains("{\"kind\":\"CALL\",\"base\":{\"index\":1,", ",\"baseOnly\":2}]")
+                .doesNotContain("targetOnly");
+        assertThat(json.format(ComparisonView.of(empty, record(false, false))))
+                .contains("{\"kind\":\"CALL\",\"target\":{\"index\":1,", ",\"targetOnly\":2}]").doesNotContain("baseOnly");
+    }
+
+    @Test
     void 取消しになったかどうかは比較の違いにならない() {
         assertThat(json.format(ComparisonView.of(record(true, true), record(false, false)))).isEqualTo(
                 "{\"base\":1,\"target\":1,\"differences\":[],\"rollbackPoints\":[{\"className\":\"a.B\",\"method\":\"c0()\",\"script\":"

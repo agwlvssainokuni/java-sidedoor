@@ -22,10 +22,12 @@ import static org.assertj.core.api.Assertions.tuple;
 import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Random;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -110,7 +112,8 @@ class RecordComparisonTest {
         assertThat(comparison.differences()).extracting(RecordComparisonTest::describe).containsExactly(
                 "PRESENCE 1:find(java.lang.String)=Optional.empty"
                         + " / 1:find(java.lang.String)=Optional[Dto{id=1, name=\"bob\"}]",
-                "CALL 2:save(java.lang.Object)=Dto{id=1, name=\"bob\"}"
+                "CALL 2:save(java.lang.Object)=Dto{id=1, name=\"bob\"} / -",
+                "EXCEPTION 0:register(java.lang.String)=Dto{id=1, name=\"bob\"}"
                         + " / 0:register(java.lang.String)=java.lang.IllegalStateException");
         assertThat(comparison.suggested()).isZero();
         assertThat(comparison.outsideCalls()).isFalse();
@@ -181,13 +184,148 @@ class RecordComparisonTest {
                 .differences()).extracting(Difference::kind).containsExactly(Kind.EXCEPTION);
     }
 
+    private static final CallTarget LOAD = new CallTarget("a.Settings", "load()");
+
+    private static final CallTarget CHARGE = new CallTarget("a.Gateway", "charge()");
+
+    private static final CallTarget AUDIT = new CallTarget("a.Audit", "write()");
+
+    private static @Nullable CallTarget suggested(RecordComparison comparison) {
+        Integer suggested = comparison.suggested();
+        if (suggested == null) {
+            return null;
+        }
+        Difference difference = comparison.differences().get(suggested);
+        return (difference.target() != null ? difference.target() : difference.base()).target();
+    }
+
     @Test
-    void 呼び出したメソッドが違えばそこから後は比べない() {
+    void 片方だけの呼出しがあってもその後を比べる() {
         RecordComparison comparison = RecordComparison.of(
                 record(200, returning(FIND, 1), returning(SAVE, 1), returning(FIND, 1)),
                 record(200, returning(FIND, 1), returning(NOTIFY, 1), returning(FIND, 0)));
-        assertThat(comparison.differences()).extracting(RecordComparisonTest::describe)
-                .containsExactly("CALL 1:save(java.lang.Object)=1 / 1:send()=1");
+        assertThat(comparison.differences()).extracting(RecordComparisonTest::describe).containsExactly(
+                "CALL 1:save(java.lang.Object)=1 / 1:send()=1",
+                "PRESENCE 2:find(java.lang.String)=1 / 2:find(java.lang.String)=0");
+        assertThat(comparison.suggested()).isEqualTo(1);
+    }
+
+    /** 初回だけ、設定を読んでキャッシュする。 */
+    @Test
+    void 初回だけの処理や2回目だけの処理があっても原因の呼出しを候補にする() {
+        IllegalStateException duplicate = new IllegalStateException("決済済み");
+        RequestRecord base = record(200, returning(REGISTER, "OK", returning(LOAD, "S"), returning(FIND, 1),
+                returning(CHARGE, "R1"), returning(SAVE, 1)));
+        RequestRecord target = record(409, throwing(REGISTER, duplicate, returning(FIND, 1), throwing(CHARGE, duplicate)));
+        RecordComparison first = RecordComparison.of(base, target);
+        assertThat(first.differences()).extracting(Difference::kind).containsExactly(Kind.CALL, Kind.EXCEPTION, Kind.CALL,
+                Kind.EXCEPTION);
+        assertThat(suggested(first)).isEqualTo(CHARGE);
+
+        RequestRecord audited = record(409, throwing(REGISTER, duplicate, returning(AUDIT, 1), returning(FIND, 1),
+                throwing(CHARGE, duplicate)));
+        assertThat(suggested(RecordComparison.of(base, audited))).isEqualTo(CHARGE);
+        // 呼び出した処理の中だけが違っても、その処理が原因になる。
+        assertThat(suggested(RecordComparison.of(
+                record(200, returning(FIND, 1), returning(CHARGE, "R1", returning(LOAD, "token"))),
+                record(409, returning(FIND, 2), throwing(CHARGE, duplicate))))).isEqualTo(CHARGE);
+    }
+
+    /** 読み込んだ状態を見て、サービスが例外を投げる。 */
+    @Test
+    void 内側の違いのために途中で終わった呼出しは内側の違いより後にする() {
+        IllegalStateException shipped = new IllegalStateException("出荷済み");
+        Call accepted = returning(FIND, new Dto(1, "ACCEPTED"));
+        Call changed = returning(FIND, new Dto(1, "SHIPPED"));
+        RequestRecord base = record(200, returning(REGISTER, "OK", accepted, returning(SAVE, 1)));
+        assertThat(suggested(RecordComparison.of(base, record(409, throwing(REGISTER, shipped, changed))))).isEqualTo(FIND);
+        // 失敗したときだけの処理で終わっても、同じ。
+        assertThat(suggested(RecordComparison.of(base,
+                record(409, throwing(REGISTER, shipped, changed, returning(AUDIT, 1)))))).isEqualTo(FIND);
+        assertThat(suggested(RecordComparison.of(record(200, returning(REGISTER, "OK", accepted)),
+                record(409, throwing(REGISTER, shipped, changed, returning(AUDIT, 1)))))).isEqualTo(FIND);
+        // 毎回変わりそうな値の違いなら、原因とはみなさない。
+        assertThat(suggested(RecordComparison.of(
+                record(200, returning(REGISTER, "OK", returning(FIND, Instant.EPOCH), returning(SAVE, 1))),
+                record(409, throwing(REGISTER, shipped, returning(FIND, Instant.MAX)))))).isEqualTo(REGISTER);
+        // 同じ道をたどったなら、これまでどおり、例外の違いを先にする。
+        assertThat(suggested(RecordComparison.of(record(200, returning(REGISTER, "OK", returning(LOAD, 1), accepted)),
+                record(409, throwing(REGISTER, shipped, changed))))).isEqualTo(REGISTER);
+    }
+
+    private static Call calling(CallTarget target, Object argument, Object value) {
+        return recording -> {
+            CallRecording call = recording.start(target, "a.Own.tx", false, false, null, new Object[] { argument });
+            assertThat(call).isNotNull();
+            call.returned(value);
+        };
+    }
+
+    @Test
+    void 繰り返しの回数が違えば引数の同じ呼出しどうしを比べる() {
+        RecordComparison comparison = RecordComparison.of(
+                record(200, calling(FIND, "a", 1), calling(FIND, "b", 2), calling(FIND, "c", 3)),
+                record(200, calling(FIND, "b", 2), calling(FIND, "c", 0)));
+        assertThat(comparison.differences()).extracting(RecordComparisonTest::describe).containsExactly(
+                "CALL 0:find(java.lang.String)=1 / -", "PRESENCE 2:find(java.lang.String)=3 / 1:find(java.lang.String)=0");
+        // 回数が同じなら、引数が違っても、順のまま比べる。
+        assertThat(RecordComparison.of(record(200, calling(FIND, "a", 1), calling(FIND, "b", 2)),
+                record(200, calling(FIND, "b", 1), calling(FIND, "c", 2))).differences()).isEmpty();
+    }
+
+    @Test
+    void 続けて行った片方だけの呼出しは1つにまとめ数を添える() {
+        assertThat(RecordComparison.of(
+                record(200, returning(FIND, 1), returning(SAVE, 1), returning(NOTIFY, 1), returning(AUDIT, 1)),
+                record(200, returning(FIND, 1), returning(LOAD, 1))).differences())
+                .extracting(RecordComparisonTest::describe, Difference::baseOnly, Difference::targetOnly)
+                .containsExactly(tuple("CALL 1:save(java.lang.Object)=1 / 1:load()=1", 3, 1));
+    }
+
+    @Test
+    void 余分なだけの呼出しではステータスの違いを説明できない() {
+        RequestRecord base = record(200, returning(LOAD, 1), returning(FIND, 1));
+        assertThat(RecordComparison.of(base, record(500, returning(FIND, 1))).outsideCalls()).isTrue();
+        assertThat(RecordComparison.of(base, record(500, returning(LOAD, 1))).outsideCalls()).isFalse();
+    }
+
+    /** 途中に余分な呼出しがあってもなくても、同じ候補と違いになる。 */
+    @Test
+    void 途中に余分な呼出しを足しても候補は変わらない() {
+        Random random = new Random(20261226);
+        CallTarget[] targets = { FIND, SAVE, NOTIFY, CHARGE };
+        for (int n = 0; n < 500; n++) {
+            List<Call> base = new ArrayList<>();
+            List<Call> target = new ArrayList<>();
+            int length = 1 + random.nextInt(5);
+            int failing = random.nextInt(length + 1);
+            for (int i = 0; i < length; i++) {
+                CallTarget each = targets[random.nextInt(targets.length)];
+                base.add(calling(each, i, 5));
+                if (i < failing) {
+                    target.add(calling(each, i, random.nextInt(4) == 0 ? 6 : 5));
+                } else if (i == failing) {
+                    target.add(throwing(each, new IllegalStateException()));
+                }
+            }
+            RecordComparison plain = compareInside(base, target);
+            // 最初の呼出しは、どちらにもある。
+            Call extra = returning(LOAD, 1, returning(AUDIT, 1));
+            (random.nextBoolean() ? base : target).addFirst(extra);
+            RecordComparison widened = compareInside(base, target);
+            assertThat(suggested(widened)).as("%d 回目", n).isEqualTo(suggested(plain));
+            assertThat(widened.outsideCalls()).isEqualTo(plain.outsideCalls());
+            assertThat(comparable(widened)).isEqualTo(comparable(plain));
+        }
+    }
+
+    private static List<Kind> comparable(RecordComparison comparison) {
+        return comparison.differences().stream().map(Difference::kind).filter(kind -> kind != Kind.CALL).toList();
+    }
+
+    private static RecordComparison compareInside(List<Call> base, List<Call> target) {
+        return RecordComparison.of(record(200, returning(REGISTER, "OK", base.toArray(Call[]::new))),
+                record(409, throwing(REGISTER, new IllegalStateException(), target.toArray(Call[]::new))));
     }
 
     @Test

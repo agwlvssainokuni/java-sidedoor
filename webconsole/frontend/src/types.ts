@@ -185,6 +185,9 @@ export interface Difference {
   places?: DifferencePlace[]
   /** places に収まらなかった数。なければ省略。 */
   morePlaces?: number
+  /** CALL で、続けて行った片方だけの呼出しの数。base と target は、それぞれの最初のもの。なければ省略。 */
+  baseOnly?: number
+  targetOnly?: number
 }
 
 export interface RollbackPoint {

@@ -79,7 +79,7 @@ const KIND_LABELS: Record<DifferenceKind, string> = {
   PRESENCE: '戻り値が null・空・0・false かどうかが違う',
   TYPE: '戻り値の型が違う',
   VALUE: '戻り値の値が違う',
-  CALL: '呼び出したメソッドが違う',
+  CALL: '片方だけの呼出し',
 }
 
 /** 違いの種類(kind)の日本語。 */
