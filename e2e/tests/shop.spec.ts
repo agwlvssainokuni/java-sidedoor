@@ -42,6 +42,8 @@ test.describe('demo の注文の画面', () => {
     const orders = page.getByRole('region', { name: '注文の一覧' }).locator('tbody tr')
     const submit = page.getByRole('button', { name: '注文する' })
     await expect(page.locator('#order-no')).toHaveValue('A-001')
+    // 試し方の手順は、初めから見えている。
+    await expect(page.getByText('「記録を始める」')).toBeInViewport()
 
     await submit.focus()
     await page.keyboard.press('Enter')
