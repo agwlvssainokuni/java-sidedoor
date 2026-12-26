@@ -19,8 +19,13 @@ package cherry.sidedoor.record;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
@@ -199,8 +204,8 @@ class RecordComparisonTest {
     /** 値が index で決まり、比べる側では違う呼出し。 */
     private static CallRecord valued(int index, CallTarget target, Object value, boolean replaced) {
         return new CallRecord(index, 0, index, target, List.of(), List.of(), ValueSummary.of(value), null,
-                value instanceof Exception e ? ThrownException.of(e) : null, null, false, false, replaced, replaced,
-                false);
+                value instanceof Exception e ? ThrownException.of(e) : null, null, false, false, false, replaced,
+                replaced, false);
     }
 
     private static RequestRecord recordOf(int status, CallRecord... calls) {
@@ -229,8 +234,110 @@ class RecordComparisonTest {
 
     private static CallRecord call(int index, CallTarget target, boolean startsTransaction,
             boolean transactionInside) {
-        return new CallRecord(index, 0, index, target, List.of(), List.of(), null, null, null, "tx", startsTransaction,
-                transactionInside, false, false, false);
+        return call(index, 0, target, startsTransaction, transactionInside, startsTransaction || transactionInside);
+    }
+
+    private static CallRecord call(int index, int depth, CallTarget target, boolean startsTransaction,
+            boolean transactionInside, boolean updatable) {
+        return new CallRecord(index, depth, index, target, List.of(), List.of(), null, null, null, "tx",
+                startsTransaction, transactionInside, updatable, false, false, false);
+    }
+
+    @Test
+    void 読み取り専用のトランザクションとコントローラに入る前の処理は取り消す場所にしない() {
+        RequestRecord template = record(200);
+        List<CallRecord> calls = List.of(call(0, REGISTER, true), call(1, 0, FIND, true, false, false),
+                call(2, 0, SAVE, false, true, false), call(3, NOTIFY, true));
+        RequestRecord base = new RequestRecord(1, template.startedAt(), "POST /", 200, null, false, calls, 0, 1);
+        assertThat(RecordComparison.of(base, base).rollbackPoints()).containsExactly(new RollbackPoint(NOTIFY, false));
+    }
+
+    /** 監査の記録のように、候補と関係のないものは、後にする。 */
+    @Test
+    void 取り消す場所は候補の呼出しを囲むものを先にする() {
+        CallTarget audit = new CallTarget("a.Audit", "record()");
+        CallTarget store = new CallTarget("a.Store", "insert()");
+        // 終わる順は、audit、store、register。
+        RequestRecord base = recordOf(200,
+                new CallRecord(0, 0, 0, audit, List.of(), List.of(), ValueSummary.of(1), null, null, null, true, false,
+                        true, false, false, false),
+                new CallRecord(1, 0, 2, REGISTER, List.of(), List.of(), ValueSummary.of(1), null, null, null, false,
+                        true, true, false, false, false),
+                new CallRecord(2, 1, 1, store, List.of(), List.of(), ValueSummary.of(1), null, null, null, false, false,
+                        false, false, false, false));
+        RequestRecord target = recordOf(409, valued(0, audit, 1, false), valued(1, store, 0, false));
+        RecordComparison comparison = RecordComparison.of(base, target);
+        assertThat(comparison.differences().getFirst().base().target()).isEqualTo(store);
+        assertThat(comparison.rollbackPoints()).containsExactly(new RollbackPoint(REGISTER, true),
+                new RollbackPoint(audit, false));
+        assertThat(RecordComparison.of(base, base).rollbackPoints()).containsExactly(new RollbackPoint(audit, false),
+                new RollbackPoint(REGISTER, true));
+    }
+
+    sealed interface Result {
+
+        record Done(String traceId) implements Result {
+        }
+
+        record NameTaken(String traceId) implements Result {
+        }
+    }
+
+    /** 失敗を例外にしない処理。 */
+    @Test
+    void 戻り値のクラスの違いは値の違いより先に候補にする() {
+        RequestRecord base = record(200, returning(FIND, new Dto(1, "a")), returning(SAVE, new Result.Done("x")),
+                returning(NOTIFY, Optional.of(new Result.Done("x"))));
+        RecordComparison comparison = RecordComparison.of(base, record(409, returning(FIND, new Dto(2, "a")),
+                returning(SAVE, new Result.NameTaken("x")), returning(NOTIFY, Optional.of(new Result.NameTaken("x")))));
+        assertThat(comparison.differences()).extracting(Difference::kind).containsExactly(Kind.VALUE, Kind.TYPE,
+                Kind.TYPE);
+        assertThat(comparison.suggested()).isEqualTo(1);
+        assertThat(comparison.outsideCalls()).isFalse();
+        // クラスが同じか、アプリのクラスでなければ、値の違いとする。
+        assertThat(RecordComparison.of(base, record(200, returning(FIND, "a"), returning(SAVE, new Result.Done("y")),
+                returning(NOTIFY, Optional.of(1)))).differences()).extracting(Difference::kind)
+                .containsExactly(Kind.VALUE, Kind.VALUE, Kind.VALUE);
+    }
+
+    private record Row(@Nullable Object id, @Nullable Object at, List<Object> others) {
+    }
+
+    @SuppressWarnings("JavaUtilDate") // 対象アプリが使う値のため。
+    static Stream<Arguments> 毎回変わりそうな値() {
+        String token = "6b1f0a3c9d2e4f58a7b6c5d4e3f2a1b0";
+        return Stream.of(
+                Arguments.of(Instant.EPOCH, Instant.EPOCH.plusSeconds(1), true),
+                Arguments.of(LocalDate.of(2026, 1, 2), LocalDate.of(2026, 1, 3), true),
+                Arguments.of(new Date(1), new Date(2), true),
+                Arguments.of(new UUID(1, 2), new UUID(1, 3), true),
+                Arguments.of(token, token.replace('6', '7'), true),
+                Arguments.of(Optional.of(token), Optional.of(token.replace('6', '7')), true),
+                Arguments.of(new byte[16], new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 }, true),
+                Arguments.of(new Row(1, Instant.EPOCH, List.of(token)), new Row(1, Instant.MAX,
+                        List.of(token.replace('6', '7'))), true),
+                Arguments.of(Map.of(1, Instant.EPOCH), Map.of(1, Instant.MAX), true),
+                // 状態の変化かもしれない。
+                Arguments.of(new Row(1, null, List.of()), new Row(1, Instant.EPOCH, List.of()), false),
+                Arguments.of(new Row(1, Instant.EPOCH, List.of()), new Row(2, Instant.MAX, List.of()), false),
+                Arguments.of(new Row(1, 1, List.of(token)), new Row(1, 1, List.of(token, token)), false),
+                Arguments.of("alice", "bob", false),
+                Arguments.of("とても長い文なので、トークンとは区別する 1", "とても長い文なので、トークンとは区別する 2", false),
+                Arguments.of("averylongwordwithoutdigits", "averylongwordwithoutnumber", false),
+                Arguments.of(token, token + "0", false),
+                Arguments.of(new byte[] { 1 }, new byte[] { 2 }, false),
+                Arguments.of(1, 2, false), Arguments.of(Instant.EPOCH, "a", false),
+                // 違うところが、写しからは分からない。
+                Arguments.of(new Row(Stream.of(1), 1, List.of()), new Row(Stream.of(1), 1, List.of()), false));
+    }
+
+    @ParameterizedTest
+    @MethodSource("毎回変わりそうな値")
+    void 毎回変わりそうな値だけの違いは後にする(Object base, Object target, boolean last) {
+        assertThat(VolatileValues.areOnlyDifferences(ValueSnapshot.of(base), ValueSnapshot.of(target))).isEqualTo(last);
+        RecordComparison comparison = RecordComparison.of(record(200, returning(FIND, base), returning(SAVE, 1)),
+                record(409, returning(FIND, target), returning(SAVE, 2)));
+        assertThat(comparison.suggested()).isEqualTo(last ? 1 : 0);
     }
 
     @Test

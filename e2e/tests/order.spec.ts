@@ -367,6 +367,7 @@ test.describe('注文のシナリオ', () => {
     await page.getByRole('button', { name: '比べる' }).click()
     const candidate = page.getByRole('region', { name: 'スタブの候補' })
     await expect(candidate).toContainText('ReviewRepository#insert(Review)')
+    await expect(candidate).toContainText('戻り値の型が違う')
     await candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
     await expect(page.getByRole('textbox', { name: '戻り値のスクリプト' })).toContainText('return make("cherry.sidedoor.demo.shop.repository.ReviewResult$Posted"')
     await expect(page.getByText('記録と同じ結果になることを確かめたスクリプトを入れました。')).toBeVisible()

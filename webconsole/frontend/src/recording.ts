@@ -129,6 +129,7 @@ export function losesIdentifyingArguments(comparison: Comparison, records: Recor
 const KIND_LABELS: Record<string, string> = {
   EXCEPTION: '例外が違う',
   PRESENCE: '戻り値が null・空・0・false かどうかが違う',
+  TYPE: '戻り値の型が違う',
   VALUE: '戻り値の値が違う',
   CALL: '呼び出したメソッドが違う',
 }

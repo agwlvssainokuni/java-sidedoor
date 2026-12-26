@@ -861,7 +861,7 @@ public class StubScriptGeneratorTest {
     private static CallRecord erased(CallRecord call) {
         return new CallRecord(call.index(), call.depth(), call.finishOrder(), call.target(), call.arguments(),
                 Collections.nCopies(call.arguments().size(), new Omitted("古い記録")), call.result(),
-                new Omitted("古い記録"), null, null, false, false, false, false, false);
+                new Omitted("古い記録"), null, null, false, false, false, false, false, false);
     }
 
     private void registerUnconditional(StubScript script) {

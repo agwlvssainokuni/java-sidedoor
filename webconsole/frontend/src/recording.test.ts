@@ -45,6 +45,7 @@ describe('recording', () => {
 
   it('kind の日本語。知らない種類はそのまま', () => {
     expect(kindLabel('EXCEPTION')).toBe('例外が違う')
+    expect(kindLabel('TYPE')).toBe('戻り値の型が違う')
     expect(kindLabel('NEW')).toBe('NEW')
   })
 

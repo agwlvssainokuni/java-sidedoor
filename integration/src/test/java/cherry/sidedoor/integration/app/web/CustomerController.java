@@ -68,6 +68,14 @@ public class CustomerController {
         return importService.importCustomer(name);
     }
 
+    /** 読み取り専用のトランザクションで調べてから登録する。調べた結果は使わない。 */
+    @PostMapping("/import/checked")
+    public Registration importChecked(@PathVariable String name) {
+        customerService.exists(name);
+        importService.canImport(name);
+        return importService.importCustomer(name);
+    }
+
     @PostMapping("/import/trial")
     public Registration tryImportCustomer(@PathVariable String name) {
         return importService.tryImportCustomer(name);

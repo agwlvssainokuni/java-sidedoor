@@ -18,6 +18,7 @@ package cherry.sidedoor.record;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -33,7 +34,7 @@ import org.jspecify.annotations.Nullable;
  * @param differences 違い。終わった順
  * @param suggested スタブの候補として最も見込みのある違いの、{@code differences} での位置。違いがなければ null
  * @param outsideCalls 記録した呼出しの外で失敗した可能性があるか
- * @param rollbackPoints 基準の記録で、トランザクションを始めたか、中で始まったメソッド
+ * @param rollbackPoints 基準の記録で、更新のトランザクションを始めたか、中で始まったメソッド。候補の呼出しを囲むものを先にする
  */
 public record RecordComparison(List<Difference> differences, @Nullable Integer suggested, boolean outsideCalls,
         List<RollbackPoint> rollbackPoints) {
@@ -46,6 +47,9 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
 
         /** 戻り値が null・空・0・false かどうかが違う。 */
         PRESENCE,
+
+        /** 戻り値のクラスが違う。失敗を例外にせず、結果の型で返すときなど。 */
+        TYPE,
 
         /** 戻り値の要約が違う。 */
         VALUE,
@@ -75,17 +79,34 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
     public static RecordComparison of(RequestRecord base, RequestRecord target) {
         List<Difference> differences = differences(finished(base), finished(target));
         Set<Kind> kinds = differences.stream().map(Difference::kind).collect(Collectors.toSet());
-        return new RecordComparison(differences, suggest(differences),
+        Integer suggested = suggest(differences);
+        return new RecordComparison(differences, suggested,
                 base.status() != target.status() && (kinds.isEmpty() || kinds.equals(Set.of(Kind.VALUE))),
-                rollbackPoints(base.calls()));
+                rollbackPoints(base, suggested == null ? null : differences.get(suggested).base()));
     }
 
-    private static List<RollbackPoint> rollbackPoints(List<CallRecord> calls) {
+    /** 認証のように、コントローラに入る前に終わる処理と、読み取るだけの処理は、取り消しても繰り返せるようにはならないので除く。 */
+    private static List<RollbackPoint> rollbackPoints(RequestRecord base, @Nullable CallRecord suggested) {
+        List<CallRecord> calls = base.calls().stream().skip(base.handlerIndex()).filter(CallRecord::updatable).toList();
         Set<CallTarget> starters = calls.stream().filter(CallRecord::startsTransaction).map(CallRecord::target)
                 .collect(Collectors.toSet());
-        return calls.stream().filter(call -> call.startsTransaction() || call.transactionInside())
-                .map(CallRecord::target).distinct()
+        Set<CallTarget> enclosing = enclosing(base.calls(), suggested);
+        return calls.stream().map(CallRecord::target).distinct()
+                .sorted(Comparator.comparing(target -> !enclosing.contains(target)))
                 .map(target -> new RollbackPoint(target, !starters.contains(target))).toList();
+    }
+
+    /** その呼出し自身と、それを囲む呼出しの対象。 */
+    private static Set<CallTarget> enclosing(List<CallRecord> calls, @Nullable CallRecord call) {
+        Set<CallTarget> targets = new HashSet<>();
+        int depth = Integer.MAX_VALUE;
+        for (int i = call == null ? -1 : call.index(); i >= 0; i--) {
+            if (calls.get(i).depth() < depth) {
+                depth = calls.get(i).depth();
+                targets.add(calls.get(i).target());
+            }
+        }
+        return targets;
     }
 
     private static List<CallRecord> finished(RequestRecord record) {
@@ -119,16 +140,41 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
         if (base.result() == null || target.result() == null || base.result().equals(target.result())) {
             return null;
         }
-        return base.result().absent() != target.result().absent() ? Kind.PRESENCE : Kind.VALUE;
+        if (base.result().absent() != target.result().absent()) {
+            return Kind.PRESENCE;
+        }
+        Class<?> type = typeOf(base.snapshot());
+        Class<?> other = typeOf(target.snapshot());
+        return type == null || other == null || type == other ? Kind.VALUE : Kind.TYPE;
     }
 
-    /** 同じ種類の中では、スタブで差し替えた結果の違いを後にする。スタブの値は、時刻のように、わざと違えてあることが多い。 */
+    /** アプリのクラスのオブジェクトなら、そのクラス。{@code Optional} なら、中のもの。 */
+    private static @Nullable Class<?> typeOf(@Nullable ValueSnapshot snapshot) {
+        return switch (snapshot) {
+            case ValueSnapshot.Fields(var type, var _) -> type;
+            case ValueSnapshot.OptionalValue(var _, var content) -> typeOf(content);
+            case null, default -> null;
+        };
+    }
+
+    /**
+     * 同じ順位の中では、スタブで差し替えた結果の違いと、毎回変わりそうな値だけの違いを後にする。スタブの値は、時刻のように、
+     * わざと違えてあることが多い。
+     */
     private static @Nullable Integer suggest(List<Difference> differences) {
-        return Stream.of(Set.of(Kind.EXCEPTION, Kind.PRESENCE), Set.of(Kind.VALUE), Set.of(Kind.CALL))
+        return Stream.of(Set.of(Kind.EXCEPTION, Kind.PRESENCE, Kind.TYPE), Set.of(Kind.VALUE), Set.of(Kind.CALL))
                 .flatMap(kinds -> IntStream.range(0, differences.size())
                         .filter(i -> kinds.contains(differences.get(i).kind())).boxed()
-                        .sorted(Comparator.comparing(i -> returnsReplaced(differences.get(i)))))
+                        .sorted(Comparator.comparing(i -> returnsReplaced(differences.get(i))
+                                || differsOnlyInVolatile(differences.get(i)))))
                 .findFirst().orElse(null);
+    }
+
+    private static boolean differsOnlyInVolatile(Difference difference) {
+        CallRecord base = difference.base();
+        CallRecord target = difference.target();
+        return difference.kind() == Kind.VALUE && base != null && target != null && base.snapshot() != null
+                && target.snapshot() != null && VolatileValues.areOnlyDifferences(base.snapshot(), target.snapshot());
     }
 
     /** 比べる記録で、スタブの値を返したか。スタブが例外を投げたときは、それが失敗の原因になるので、含めない。 */
