@@ -23,7 +23,7 @@ const A = 'a()'
 const B = 'b()'
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
-type Stub = { className: string; method: string; script: string }
+type Stub = { className: string; method: string; script: string; runs?: number }
 
 let stubs: Stub[]
 let calls: string[]
@@ -118,6 +118,24 @@ describe('スタブ一覧の自動更新', () => {
     await tick(5000)
     expect(within(list()).queryByText('a()')).not.toBeInTheDocument()
     expect(within(list()).getByText('登録済みのスタブはありません。')).toBeInTheDocument()
+  })
+
+  it('動いた回数を示し、自動で更新する。回数だけの変化では、登録状況を取り直さない', async () => {
+    stubs = [{ className: SS, method: A, script: '1', runs: 0 }, { className: SS, method: B, script: '2' }]
+    await open()
+    await pick(/^a\(\)/)
+    const rows = () => within(list()).getAllByRole('listitem').map((r) => r.textContent)
+    expect(rows()[0]).toContain('まだ動いていません')
+    expect(rows()[1]).not.toMatch(/動/) // 回数を返さない、古い対象アプリ
+    const n = count('GET /stub')
+    stubs = [{ ...stubs[0]!, runs: 3 }, stubs[1]!]
+    await tick(5000)
+    expect(rows()[0]).toContain('3回動きました')
+    expect(count('GET /stub')).toBe(n)
+    stubs = [{ ...stubs[0]!, script: '9', runs: 0 }, stubs[1]!]
+    await tick(5000)
+    expect(rows()[0]).toContain('まだ動いていません')
+    expect(count('GET /stub')).toBe(n + 1)
   })
 
   it('開いた直後の最初の取得と二重に要求しない', async () => {

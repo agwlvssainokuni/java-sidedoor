@@ -80,6 +80,9 @@ export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onR
               <button type="button" className="item" onClick={() => onSelect(s)} aria-current={isSel ? 'true' : undefined} title={`${s.className}#${s.method}`}>
                 <span className="mono item-main">{toShortMethod(s.method)}</span>
                 <span className="mono item-sub">{s.className}</span>
+                {s.runs !== undefined && (
+                  <span className="item-sub">{s.runs === 0 ? 'まだ動いていません' : `${s.runs}回動きました`}</span>
+                )}
               </button>
               <Button
                 className="small"

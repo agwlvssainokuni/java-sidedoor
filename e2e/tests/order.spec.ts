@@ -251,6 +251,29 @@ test.describe('注文のシナリオ', () => {
     await expect(editor).not.toContainText('arg0 ===')
   })
 
+  test('スタブ一覧で、スタブが動いた回数が分かる', async ({ page }) => {
+    await stack.clearStubs()
+    for (const [className, script] of [['external.MailClient', 'undefined'], ['admin.ShopAdmin', '({customers: [], stocks: [], orders: []})']] as const) {
+      const target = new URLSearchParams({ className: `${SHOP}.${className}`, method: className.endsWith('Admin') ? 'snapshot' : 'send' })
+      const stubbed = await stack.demoFetch(`/sidedoor/v1/stub?${target}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ script }),
+      })
+      expect(stubbed.status).toBe(200)
+    }
+    await page.goto(stack.consoleUrl)
+    const list = page.getByRole('region', { name: 'スタブ一覧' })
+    const row = (name: string) => list.getByRole('listitem').filter({ hasText: name })
+    await expect(row('send(String,String)')).toContainText('まだ動いていません')
+    expect(await order('L-001', 'P002')).toBe(201)
+    expect((await stack.demoFetch('/api/shop')).status).toBe(200)
+    await expect(row('send(String,String)')).toContainText('1回動きました', { timeout: 10_000 })
+    // アスペクトの範囲の外なので、呼ばれても動かない。
+    await expect(row('snapshot()')).toContainText('まだ動いていません')
+    await stack.clearStubs()
+  })
+
   test('当てる場所を変えても、同じ注文を送り直せる', async () => {
     const put = async (dir: string) => {
       await stack.clearStubs()
