@@ -391,6 +391,71 @@ public class StubScriptGeneratorTest {
     public record Slip(String slipNo, String customerId, int quantity, BigDecimal amount, @Nullable String memo) {
     }
 
+    /** 値を1つだけ包んだ型。 */
+    public record Email(String value) {
+    }
+
+    public record Invite(Email email, String language) {
+    }
+
+    /** 項目は文字列で持ち、取得メソッドは包んだ型を返す、エンティティによくある形。 */
+    public static class Invitation {
+
+        private final String email;
+
+        private final long invitedBy;
+
+        private final String state = "PENDING";
+
+        public Invitation(Email email, long invitedBy) {
+            this.email = email.value();
+            this.invitedBy = invitedBy;
+        }
+
+        public Email getEmail() {
+            return new Email(email);
+        }
+
+        public long getInvitedBy() {
+            return invitedBy;
+        }
+
+        public String getState() {
+            return state;
+        }
+    }
+
+    /** 相手のアドレスを、スクリプトから読めない。 */
+    public static class Notice {
+
+        private final String email;
+
+        private final long invitedBy;
+
+        private final String state = "PENDING";
+
+        private final long serial;
+
+        public Notice(String email, long invitedBy) {
+            this.email = email;
+            this.invitedBy = invitedBy;
+            this.serial = invitedBy + 100;
+        }
+
+        public long getInvitedBy() {
+            return invitedBy;
+        }
+
+        public String getState() {
+            return state;
+        }
+
+        @Override
+        public String toString() {
+            return email + serial;
+        }
+    }
+
     public record Mark(char value) {
     }
 
@@ -1521,6 +1586,58 @@ public class StubScriptGeneratorTest {
         assertThat(comments(generate(0))).isEmpty();
         start("lookup", new byte[257], "").returned("長い");
         assertThat(comments(generate(0))).containsExactly("// arg0 は、写せない値なので、条件に含めていません");
+    }
+
+    @Test
+    void 値を1つだけ包んだ型は中の値で見分ける() {
+        start("lookup", new Email("a@example.com"), "").returned("一致");
+        assertThat(generate(0).script()).contains("arg0?.value?.() === \"a@example.com\"");
+
+        // 項目が、包んだ型のとき。
+        start("lookup", new Invite(new Email("a@example.com"), "ja"), "").returned("一致");
+        StubScript script = generate(0);
+        assertThat(comments(script)).containsExactly("// arg0 は、Invite であることと、email、language で見分けています");
+        assertThat(script.script()).contains("arg0?.email?.()?.value?.() === \"a@example.com\"");
+        assertThat(invoke("lookup", new Invite(new Email("a@example.com"), "ja"), "")).isEqualTo("一致");
+        assertThat(invoke("lookup", new Invite(new Email("b@example.com"), "ja"), "")).asString()
+                .startsWith("元の処理: ");
+        assertThat(invoke("lookup", new Invite(null, "ja"), "")).asString().startsWith("元の処理: ");
+    }
+
+    /** 招待した人の番号だけで見分けると、別の相手への招待にも効いてしまう。 */
+    @Test
+    void 取得メソッドだけが包んだ型を返すときも中の値で見分ける() {
+        start("lookup", 1L, new Invite(new Email("a@example.com"), "ja").email().value()).returned("最初");
+        start("describe", new Invitation(new Email("a@example.com"), 1)).returned("一致");
+        StubScript script = generate(1);
+        assertThat(script.notes()).isEmpty();
+        assertThat(comments(script)).containsExactly("// arg0 は、Invitation であることと、email、invitedBy で見分けています");
+        assertThat(script.script()).contains("arg0?.getEmail?.()?.value?.() === \"a@example.com\"");
+        assertThat(invoke("describe", new Invitation(new Email("a@example.com"), 1))).isEqualTo("一致");
+        assertThat(invoke("describe", new Invitation(new Email("b@example.com"), 1))).asString()
+                .startsWith("元の処理: ");
+    }
+
+    @Test
+    void リクエストの内容を表す項目を読めなければ絞らずに注意を示す() {
+        start("lookup", 1L, "a@example.com").returned("最初");
+        start("describe", new Notice("a@example.com", 1)).returned("一致");
+        StubScript script = generate(1);
+        assertThat(script.notes()).containsExactly(
+                "arg0 の email は、リクエストの内容を表していますが、スクリプトから読めないので、条件に含めていません。別の内容のリクエストにも効くことがあります");
+        assertThat(comments(script)).containsExactly("// arg0 は、Notice であることと、invitedBy、state で見分けています");
+
+        // 番号は、違う意味のものがたまたま同じになることが多いので見ない。
+        start("lookup", 101L, "").returned("最初");
+        start("describe", new Notice("a@example.com", 1)).returned("一致");
+        assertThat(generate(1).notes()).isEmpty();
+        // 同じ値を、ほかの引数で見分けられる。
+        start("describe", "a@example.com").returned("最初");
+        start("lookup", new Notice("a@example.com", 1), "a@example.com").returned("一致");
+        assertThat(generate(1).notes()).isEmpty();
+        // 最初の呼出し自身では、どの項目も同じになる。
+        start("describe", new Notice("a@example.com", 1)).returned("一致");
+        assertThat(generate(0).notes()).isEmpty();
     }
 
     @Test

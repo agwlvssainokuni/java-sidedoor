@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -45,6 +46,9 @@ final class ArgumentKeys {
     /** 使う項目を絞れないときの上限。 */
     private static final int MAX_ITEMS = 10;
 
+    /** 違う意味の値がたまたま同じになることの少ない型。番号や真偽値は、よく同じになる。 */
+    private static final Set<Class<?>> IDENTIFYING = Set.of(String.class, UUID.class, byte[].class);
+
     /**
      * 見分けに使う値。
      *
@@ -55,7 +59,7 @@ final class ArgumentKeys {
 
         ValueSnapshot value(CallRecord call) {
             ValueSnapshot argument = call.argumentValues().get(position);
-            return item == null ? argument : itemOf(argument, item);
+            return item == null ? argument : unwrap(itemOf(argument, item));
         }
 
         String label() {
@@ -82,6 +86,12 @@ final class ArgumentKeys {
 
     private final List<String> doubts = new ArrayList<>();
 
+    /** リクエストの内容を表すのに、スクリプトから読めず、条件に使えない項目。 */
+    private final List<String> lost = new ArrayList<>();
+
+    /** リクエストの内容を表す、最初の呼出しの引数の値。 */
+    private final Set<ValueSnapshot> request;
+
     /**
      * 使う値を選ぶ。
      *
@@ -92,6 +102,10 @@ final class ArgumentKeys {
     ArgumentKeys(List<Class<?>> declared, RequestRecord record, List<CallRecord> calls,
             @Nullable CallRecord counterpart, boolean uniform) {
         this.calls = calls;
+        this.request = record.firstCall().argumentValues().stream()
+                .flatMap(argument -> argument instanceof Fields(var _, var values)
+                        ? values.values().stream().map(ArgumentKeys::unwrap) : Stream.of(argument))
+                .filter(Scalar.class::isInstance).collect(Collectors.toSet());
         for (int i = 0; i < calls.getFirst().argumentValues().size(); i++) {
             List<Key> readable = readable(i);
             List<Key> same = readable.stream().filter(key -> counterpart == null || isSame(key, counterpart)).toList();
@@ -104,8 +118,11 @@ final class ArgumentKeys {
         }
         List<Key> items = keys.stream().filter(key -> key.item() != null).toList();
         // 結果が違うときは、呼出しを分けられるよう、すべて使う。
+        if (calls.stream().noneMatch(call -> call.index() == record.firstCall().index())) {
+            findLost(counterpart);
+        }
         if (uniform) {
-            List<Key> narrowed = narrow(items, record.firstCall());
+            List<Key> narrowed = narrow(items);
             keys.removeIf(key -> key.item() != null && !narrowed.contains(key));
         }
         items.stream().map(Key::position).distinct()
@@ -132,7 +149,8 @@ final class ArgumentKeys {
             String expression = expression("arg" + position, fields, item, values);
             if (expression != null) {
                 readable.add(new Key(position, item, expression));
-            } else if (values.stream().anyMatch(Omitted.class::isInstance) || Set.copyOf(values).size() > 1) {
+            } else if (values.stream().map(ArgumentKeys::unwrap).anyMatch(Omitted.class::isInstance)
+                    || Set.copyOf(values).size() > 1) {
                 unclear.add(item);
             }
         }
@@ -159,6 +177,12 @@ final class ArgumentKeys {
         return argument instanceof Fields(var _, var values) ? values.getOrDefault(item, absent) : absent;
     }
 
+    /** 値を1つだけ包んだオブジェクトなら、中の値。 */
+    private static ValueSnapshot unwrap(ValueSnapshot value) {
+        return value instanceof Fields(var _, var values) && values.size() == 1 ? values.values().iterator().next()
+                : value;
+    }
+
     private List<ValueSnapshot> values(Key key) {
         return calls.stream().map(key::value).toList();
     }
@@ -181,13 +205,29 @@ final class ArgumentKeys {
      * リクエストの内容を表す、最初の呼出しの引数と同じ値の項目に絞る。金額や状態のように処理の途中で決まる値を条件にすると、
      * ほかのスタブを替えただけで、スタブが効かなくなるためである。
      */
-    private List<Key> narrow(List<Key> items, CallRecord first) {
-        Set<ValueSnapshot> request = first.argumentValues().stream()
-                .flatMap(argument -> argument instanceof Fields(var _, var values) ? values.values().stream()
-                        : Stream.of(argument))
-                .filter(Scalar.class::isInstance).collect(Collectors.toSet());
+    private List<Key> narrow(List<Key> items) {
         List<Key> matched = items.stream().filter(key -> request.containsAll(values(key))).toList();
-        return matched.isEmpty() ? items.stream().limit(MAX_ITEMS).toList() : matched;
+        // 肝心の項目を使えないときは、残りだけでは見分けられないことが多いので、絞らない。
+        return matched.isEmpty() || !lost.isEmpty() ? items.stream().limit(MAX_ITEMS).toList() : matched;
+    }
+
+    /** ほかの引数や項目が同じ値を持っていれば、それで見分けられる。 */
+    private void findLost(@Nullable CallRecord counterpart) {
+        CallRecord call = calls.getFirst();
+        Set<ValueSnapshot> usable = keys.stream().map(key -> key.value(call)).collect(Collectors.toSet());
+        for (int i = 0; i < call.argumentValues().size(); i++) {
+            if (!(call.argumentValues().get(i) instanceof Fields(var _, var values))) {
+                continue;
+            }
+            for (String item : values.keySet()) {
+                Key key = new Key(i, item, "");
+                if (key.value(call) instanceof Scalar scalar && IDENTIFYING.contains(scalar.type())
+                        && request.contains(scalar) && !usable.contains(scalar)
+                        && (counterpart == null || isSame(key, counterpart))) {
+                    lost.add(key.label());
+                }
+            }
+        }
     }
 
     private void describeItems(int position, Class<?> declared) {
@@ -207,27 +247,56 @@ final class ArgumentKeys {
     /** 項目の値を読む式。すべての呼出しで単純な値でなければ、また、スクリプトから読めなければ null。 */
     private static @Nullable String expression(String variable, Fields fields, String item,
             List<ValueSnapshot> values) {
-        if (!values.stream().allMatch(Scalar.class::isInstance) || fields.isHiding(item)) {
+        List<ValueSnapshot> scalars = values.stream().map(ArgumentKeys::unwrap).toList();
+        if (!scalars.stream().allMatch(Scalar.class::isInstance) || fields.isHiding(item)) {
             return null;
         }
-        Set<Class<?>> types = types(values);
-        String capitalized = Character.toUpperCase(item.charAt(0)) + item.substring(1);
-        List<String> getters = new ArrayList<>(List.of(item, "get" + capitalized));
-        if (types.equals(Set.of(Boolean.class))) {
-            getters.add("is" + capitalized);
+        Set<Class<?>> types = types(scalars);
+        if (!(values.getFirst() instanceof Fields wrapper)) {
+            String expression = expression(variable, fields.type(), item, types);
+            return expression != null || types.size() > 1 ? expression
+                    : wrappedExpression(variable, fields.type(), item, types);
         }
-        return getters.stream().filter(getter -> isGetter(fields.type(), getter, types)).findFirst()
-                .map(getter -> ScriptWriter.member(variable, getter) + "?.()")
-                .orElseGet(() -> isPublicField(fields.type(), item) ? ScriptWriter.member(variable, item) : null);
+        String outer = values.stream().allMatch(value -> value instanceof Fields(var type, var _) && type == wrapper.type())
+                ? expression(variable, fields.type(), item, Set.of(wrapper.type())) : null;
+        return outer == null ? null
+                : expression(outer, wrapper.type(), wrapper.values().keySet().iterator().next(), types);
     }
 
-    private static boolean isGetter(Class<?> type, String name, Set<Class<?>> valueTypes) {
+    private static @Nullable String expression(String variable, Class<?> type, String item, Set<Class<?>> types) {
+        return getters(item, types).filter(getter -> types.equals(Set.of(returnType(type, getter)))).findFirst()
+                .map(getter -> ScriptWriter.member(variable, getter) + "?.()")
+                .orElseGet(() -> isPublicField(type, item) ? ScriptWriter.member(variable, item) : null);
+    }
+
+    /** 項目は標準の値で、取得メソッドは、それを1つだけ包んだレコードを返すとき。 */
+    private static @Nullable String wrappedExpression(String variable, Class<?> type, String item,
+            Set<Class<?>> types) {
+        for (String getter : getters(item, types).toList()) {
+            Class<?> wrapper = returnType(type, getter);
+            if (wrapper.isRecord() && wrapper.getRecordComponents().length == 1) {
+                return expression(ScriptWriter.member(variable, getter) + "?.()", wrapper,
+                        wrapper.getRecordComponents()[0].getName(), types);
+            }
+        }
+        return null;
+    }
+
+    private static Stream<String> getters(String item, Set<Class<?>> types) {
+        String capitalized = Character.toUpperCase(item.charAt(0)) + item.substring(1);
+        return Stream.concat(Stream.of(item, "get" + capitalized),
+                types.equals(Set.of(Boolean.class)) ? Stream.of("is" + capitalized) : Stream.empty());
+    }
+
+    /** スクリプトから呼べる取得メソッドの戻り値の型。なければ {@code void}。 */
+    private static Class<?> returnType(Class<?> type, String name) {
         try {
             Method method = type.getMethod(name);
-            return isReadable(method) && valueTypes.equals(Set.of(
-                    ClassUtils.resolvePrimitiveIfNecessary(GenericTypeResolver.resolveReturnType(method, type))));
+            return isReadable(method)
+                    ? ClassUtils.resolvePrimitiveIfNecessary(GenericTypeResolver.resolveReturnType(method, type))
+                    : void.class;
         } catch (NoSuchMethodException | LinkageError | TypeNotPresentException e) { // 宣言に現れる型がないこともある。
-            return false;
+            return void.class;
         }
     }
 
@@ -272,6 +341,13 @@ final class ArgumentKeys {
     /** @param conditional 条件に使うか */
     List<String> comments(boolean conditional) {
         return conditional ? Stream.concat(unused.stream(), used.stream()).toList() : unused;
+    }
+
+    /** 別の内容のリクエストにも効くおそれのあること。 */
+    List<String> warnings() {
+        return lost.isEmpty() ? List.of()
+                : List.of("%s は、リクエストの内容を表していますが、スクリプトから読めないので、条件に含めていません。別の内容のリクエストにも効くことがあります"
+                        .formatted(String.join("、", lost)));
     }
 
     /** 結果の違う呼出しを、正しく分けられないおそれのあること。 */

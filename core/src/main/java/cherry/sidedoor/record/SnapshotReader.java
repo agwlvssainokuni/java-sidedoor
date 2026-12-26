@@ -132,7 +132,7 @@ final class SnapshotReader {
 
     /**
      * 引数を写す。null と標準の1つの値のほかは、アプリやフレームワークのクラスのオブジェクトだけを写し、その項目の値の中は
-     * たどらない。例外を投げない。
+     * たどらない。ただし、メールアドレスの型のように、標準の値を1つだけ包んだものは写す。例外を投げない。
      */
     ValueSnapshot readArgument(@Nullable Object value) {
         return guard(value, () -> {
@@ -140,7 +140,7 @@ final class SnapshotReader {
                 return single(value);
             }
             spend(1);
-            return fields(value, this::single);
+            return fields(value, this::singleOrWrapped);
         });
     }
 
@@ -229,6 +229,14 @@ final class SnapshotReader {
         } finally {
             ancestors.remove(value);
         }
+    }
+
+    private ValueSnapshot singleOrWrapped(@Nullable Object value) throws IllegalAccessException {
+        if (value == null || !isObject(value) || ObjectFields.of(value.getClass()).fields().size() != 1) {
+            return single(value);
+        }
+        spend(1);
+        return fields(value, this::single);
     }
 
     /** null と、標準の1つの値だけを写す。 */
