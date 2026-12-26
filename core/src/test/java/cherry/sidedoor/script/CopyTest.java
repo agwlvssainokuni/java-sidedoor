@@ -23,10 +23,13 @@ import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -42,6 +45,8 @@ import org.springframework.context.support.StaticApplicationContext;
 class CopyTest {
 
     private static final Stock STOCK = new Stock("P1", null, new BigDecimal("12.30"), 3, List.of("a"));
+
+    private final int offset = Integer.parseInt("7");
 
     private final ScriptEvaluator evaluator = new ScriptEvaluator(new StaticApplicationContext(),
             getClass().getClassLoader());
@@ -71,7 +76,10 @@ class CopyTest {
         @Nullable String note = "親の初めの値";
     }
 
+    /** コンストラクタは、写すときには動かない。 */
     static class Member extends Base {
+
+        private static int created;
 
         private String email;
 
@@ -95,19 +103,7 @@ class CopyTest {
         Member(String email) {
             this.email = email;
             this.note = "初めの値";
-        }
-    }
-
-    /** 引数のないコンストラクタがない。 */
-    static class Token {
-
-        private final String value;
-
-        private final int uses;
-
-        Token(String value, int uses) {
-            this.value = value.strip();
-            this.uses = uses;
+            created++;
         }
     }
 
@@ -136,6 +132,7 @@ class CopyTest {
         member.visits = 2;
         member.friend = member;
         member.log.add("作成");
+        int created = Member.created;
 
         assertThat(eval("copy(arg0, {email: 'b', since: '2026-01-02', id: 8})", member))
                 .isInstanceOfSatisfying(Member.class, copy -> {
@@ -151,6 +148,7 @@ class CopyTest {
                 });
         assertThat(member).extracting(each -> each.email, each -> each.since, each -> each.id)
                 .containsExactly("a", null, 7L);
+        assertThat(Member.created).isEqualTo(created);
     }
 
     @Test
@@ -163,13 +161,25 @@ class CopyTest {
         });
     }
 
+    abstract static class Priced {
+
+        int price = 5;
+
+        abstract int total();
+    }
+
+    /** 外側のオブジェクトや、外の変数の値は、コンパイラが加えた項目に入っている。 */
     @Test
-    void 引数のないコンストラクタがなければコンストラクタを動かさずに写す() {
-        assertThat(eval("copy(arg0, {value: ' b '})", new Token("a", 5)))
-                .isInstanceOfSatisfying(Token.class, copy -> {
-                    assertThat(copy.value).isEqualTo(" b ");
-                    assertThat(copy.uses).isEqualTo(5);
-                });
+    void 内部クラスは外側のものも写す() {
+        int quantity = Integer.parseInt("3");
+        Priced priced = new Priced() {
+            @Override
+            int total() {
+                return price * quantity + CopyTest.this.offset;
+            }
+        };
+        assertThat(eval("copy(arg0, {price: 50})", priced)).isInstanceOfSatisfying(Priced.class,
+                copy -> assertThat(copy.total()).isEqualTo(157));
     }
 
     @Test
@@ -183,6 +193,137 @@ class CopyTest {
                 .isEqualTo(new Line(new Stock("P2", null, BigDecimal.ONE, 1, null), line.memo()));
     }
 
+    enum Level {
+
+        LOW, HIGH {
+            @Override
+            int points() {
+                return 2;
+            }
+        };
+
+        int points() {
+            return 1;
+        }
+    }
+
+    /** API の応答などを包む、総称型。 */
+    public record Response<T>(@Nullable T data, int status) {
+    }
+
+    static class Holder<T> {
+
+        final T data;
+
+        @Nullable T @Nullable [] array;
+
+        Holder(T data) {
+            this.data = data;
+        }
+    }
+
+    static class StockHolder extends Holder<@Nullable Stock> {
+
+        StockHolder() {
+            super(null);
+        }
+    }
+
+    record Items<K, T>(List<T> items, Map<K, T> index, Optional<T> first) {
+    }
+
+    private static final String LITERAL = "{code: 'P2', price: '1.50', quantity: 1, tags: []}";
+
+    private static final Stock P2 = new Stock("P2", null, new BigDecimal("1.50"), 1, List.of());
+
+    static Stream<Arguments> 総称型の項目() {
+        return Stream.of(
+                Arguments.of(STOCK, LITERAL, P2),
+                Arguments.of(STOCK, "copy(arg0.data(), {quantity: 1})",
+                        new Stock("P1", null, new BigDecimal("12.30"), 1, List.of("a"))),
+                Arguments.of(STOCK, "null", null),
+                Arguments.of(5L, "6", 6L),
+                Arguments.of(5, "6", 6),
+                Arguments.of("a", "'b'", "b"),
+                Arguments.of(BigDecimal.ONE, "'12.30'", new BigDecimal("12.30")),
+                Arguments.of(Level.HIGH, "'LOW'", Level.LOW),
+                Arguments.of(LocalDate.of(2026, 1, 2), "'2026-01-03'", LocalDate.of(2026, 1, 3)),
+                Arguments.of(List.of(5L, 6L), "[7, null]", Arrays.asList(7L, null)),
+                Arguments.of(new HashSet<>(Arrays.asList(null, STOCK)), "[" + LITERAL + "]", List.of(P2)),
+                Arguments.of(Map.of(1L, STOCK), "{2: " + LITERAL + "}", Map.of(2L, P2)),
+                Arguments.of(Map.of("a", 1L), "{b: 2}", Map.of("b", 2L)),
+                Arguments.of(new Stock[0], "[" + LITERAL + "]", new Stock[] { P2 }),
+                // 元の値がなければ型が決まらないので、単独の値や、Java の値はそのまま入れる。
+                Arguments.of(null, "'a'", "a"),
+                Arguments.of(null, "[1, 'a', true]", List.of(1, "a", true)),
+                Arguments.of(List.of(), "[args[0].status()]", List.of(200)),
+                Arguments.of(List.of(1L, "a"), "[2]", List.of(2)),
+                Arguments.of(5L, "Java.type('java.math.BigDecimal').TEN", BigDecimal.TEN),
+                Arguments.of(null, "make('" + Response.class.getName() + "', {data: 'a'})", new Response<>("a", 0)));
+    }
+
+    /** 宣言の型のままに変換すると、Map や Integer が入り、使われるまで誤りに気付けない。 */
+    @ParameterizedTest
+    @MethodSource
+    void 総称型の項目(@Nullable Object data, String value, @Nullable Object expected) {
+        Object copied = eval("copy(arg0, {data: " + value + "})", new Response<>(data, 200));
+        assertThat(copied).isInstanceOfSatisfying(Response.class, response -> {
+            assertThat(response.data()).isEqualTo(expected);
+            assertThat(response.status()).isEqualTo(200);
+        });
+    }
+
+    @Test
+    void 総称型の項目は並びの中も元の値に合わせる() {
+        Items<Long, Stock> items = new Items<>(List.of(STOCK, STOCK), Map.of(1L, STOCK), Optional.of(STOCK));
+        assertThat(eval("copy(arg0, {items: [%s], index: {2: %s}})".formatted(LITERAL, LITERAL), items))
+                .isEqualTo(new Items<>(List.of(P2), Map.of(2L, P2), Optional.of(STOCK)));
+        assertThat(eval("copy(arg0, {items: [], first: null})", items))
+                .isEqualTo(new Items<>(List.of(), Map.of(1L, STOCK), Optional.empty()));
+
+        Holder<Stock> holder = new Holder<>(STOCK);
+        holder.array = new Stock[] { STOCK };
+        assertThat(eval("copy(arg0, {data: %s, array: [%s]})".formatted(LITERAL, LITERAL), holder))
+                .isInstanceOfSatisfying(Holder.class, copy -> {
+                    assertThat(copy.data).isEqualTo(P2);
+                    assertThat(copy.array).containsExactly(P2);
+                });
+    }
+
+    /** 親の型変数が決まっていれば、元の値がなくても変換できる。 */
+    @Test
+    void 親クラスで型が決まる項目は宣言の型へ変換する() {
+        assertThat(eval("copy(arg0, {data: %s})".formatted(LITERAL), new StockHolder()))
+                .isInstanceOfSatisfying(StockHolder.class, copy -> assertThat(copy.data).isEqualTo(P2));
+    }
+
+    static Stream<Arguments> 型の決まらない総称型の項目() {
+        return Stream.of(
+                Arguments.of(null, "{a: 1}"),
+                Arguments.of(null, "[{a: 1}]"),
+                Arguments.of(List.of(), "[{a: 1}]"),
+                Arguments.of(List.of(STOCK, "a"), "[{a: 1}]"),
+                Arguments.of(BigDecimal.ONE, "{a: 1}"),
+                Arguments.of(new Target$HibernateProxy(), "{a: 1}"),
+                Arguments.of(new Response<>(STOCK, 200), "{data: " + LITERAL + ", status: 1}"),
+                Arguments.of(Optional.of(5L), "6"),
+                Arguments.of(List.of(5L), "6"),
+                Arguments.of(Map.of(), "[1]"));
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    void 型の決まらない総称型の項目(@Nullable Object data, String value) {
+        assertMisuse("copy(arg0, {data: " + value + "})", new Response<>(data, 200),
+                "CopyTest$Response の項目 data: 総称型の項目で、型が決まらないので、スクリプトの値からは作れません。make(");
+    }
+
+    @Test
+    void 総称型の項目でも書き間違いはエラーになる() {
+        assertMisuse("copy(arg0, {data: {kode: 'a', quantity: 1}})", new Response<>(STOCK, 200), "kode");
+        assertMisuse("copy(arg0, {data: 1.5})", new Response<>(1L, 200), "java.lang.Long に変換できません");
+    }
+
     @Test
     void proceedの結果はOptionalや並びの中のものも写せる() {
         Stock empty = new Stock("P1", null, new BigDecimal("12.30"), 0, List.of("a"));
@@ -193,6 +334,12 @@ class CopyTest {
         String optional = "proceed().map(each => copy(each, {quantity: 0}))";
         assertThat(proceed(optional, Optional.of(STOCK)).value()).isEqualTo(Optional.of(empty));
         assertThat(proceed(optional, Optional.empty()).value()).isEqualTo(Optional.empty());
+
+        assertThat(proceed(optional, Stream.of(STOCK)).value())
+                .isInstanceOfSatisfying(Stream.class, copies -> assertThat(copies.toArray()).containsExactly(empty));
+        assertThat(proceed("proceed().thenApply(each => copy(each, {quantity: 0}))",
+                CompletableFuture.completedFuture(STOCK)).value())
+                .isInstanceOfSatisfying(CompletableFuture.class, copy -> assertThat(copy.join()).isEqualTo(empty));
 
         String all = "Array.from(proceed()).map(each => copy(each, {quantity: 0}))";
         assertThat(proceed(all, List.of(STOCK, STOCK)).value()).isEqualTo(List.of(empty, empty));
@@ -213,7 +360,9 @@ class CopyTest {
             copy(arg0, null)                        | copy(proceed(), {price: 0}) のように
             copy({name: 'a'}, {})                   | copy(proceed(), {price: 0}) のように
             copy('a', {})                           | copy(proceed(), {price: 0}) のように
-            copy(null, {})                          | copy に渡した値が null です
+            copy(null, {})                          | 値 === null ? null : copy(値, {…}) のように
+            copy(arg0, {name: undefined})           | 項目 name の値が undefined です。null にするなら null と書いてください
+            copy(arg0, {name: arg0.nmae})           | getName() のように、メソッドを呼んでください
             copy(arg0, {amount: 1})                 | CopyTest$Stock に項目 amount はありません(code、name、price、quantity、tags)
             copy(arg0, {quantity: 1.5})             | CopyTest$Stock の項目 quantity: java.lang.Double の値を
             copy(arg0, {quantity: null})            | の項目 quantity: null は int に変換できません
@@ -243,17 +392,20 @@ class CopyTest {
     static Stream<Arguments> 写せない値() {
         String optional = "proceed().map(each => copy(each, {…})) のように、中の値を写してください";
         String items = "Array.from(proceed()).map(each => copy(each, {…})) のように、中の値を1つずつ写してください";
-        String others = "アプリのクラスかレコードのオブジェクトを渡してください";
+        String others = "写せるのは、アプリのクラスかレコードのオブジェクトです(JDK のクラスを継承したものは写せません)";
         Supplier<String> lambda = () -> "a";
         return Stream.of(
-                Arguments.of(Optional.of(STOCK), "java.util.Optional は、copy で写せません(" + optional),
+                Arguments.of(Optional.of(STOCK), "java.util.Optional は、copy で写せません。" + optional),
                 Arguments.of(Optional.empty(), optional),
                 Arguments.of(new ArrayList<>(), items),
                 Arguments.of(new Names(), items),
-                Arguments.of(new Stock[] { STOCK }, "CopyTest$Stock[] は、copy で写せません(" + items),
+                Arguments.of(new Stock[] { STOCK }, "CopyTest$Stock[] は、copy で写せません。" + items),
+                Arguments.of(Stream.of(STOCK), optional),
+                Arguments.of(CompletableFuture.completedFuture(STOCK), "proceed().thenApply(each => copy(each, {…}))"),
+                Arguments.of(new IllegalStateException("a"), others),
                 Arguments.of(new Target$HibernateProxy(), "Java.type(\"org.hibernate.Hibernate\").unproxy(値)"),
                 Arguments.of(Map.of(), others),
-                Arguments.of(BigDecimal.ONE, "java.math.BigDecimal は、copy で写せません(" + others),
+                Arguments.of(BigDecimal.ONE, "java.math.BigDecimal は、copy で写せません。" + others),
                 Arguments.of(Status.ACTIVE, others),
                 Arguments.of(lambda, others),
                 Arguments.of(Proxy.newProxyInstance(CopyTest.class.getClassLoader(), new Class<?>[] { Runnable.class },
@@ -274,6 +426,8 @@ class CopyTest {
 
         private int quantity = 1;
 
+        private @Nullable String detail;
+
         private transient @Nullable Object $$_hibernate_attributeInterceptor = new Object();
     }
 
@@ -281,12 +435,14 @@ class CopyTest {
     @Test
     void 読み込んでいないかもしれない項目は値を書かせる() {
         Enhanced entity = new Enhanced();
-        assertMisuse("copy(arg0, {quantity: 2})", entity, "項目 memo は、まだ読み込んでいないかもしれないので写せません。{memo: …} と");
-        assertThat(eval("copy(arg0, {memo: null})", entity)).isInstanceOfSatisfying(Enhanced.class, copy -> {
+        assertMisuse("copy(arg0, {quantity: 2})", entity,
+                "まだ読み込んでいないかもしれない項目があるので写せません(memo、detail)。これらの値も書いてください");
+        assertThat(eval("copy(arg0, {memo: null, detail: null})", entity)).isInstanceOfSatisfying(Enhanced.class, copy -> {
             assertThat(copy.memo).isNull();
             assertThat(copy.quantity).isEqualTo(1);
         });
         entity.memo = "a";
+        entity.detail = "b";
         assertThat(eval("copy(arg0, {quantity: 2})", entity)).extracting("memo", "quantity").containsExactly("a", 2);
     }
 }

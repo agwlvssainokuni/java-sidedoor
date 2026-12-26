@@ -30,9 +30,10 @@ import org.jspecify.annotations.Nullable;
  * アプリやフレームワークのクラスの項目(フィールド)。値は、メソッドを呼ばずに直に読む。
  *
  * @param fields 読める項目。親のクラスのものが先
+ * @param synthetic コンパイラが加えた項目。内部クラスの、外側のオブジェクトなど
  * @param interceptor Hibernate のバイトコード拡張で加えられた、遅延読込みのための項目。なければ null
  */
-public record ObjectFields(List<Field> fields, @Nullable Field interceptor) {
+public record ObjectFields(List<Field> fields, List<Field> synthetic, @Nullable Field interceptor) {
 
     /** Hibernate のバイトコード拡張で加えられた項目の名前の、始めの部分。 */
     private static final String ADDED = "$$_hibernate_";
@@ -44,7 +45,9 @@ public record ObjectFields(List<Field> fields, @Nullable Field interceptor) {
         protected ObjectFields computeValue(Class<?> type) {
             List<Field> all = new ArrayList<>();
             collect(type, all);
-            return new ObjectFields(all.stream().filter(field -> !field.getName().startsWith(ADDED)).toList(),
+            List<Field> original = all.stream().filter(field -> !field.getName().startsWith(ADDED)).toList();
+            return new ObjectFields(original.stream().filter(field -> !field.isSynthetic()).toList(),
+                    original.stream().filter(Field::isSynthetic).toList(),
                     all.stream().filter(field -> field.getName().equals(INTERCEPTOR)).findFirst().orElse(null));
         }
     };
@@ -60,7 +63,7 @@ public record ObjectFields(List<Field> fields, @Nullable Field interceptor) {
         }
         collect(type.getSuperclass(), fields);
         Stream.of(type.getDeclaredFields())
-                .filter(field -> !Modifier.isStatic(field.getModifiers()) && !field.isSynthetic())
+                .filter(field -> !Modifier.isStatic(field.getModifiers()))
                 .filter(Field::trySetAccessible)
                 .forEach(fields::add);
     }

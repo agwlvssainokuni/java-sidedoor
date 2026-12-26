@@ -16,6 +16,8 @@
 
 package cherry.sidedoor.script;
 
+import java.util.Map;
+
 import org.graalvm.polyglot.Value;
 import org.graalvm.polyglot.proxy.ProxyExecutable;
 import org.jspecify.annotations.Nullable;
@@ -40,5 +42,26 @@ interface ScriptFunction extends ProxyExecutable {
         } catch (ScriptException e) {
             throw new MisuseException(String.valueOf(e.getMessage()), e);
         }
+    }
+
+    /**
+     * 引数を、項目の名前と値にする。
+     *
+     * @return 項目の名前と値を書いたものでなければ null
+     * @throws MisuseException 値のない({@code undefined} の)項目があるとき。取得メソッドを呼び忘れたことが多い
+     */
+    static @Nullable Map<?, ?> toFields(Value argument) {
+        if (!(toJava(argument) instanceof Map<?, ?> fields)) {
+            return null;
+        }
+        if (!argument.isHostObject()) {
+            for (String name : argument.getMemberKeys()) {
+                if (ScriptValues.isUndefined(argument.getMember(name))) {
+                    throw new MisuseException("項目 %s の値が undefined です。null にするなら null と書いてください。Java の値の項目を読むときは、getName() のように、メソッドを呼んでください"
+                            .formatted(name));
+                }
+            }
+        }
+        return fields;
     }
 }

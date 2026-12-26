@@ -48,9 +48,10 @@ final class CopyFunction implements ScriptFunction {
         }
         Object source = ScriptFunction.toJava(arguments[0]);
         if (source == null) {
-            throw new MisuseException("copy に渡した値が null です。null のことがあるときは、先に確かめてください");
+            throw new MisuseException("copy に渡した値が null です。null のことがあるときは、値 === null ? null : copy(値, {…}) のように分けてください");
         }
-        if (!arguments[0].isHostObject() || !(ScriptFunction.toJava(arguments[1]) instanceof Map<?, ?> changes)) {
+        Map<?, ?> changes = ScriptFunction.toFields(arguments[1]);
+        if (!arguments[0].isHostObject() || changes == null) {
             throw new MisuseException(USAGE);
         }
         return maker.copy(source, changes);

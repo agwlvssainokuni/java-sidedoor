@@ -28,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletionStage;
 import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
@@ -48,11 +49,14 @@ final class ObjectMaker {
 
     private final ValueConverter valueConverter;
 
+    private final OpenFields openFields;
+
     private final SpringObjenesis objenesis = new SpringObjenesis();
 
     ObjectMaker(@Nullable ClassLoader classLoader, ValueConverter valueConverter) {
         this.classLoader = classLoader;
         this.valueConverter = valueConverter;
+        this.openFields = new OpenFields(valueConverter);
     }
 
     /**
@@ -73,22 +77,25 @@ final class ObjectMaker {
      */
     Object copy(Object source, Map<?, ?> changes) {
         if (!ObjectFields.isObject(source)) {
-            throw new MisuseException("%s は、copy で写せません(%s)".formatted(source.getClass().getTypeName(), hint(source)));
+            throw new MisuseException("%s は、copy で写せません。%s".formatted(source.getClass().getTypeName(), hint(source)));
         }
         return create(source.getClass(), source, changes);
     }
 
     private static String hint(Object source) {
-        if (source instanceof Optional) {
+        if (source instanceof Optional || source instanceof Stream) {
             return "proceed().map(each => copy(each, {…})) のように、中の値を写してください";
         }
         if (source instanceof Collection || source.getClass().isArray()) {
             return "Array.from(proceed()).map(each => copy(each, {…})) のように、中の値を1つずつ写してください";
         }
+        if (source instanceof CompletionStage) {
+            return "proceed().thenApply(each => copy(each, {…})) のように、中の値を写してください";
+        }
         if (source.getClass().getName().contains("$HibernateProxy")) {
             return "Java.type(\"org.hibernate.Hibernate\").unproxy(値) で、プロキシの中のエンティティを渡してください";
         }
-        return "アプリのクラスかレコードのオブジェクトを渡してください";
+        return "写せるのは、アプリのクラスかレコードのオブジェクトです(JDK のクラスを継承したものは写せません)";
     }
 
     /** @param source 書かない項目の値の、写し元。なければ null */
@@ -141,12 +148,12 @@ final class ObjectMaker {
                 throw new MisuseException("%s の項目 %s を調べられません".formatted(type.getName(), name), null);
             }
             if (values.containsKey(name)) {
-                arguments.add(convert(values.get(name), field, type));
+                arguments.add(convert(values.get(name), field, type, source));
             } else if (source != null) {
                 arguments.add(field.get(source));
             } else {
                 arguments.add(field.getType().isPrimitive()
-                        ? Array.get(Array.newInstance(field.getType(), 1), 0) : convert(null, field, type));
+                        ? Array.get(Array.newInstance(field.getType(), 1), 0) : convert(null, field, type, null));
             }
         }
         Constructor<?> constructor = type.getDeclaredConstructor(
@@ -157,29 +164,39 @@ final class ObjectMaker {
 
     private Object createObject(Class<?> type, @Nullable Object source, Map<String, Field> fields, Map<?, ?> values)
             throws ReflectiveOperationException {
-        Object made = instantiate(type);
-        if (source != null) {
-            copyFields(source, made, values);
-        }
+        Object made = source == null ? instantiate(type) : copyFields(source, values);
         for (Field field : fields.values()) {
             if (values.containsKey(field.getName())) {
-                field.set(made, convert(values.get(field.getName()), field, type));
+                field.set(made, convert(values.get(field.getName()), field, type, source));
             }
         }
         return made;
     }
 
-    /** 親のクラスの、子と同じ名前の項目も写す。 */
-    private static void copyFields(Object source, Object made, Map<?, ?> values) throws IllegalAccessException {
+    /**
+     * コンストラクタを動かさずに、すべての項目を写す。親のクラスの、子と同じ名前の項目も写す。
+     *
+     * @param values 変える項目の名前と値。読み込んでいないかもしれない項目でも、これにあれば写せる
+     */
+    private Object copyFields(Object source, Map<?, ?> values) throws IllegalAccessException {
         ObjectFields all = ObjectFields.of(source.getClass());
+        Object made = objenesis.newInstance(source.getClass(), false);
+        List<String> unloaded = new ArrayList<>();
         for (Field field : all.fields()) {
             Object value = field.get(source);
             if (!values.containsKey(field.getName()) && all.isUnloaded(source, field, value)) {
-                throw new MisuseException("%s の項目 %s は、まだ読み込んでいないかもしれないので写せません。{%s: …} と、値を書いてください"
-                        .formatted(source.getClass().getName(), field.getName(), field.getName()));
+                unloaded.add(field.getName());
             }
             field.set(made, value);
         }
+        for (Field field : all.synthetic()) {
+            field.set(made, field.get(source));
+        }
+        if (!unloaded.isEmpty()) {
+            throw new MisuseException("%s に、まだ読み込んでいないかもしれない項目があるので写せません(%s)。これらの値も書いてください"
+                    .formatted(source.getClass().getName(), String.join("、", unloaded)));
+        }
+        return made;
     }
 
     /** 引数のないコンストラクタがあれば使う。JPA のエンティティは必ず持つ。 */
@@ -193,9 +210,12 @@ final class ObjectMaker {
         return constructor.newInstance();
     }
 
-    private @Nullable Object convert(@Nullable Object value, Field field, Class<?> owner) {
+    private @Nullable Object convert(@Nullable Object value, Field field, Class<?> owner, @Nullable Object source)
+            throws IllegalAccessException {
         try {
-            return valueConverter.convert(value, field, owner);
+            Object adapted = source != null && OpenFields.isOpen(field, owner)
+                    ? openFields.adapt(value, field.get(source)) : value;
+            return valueConverter.convert(adapted, field, owner);
         } catch (RuntimeException e) {
             throw new MisuseException("%s の項目 %s: %s".formatted(owner.getName(), field.getName(), e.getMessage()), e);
         }

@@ -167,10 +167,15 @@ class RepositoryStubTest extends AppTest {
     }
 
     @Test
-    void OptionalやListの中のエンティティを写す() {
+    void OptionalやPageやListの中のエンティティを写す() {
         stub(ProductRepository.class, "findByCode", "proceed().map(each => copy(each, {price: 0}))");
         assertThat(products.findByCode("A1").orElseThrow().getPrice()).isEqualByComparingTo("0");
         assertThat(products.findByCode("none")).isEmpty();
+
+        stub(ProductRepository.class, "findAll(Pageable)", "proceed().map(each => copy(each, {price: 0}))");
+        Page<Product> page = products.findAll(PageRequest.of(0, 2, Sort.by("code")));
+        assertThat(page).allSatisfy(product -> assertThat(product.getPrice()).isEqualByComparingTo("0")).hasSize(2);
+        assertThat(page.getTotalElements()).isEqualTo(3);
 
         stub(ProductRepository.class, "findByNameContainingOrderByCode",
                 "Array.from(proceed()).map(each => copy(each, {price: 0}))");

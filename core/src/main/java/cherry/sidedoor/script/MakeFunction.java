@@ -46,10 +46,10 @@ final class MakeFunction implements ScriptFunction {
         if (arguments.length == 0 || arguments.length > 2 || !arguments[0].isString()) {
             throw new MisuseException(USAGE);
         }
-        Object values = arguments.length == 1 ? Map.of() : ScriptFunction.toJava(arguments[1]);
-        if (!(values instanceof Map<?, ?> map)) {
+        Map<?, ?> values = arguments.length == 1 ? Map.of() : ScriptFunction.toFields(arguments[1]);
+        if (values == null) {
             throw new MisuseException(USAGE);
         }
-        return maker.make(arguments[0].asString(), map);
+        return maker.make(arguments[0].asString(), values);
     }
 }

@@ -105,6 +105,15 @@ public class ValueConverter {
         return convert(value, type, field.getType(), new TypeDescriptor(type, null, field.getAnnotations()));
     }
 
+    /**
+     * 値を、クラスのインスタンスに変換する。
+     *
+     * @throws ValueConversionException 変換できないとき
+     */
+    @Nullable Object convert(Object value, Class<?> type) {
+        return convert(value, ResolvableType.forClass(type), type, TypeDescriptor.valueOf(type));
+    }
+
     private @Nullable Object convert(@Nullable Object value, ResolvableType type, Class<?> rawType,
             TypeDescriptor declared) {
         if (FUTURE_TYPES.contains(rawType) && !rawType.isInstance(value)) {
