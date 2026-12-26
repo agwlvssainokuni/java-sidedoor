@@ -31,7 +31,7 @@ import type { ResultState } from './components/ResultView'
 import { StubList } from './components/StubList'
 import { TabList } from './components/TabList'
 import { TargetForm } from './components/TargetForm'
-import { addHistory, clearHistory, HISTORY_KEY, loadHistory } from './history'
+import { addHistory, clearHistory, HISTORY_KEY, loadHistory, markFailure } from './history'
 import type { HistoryEntry } from './history'
 import { reveal } from './reveal'
 import { buildScriptFile, downloadText, scriptFileName } from './scriptFile'
@@ -219,7 +219,8 @@ export function App() {
     invokeCtl.current = c
     setResult({ kind: 'running' })
     const script = argText.current
-    setHistory((h) => addHistory(h, { className: committed, method, beanName, script, at: Date.now() }))
+    const entry: HistoryEntry = { className: committed, method, beanName, script, at: Date.now() }
+    setHistory((h) => addHistory(h, entry))
     const r = await api.invoke(
       {
         className: committed,
@@ -231,9 +232,14 @@ export function App() {
     )
     runningRef.current = false
     if (c.signal.aborted) return
-    if (r.ok) setResult({ kind: 'done', response: r.data })
-    else if (r.failure.type === 'aborted') setResult({ kind: 'idle' })
-    else setResult({ kind: 'failed', failure: r.failure })
+    if (r.ok) {
+      setResult({ kind: 'done', response: r.data })
+      if (r.data.outcome === 'THREW') setHistory((h) => markFailure(h, entry, 'THREW'))
+    } else if (r.failure.type === 'aborted') setResult({ kind: 'idle' })
+    else {
+      setResult({ kind: 'failed', failure: r.failure })
+      setHistory((h) => markFailure(h, entry, 'ERROR'))
+    }
   }, [ready, committed, method, beanName])
 
   // 結果が出たら、見える位置へ寄せる。結果が替わったときだけ動く。待つ間に別のタブへ移っていたら動かさない。

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { addHistory, clearHistory, HISTORY_LIMIT, loadHistory, scriptPreview } from './history'
+import { addHistory, clearHistory, HISTORY_LIMIT, loadHistory, markFailure, scriptPreview } from './history'
 import type { HistoryEntry } from './history'
 
 const e = (n: number, script = 's'): HistoryEntry => ({
@@ -68,6 +68,39 @@ describe('history', () => {
     addHistory([], e(1))
     expect(clearHistory()).toEqual([])
     expect(loadHistory()).toEqual([])
+  })
+})
+
+describe('markFailure', () => {
+  const failures = (l: HistoryEntry[]) => l.map((x) => [x.at, x.failure])
+
+  it('その呼出しだけに印を付けて保存する。同じ内容をもう一度実行すると、印は消える', () => {
+    let list = addHistory(addHistory([], e(1)), e(2))
+    list = markFailure(list, e(1), 'THREW')
+    expect(failures(list)).toEqual([[2, undefined], [1, 'THREW']])
+    list = markFailure(list, e(2), 'ERROR')
+    expect(failures(loadHistory())).toEqual([[2, 'ERROR'], [1, 'THREW']])
+    list = addHistory(list, { ...e(2), at: 3 })
+    expect(failures(list)).toEqual([[3, undefined], [1, 'THREW']])
+    // 前の実行の結果が遅れて届いても、新しい実行には付けない。
+    expect(failures(markFailure(list, e(2), 'ERROR'))).toEqual([[3, undefined], [1, 'THREW']])
+  })
+
+  it('待っている間に別のタブが足しても失わず、消去していれば戻さない', () => {
+    const mine = addHistory([], e(1))
+    localStorage.setItem('sidedoor.history', JSON.stringify([e(2), e(1)]))
+    expect(failures(markFailure(mine, e(1), 'ERROR'))).toEqual([[2, undefined], [1, 'ERROR']])
+    clearHistory()
+    expect(markFailure([], e(1), 'ERROR')).toEqual([])
+    expect(loadHistory()).toEqual([])
+  })
+
+  it('保存できない環境でも、手元の履歴に印を付ける', () => {
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('denied')
+    })
+    expect(failures(markFailure([e(1)], e(1), 'THREW'))).toEqual([[1, 'THREW']])
+    get.mockRestore()
   })
 })
 

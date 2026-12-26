@@ -16,9 +16,14 @@
 
 import type { Target } from './types'
 
+/** 失敗の種類。結果の欄と同じく、メソッドが投げた例外と、呼び出せなかったエラーを分ける。 */
+export type HistoryFailure = 'THREW' | 'ERROR'
+
 export interface HistoryEntry extends Target {
   script: string
   at: number
+  /** 失敗したときだけ付く。成功したとき、結果を待っている間、この項目がなかった頃の履歴では付かない。 */
+  failure?: HistoryFailure
 }
 
 export const HISTORY_KEY = 'sidedoor.history'
@@ -98,6 +103,20 @@ export function addHistory(list: HistoryEntry[], entry: HistoryEntry): HistoryEn
   const base = readStored() ?? list
   const rest = base[0] && same(base[0], entry) ? base.slice(1) : base
   const next = [entry, ...rest].slice(0, HISTORY_LIMIT)
+  save(next)
+  return next
+}
+
+/**
+ * 結果が出た呼出しに、失敗の印を付ける。待っている間に消去されていれば、何もしない。
+ * addHistory と同じく、別のタブでの変更を失わないよう、保存の直前に読み直した内容を直す。
+ */
+export function markFailure(list: HistoryEntry[], entry: HistoryEntry, failure: HistoryFailure): HistoryEntry[] {
+  const mark = (l: HistoryEntry[]) => l.map((x) => (x.at === entry.at && same(x, entry) ? { ...x, failure } : x))
+  const stored = readStored()
+  // 保存できない環境では、手元の履歴だけを直す。
+  if (!stored?.some((x) => x.at === entry.at && same(x, entry))) return mark(list)
+  const next = mark(stored)
   save(next)
   return next
 }

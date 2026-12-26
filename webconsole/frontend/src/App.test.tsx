@@ -343,6 +343,33 @@ describe('App', () => {
     expect(within(history).getByText('呼出しの履歴はありません。')).toBeInTheDocument()
   })
 
+  it('失敗した呼出しの履歴に印を付け、成功すると付けない', async () => {
+    const user = userEvent.setup()
+    // 印の項目がなかった頃の履歴と、知らない値。
+    localStorage.setItem('sidedoor.history', JSON.stringify([
+      { className: SS, method: M2, beanName: '', script: '"old"', at: 2 },
+      { className: SS, method: M2, beanName: '', script: '"unknown"', at: 1, failure: 'X' },
+    ]))
+    render(<App />)
+    await selectTarget(user)
+    const history = screen.getByRole('region', { name: '履歴' })
+    const marks = () => within(history).getAllByRole('listitem').map((r) => r.querySelector('.badge')?.textContent)
+    const run = async (respond: () => Response) => {
+      invokeHandler = respond
+      await user.click(screen.getByRole('button', { name: '実行' }))
+    }
+    await user.click(screen.getByRole('textbox', { name: '引数のスクリプト' }))
+    await user.keyboard('1')
+    await run(() => json(422, { code: 'SCRIPT_ERROR', message: 'bad syntax' }))
+    await waitFor(() => expect(marks()).toEqual(['エラー', undefined, undefined]))
+    await run(() => json(200, { outcome: 'THREW', className: SS, method: M2, exception: { type: 'a.B', message: 'boom', stackTrace: [] } }))
+    await waitFor(() => expect(marks()).toEqual(['例外', undefined, undefined]))
+    expect(within(history).getByRole('button', { name: /^toBeInvoked2\(Long,Long\) ?例外/ })).toBeInTheDocument()
+    await run(() => json(200, { outcome: 'RETURNED', className: SS, method: M2, type: 'java.lang.Long', text: '7' }))
+    await screen.findByText('7')
+    expect(marks()).toEqual([undefined, undefined, undefined])
+  })
+
   it('履歴の行に引数を添えるので、同じメソッドの呼出しを見分けて選べる', async () => {
     const user = userEvent.setup()
     localStorage.setItem('sidedoor.history', JSON.stringify(['[5, 6]', '// 例\n[7,\n 8]', ''].map((script, i) => (
