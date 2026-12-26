@@ -75,6 +75,7 @@ test.describe('注文のシナリオ', () => {
 
       await prepare.click()
       await expect(page.getByText('記録と同じ結果になることを確かめたスクリプトを入れました。')).toBeVisible()
+      await expect(page.getByText('続きとして読まれます')).toHaveCount(0)
       await page.getByRole('button', { name: '登録' }).click()
       await expect(page.getByText('登録しました。')).toBeVisible()
     }

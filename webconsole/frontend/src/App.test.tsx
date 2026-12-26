@@ -207,6 +207,29 @@ describe('App', () => {
     expect(within(region).getByText('SCRIPT_ERROR')).toBeInTheDocument()
   })
 
+  it('行末の ; がなく、次の行が続きとして読まれるときは注意し、直すと消える。実行と登録は止めない', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await selectTarget(user)
+    const notice = (panel: string) => document.querySelector(`#op-panel-${panel} [aria-live] .notice.warn`)
+
+    // user-event では [ と { を重ねて打つ。
+    await user.click(screen.getByRole('textbox', { name: '引数のスクリプト' }))
+    await user.keyboard('const a = 1{Enter}[[a, 2]')
+    await waitFor(() => expect(notice('invoke')).toHaveTextContent('2行目は「[」で始まるので、1行目の続きとして読まれます。別の文なら、1行目の文の終わりに「;」を付けてください。'))
+    expect(notice('stub')).toBeNull()
+    expect(screen.getByRole('button', { name: '実行' })).toHaveAttribute('aria-disabled', 'false')
+    await user.keyboard('{ArrowUp}{End};')
+    await waitFor(() => expect(notice('invoke')).toBeNull())
+
+    await user.click(screen.getByRole('tab', { name: 'スタブ' }))
+    await user.click(screen.getByRole('textbox', { name: '戻り値のスクリプト' }))
+    await user.keyboard('const r = proceed(){Enter}({{a: r})')
+    await waitFor(() => expect(notice('stub')).toHaveTextContent('2行目は「(」で始まるので、1行目の続きとして読まれます。'))
+    await user.click(screen.getByRole('button', { name: '登録' }))
+    expect(await screen.findByText('登録しました。')).toBeInTheDocument()
+  })
+
   it('エラーのメッセージは改行を保って示し、同じ内容を例外のメッセージとして繰り返さない', async () => {
     const user = userEvent.setup()
     render(<App />)

@@ -231,6 +231,18 @@ for (const keyed of [false, true]) {
       await expect(result).toContainText('stub-boom')
     })
 
+    test('画面: 行末の ; の付け忘れを知らせ、付けると消えて、意図どおりに動く', async ({ page }) => {
+      await page.goto(stack.consoleUrl)
+      await selectTarget(page, SAMPLE, 'toBeInvoked1(long,long)')
+      const notice = page.getByText('2行目は「[」で始まるので、1行目の続きとして読まれます。')
+      await setScript(page, '引数のスクリプト', 'const a = 5\n[a, 6]')
+      await expect(notice).toBeVisible()
+      await setScript(page, '引数のスクリプト', 'const a = 5;\n[a, 6]')
+      await expect(notice).toHaveCount(0)
+      await page.getByRole('button', { name: '実行' }).click()
+      await expect(page.getByRole('region', { name: '結果' })).toContainText('11')
+    })
+
     test('画面: 構文の誤りの場所を、改行を保って1回だけ示す', async ({ page }) => {
       await page.goto(stack.consoleUrl)
       await selectTarget(page, SAMPLE, 'toBeInvoked1(long,long)')
