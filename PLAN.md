@@ -181,10 +181,10 @@
 
 | 対象 | 件数 |
 | :--- | ---: |
-| core(JUnit) | 1467 |
+| core(JUnit) | 1470 |
 | demo(JUnit) | 72 |
 | cli(JUnit) | 65 |
 | webconsole サーバ(JUnit) | 40 |
-| webconsole 画面(Vitest) | 364 |
+| webconsole 画面(Vitest) | 360 |
 | integration(JUnit) | 99 |
 | e2e(Playwright、共有キーなし・あり) | 98 |
