@@ -26,7 +26,8 @@ import com.fasterxml.jackson.annotation.JsonUnwrapped;
 
 import cherry.sidedoor.record.CallRecord;
 import cherry.sidedoor.record.RecordComparison;
-import cherry.sidedoor.record.RequestInputs;
+import cherry.sidedoor.record.RecordPairs;
+import cherry.sidedoor.record.RecordPairs.Pair;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.record.ThrownException;
 import cherry.sidedoor.stub.StubScript;
@@ -44,36 +45,55 @@ final class RecordViews {
     record RecordingView(boolean enabled, List<String> masked) {
     }
 
-    record RecordsView(List<RecordView> records) {
+    /** @param suggested 比べるのに勧める組。なければ null */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record RecordsView(List<RecordView> records, @Nullable PairView suggested) {
 
         static RecordsView of(List<RequestRecord> records) {
-            return new RecordsView(records.stream().map(RecordView::summary).toList());
+            RecordPairs pairs = new RecordPairs(records);
+            Pair suggested = pairs.suggested();
+            return new RecordsView(records.stream().map(record -> RecordView.summary(record, pairs)).toList(),
+                    suggested == null ? null : new PairView(suggested.base().id(), suggested.target().id()));
         }
     }
 
-    /** {@code calls} は、一覧では出力しない。 */
+    record PairView(long base, long target) {
+    }
+
+    /**
+     * {@code calls} は、一覧では出力しない。{@code suggestedBase} と {@code suggestedTarget} は、一覧だけで出力する。
+     *
+     * @param suggestedBase これを比較先にするときに、勧める基準。なければ null
+     * @param suggestedTarget これを基準にするときに、勧める比較先。なければ null
+     */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record RecordView(long id, String startedAt, String request, int status, @Nullable ThrownView exception,
             @Nullable Boolean truncated, int callCount, @Nullable Boolean stubbed, @Nullable Boolean replaced,
-            @Nullable Boolean rolledBack, @Nullable FirstCallView firstCall, RequestInputs inputs,
-            @Nullable List<CallView> calls) {
+            @Nullable Boolean rolledBack, @Nullable FirstCallView firstCall, @Nullable Long suggestedBase,
+            @Nullable Long suggestedTarget, @Nullable List<CallView> calls) {
 
-        static RecordView summary(RequestRecord record) {
-            return of(record, null);
+        static RecordView summary(RequestRecord record, RecordPairs pairs) {
+            return of(record, idOf(pairs.baseFor(record)), idOf(pairs.targetFor(record)), null);
         }
 
         static RecordView detail(RequestRecord record) {
-            return of(record, record.calls().stream().map(CallView::of).toList());
+            return of(record, null, null, record.calls().stream().map(CallView::of).toList());
         }
 
-        private static RecordView of(RequestRecord record, @Nullable List<CallView> calls) {
+        private static @Nullable Long idOf(@Nullable RequestRecord record) {
+            return record == null ? null : record.id();
+        }
+
+        private static RecordView of(RequestRecord record, @Nullable Long suggestedBase, @Nullable Long suggestedTarget,
+                @Nullable List<CallView> calls) {
             boolean stubbed = record.calls().stream().anyMatch(CallRecord::stubbed);
             return new RecordView(record.id(), STARTED_AT.format(record.startedAt()), record.request(),
                     record.status(), ThrownView.of(record.exception()), trueOrNull(record.truncated()),
                     record.calls().size(), trueOrNull(stubbed),
-                    stubbed ? record.calls().stream().anyMatch(CallRecord::replaced) : null,
+                    stubbed ? record.isReplaced() : null,
                     trueOrNull(record.calls().stream().anyMatch(CallRecord::rolledBack)),
-                    record.calls().isEmpty() ? null : FirstCallView.of(record.mainCall()), record.inputs(), calls);
+                    record.calls().isEmpty() ? null : FirstCallView.of(record.mainCall()), suggestedBase,
+                    suggestedTarget, calls);
         }
     }
 
@@ -112,18 +132,21 @@ final class RecordViews {
      *
      * @param registered 同じクラス名とメソッドのスタブが、いま登録されているか
      * @param combined 登録済みのスクリプトに書き足した形。書き足せなければ null
+     * @param widened 内容の違うリクエストと比べたために、見分けに要る引数が、条件から外れているか。そうでなければ null
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record ScriptView(@JsonUnwrapped StubScript script, boolean registered, StubScript.@Nullable Form combined) {
+    record ScriptView(@JsonUnwrapped StubScript script, boolean registered, StubScript.@Nullable Form combined,
+            @Nullable Boolean widened) {
     }
 
+    /** @param argumentsDiffer 引数の値の違うリクエストどうしか。そうでなければ null */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record ComparisonView(long base, long target, List<DifferenceView> differences, @Nullable Integer suggested,
+    record ComparisonView(long base, long target, @Nullable Boolean argumentsDiffer, List<DifferenceView> differences, @Nullable Integer suggested,
             @Nullable Boolean outsideCalls, List<RollbackPointView> rollbackPoints) {
 
         static ComparisonView of(RequestRecord base, RequestRecord target) {
             RecordComparison comparison = RecordComparison.of(base, target);
-            return new ComparisonView(base.id(), target.id(),
+            return new ComparisonView(base.id(), target.id(), trueOrNull(target.differsInArguments(base)),
                     comparison.differences().stream().map(DifferenceView::of).toList(), comparison.suggested(),
                     trueOrNull(comparison.outsideCalls()),
                     comparison.rollbackPoints().stream().map(RollbackPointView::of).toList());
@@ -169,7 +192,7 @@ final class RecordViews {
     }
 
     /** 当てはまるときだけ出力する項目の値。 */
-    private static @Nullable Boolean trueOrNull(boolean value) {
+    static @Nullable Boolean trueOrNull(boolean value) {
         return value ? true : null;
     }
 }

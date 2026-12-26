@@ -25,6 +25,7 @@ import org.jspecify.annotations.Nullable;
 /**
  * 終わったリクエストの記録。
  *
+ * @param id 記録の番号({@link #number})に、対象アプリが起動した時刻を合わせたもの。起動し直しても、前の記録と重ならない
  * @param request HTTP メソッドと、クエリを含むパス
  * @param status 応答の HTTP ステータス
  * @param exception コンテナまで届いた例外。なければ null
@@ -38,11 +39,45 @@ public record RequestRecord(long id, OffsetDateTime startedAt, String request, i
         @Nullable ThrownException exception, boolean truncated, List<CallRecord> calls, int snapshotSize,
         int handlerIndex, RequestInputs inputs) {
 
+    /** {@link #id} のうち、番号に使う桁。 */
+    static final long NUMBERS = 100_000;
+
+    private static final int BAD_REQUEST = 400;
+
     public RequestRecord(long id, OffsetDateTime startedAt, String request, int status,
             @Nullable ThrownException exception, boolean truncated, List<CallRecord> calls, int snapshotSize,
             int handlerIndex) {
         this(id, startedAt, request, status, exception, truncated, calls, snapshotSize, handlerIndex,
                 RequestInputs.of(outermost(calls, handlerIndex)));
+    }
+
+    /** 人に見せる番号。対象アプリが起動するたびに、1から始まる。 */
+    public long number() {
+        return numberOf(id);
+    }
+
+    /** その {@code id} の記録の番号。 */
+    public static long numberOf(long id) {
+        return id % NUMBERS;
+    }
+
+    /** 失敗の応答を返したか。 */
+    boolean isFailed() {
+        return status >= BAD_REQUEST;
+    }
+
+    /** スタブで結果を差し替えた呼出しがあるか。 */
+    public boolean isReplaced() {
+        return calls.stream().anyMatch(CallRecord::replaced);
+    }
+
+    /**
+     * 引数の値の違うリクエストか。毎回変わりそうな値の違いは見ない。
+     *
+     * <p>片方に引数がなければ、違うとは言えない。引数のない処理でも、失敗したときだけ、エラー応答の処理に引数があることが多い。
+     */
+    public boolean differsInArguments(RequestRecord other) {
+        return !other.inputs.values().isEmpty() && inputs.distanceFrom(other.inputs).values() > 0;
     }
 
     /** 値の写しを消したもの。 */

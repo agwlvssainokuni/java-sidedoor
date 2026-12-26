@@ -24,8 +24,8 @@ import type {
   MethodInfo,
   RecordDetail,
   RecordingState,
+  RecordList,
   RecordScript,
-  RecordSummary,
   StubInfo,
 } from './types'
 
@@ -170,9 +170,8 @@ export function putRecording(enabled: boolean) {
   return request<RecordingState>('/recording', { method: 'PUT', body: { enabled } })
 }
 
-export async function fetchRecords(signal?: AbortSignal) {
-  const r = await request<{ records: RecordSummary[] }>('/records', { signal })
-  return r.ok ? { ok: true as const, data: r.data.records } : r
+export function fetchRecords(signal?: AbortSignal) {
+  return request<RecordList>('/records', { signal })
 }
 
 export function deleteRecords() {

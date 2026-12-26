@@ -44,6 +44,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 
+import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.web.ApiClient.Response;
 import cherry.sidedoor.web.RecordedApplication.Endpoints;
 import cherry.sidedoor.web.RecordedApplication.Gate;
@@ -79,6 +80,11 @@ class RecordingApiTest {
     private void enable(boolean enabled) {
         assertThat(client.put("/recording", "{\"enabled\": " + enabled + "}").body())
                 .isEqualTo(state(enabled));
+    }
+
+    /** 人に見せる番号。 */
+    private static long number(long id) {
+        return RequestRecord.numberOf(id);
     }
 
     private static String state(boolean enabled) {
@@ -150,9 +156,8 @@ class RecordingApiTest {
         assertThat(startedAt).matches("\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}(Z|[+-]\\d\\d:\\d\\d)");
 
         String summary = "\"id\":%d,\"startedAt\":\"%s\",\"request\":\"GET /ctx/items/1?a=b%%20c&d=\",\"status\":200,\"callCount\":2,"
-                + "\"firstCall\":{\"className\":\"%s\",\"method\":\"load(int)\",\"arguments\":[\"1\"]},\"inputs\":%s";
-        assertThat(record.at("/inputs/values/0").stringValue()).matches("[0-9a-f]{1,8}:[0-9a-f]{1,8}");
-        summary = summary.formatted(id, startedAt, SERVICE, record.get("inputs"));
+                + "\"firstCall\":{\"className\":\"%s\",\"method\":\"load(int)\",\"arguments\":[\"1\"]}";
+        summary = summary.formatted(id, startedAt, SERVICE);
         assertThat(client.get("/records").body()).isEqualTo("{\"records\":[{" + summary + "}]}");
         assertThat(client.get("/record?id=" + id).body()).isEqualTo("{" + summary + ",\"calls\":["
                 + "{\"index\":0,\"depth\":0,\"className\":\"" + SERVICE + "\",\"method\":\"load(int)\","
@@ -166,7 +171,7 @@ class RecordingApiTest {
         long id = recorded("/items/1").get("id").longValue();
         Response response = client.get("/record-script?id=" + id + "&call=1");
         assertThat(response.status()).as(response.body()).isEqualTo(200);
-        String title = "// 記録 #" + id + " の find(int) と同じ結果にする\\n";
+        String title = "// 記録 #" + number(id) + " の find(int) と同じ結果にする\\n";
         assertThat(response.body()).isEqualTo("{\"className\":\"" + ITEMS + "\",\"method\":\"find(int)\","
                 + "\"script\":\"" + title + "const recorded = () => {\\n  if (arg0 === 1) return \\\"item1\\\"\\n"
                 + "  return proceed()  // 記録にない引数では、元の処理を行う\\n}\\nrecorded()\",\"notes\":[],"
@@ -219,7 +224,7 @@ class RecordingApiTest {
                   if (arg0 === 1) return "item1"
                   return proceed()  // 記録にない引数では、元の処理を行う
                 }
-                recorded()""".formatted(first, second));
+                recorded()""".formatted(number(first), number(second)));
         // 作るだけで、登録は変えない。
         assertThat(client.get("/stubs").json().at("/stubs/0/script").stringValue()).doesNotContain("arg0 === 2");
 
@@ -262,12 +267,13 @@ class RecordingApiTest {
         Response response = client.get("/record-script?id=" + id + "&call=1&target=" + target + "&targetCall=1");
         assertThat(response.status()).as(response.body()).isEqualTo(200);
         assertThat(response.body()).isEqualTo("{\"className\":\"" + ITEMS + "\",\"method\":\"find(int)\","
-                + "\"script\":\"// 記録 #" + id + " の find(int) と同じ結果にする\\n"
+                + "\"script\":\"// 記録 #" + number(id) + " の find(int) と同じ結果にする\\n"
                 + "// arg0 は、比べた呼出しと値が違うので、条件に含めていません\\n"
                 + "// 条件にできる引数がないので、引数によらず、いつもこの結果を返します\\n\\\"item1\\\"\","
-                + "\"notes\":[],\"conditional\":false,\"registered\":false}");
-        assertThat(client.get("/record-script?id=" + id + "&call=1&target=" + id + "&targetCall=1").json()
-                .get("conditional").booleanValue()).isTrue();
+                + "\"notes\":[],\"conditional\":false,\"registered\":false,\"widened\":true}");
+        JsonNode same = client.get("/record-script?id=" + id + "&call=1&target=" + id + "&targetCall=1").json();
+        assertThat(same.get("conditional").booleanValue()).isTrue();
+        assertThat(same.has("widened")).isFalse();
 
         String script = "/record-script?id=" + id + "&call=1";
         for (String query : List.of("&target=" + target, "&targetCall=1", "&target=&targetCall=1",
@@ -303,7 +309,7 @@ class RecordingApiTest {
         JsonNode plain = records.get(1);
 
         assertThat(stubbed.propertyNames()).containsExactly("id", "startedAt", "request", "status", "callCount",
-                "stubbed", "replaced", "firstCall", "inputs");
+                "stubbed", "replaced", "firstCall");
         assertThat(stubbed.get("stubbed").booleanValue()).isTrue();
         assertThat(stubbed.get("replaced").booleanValue()).isTrue();
         assertThat(stubbed.get("firstCall").toString())
@@ -315,7 +321,7 @@ class RecordingApiTest {
 
         JsonNode detail = detail(stubbed);
         assertThat(detail.propertyNames()).containsExactly("id", "startedAt", "request", "status", "callCount",
-                "stubbed", "replaced", "firstCall", "inputs", "calls");
+                "stubbed", "replaced", "firstCall", "calls");
         assertThat(detail.get("firstCall")).isEqualTo(stubbed.get("firstCall"));
     }
 
@@ -423,19 +429,20 @@ class RecordingApiTest {
                 "/comparison?base=" + id + "&target=" + kept, "/comparison?base=" + kept + "&target=" + id)) {
             Response response = client.get(path);
             assertError(response, 404, "RECORD_NOT_FOUND");
-            assertThat(response.text("/message")).as(path).isEqualTo("記録 " + id
+            assertThat(response.text("/message")).as(path).isEqualTo("記録 " + number(id)
                     + " は、新しい記録に押し出されて消えました(残るのは新しい100件まで)。リクエストを送り直して、記録し直してください。"
                     + "同じ内容では成功しないときは、番号などの値を変えて送ってください。");
         }
 
         client.delete("/records");
-        assertThat(client.get("/record?id=" + kept).text("/message")).isEqualTo("記録がありません: " + kept);
+        assertThat(client.get("/record?id=" + kept).text("/message")).isEqualTo("記録 " + number(kept)
+                + " がありません。記録は、消したときと、対象アプリを起動し直したときになくなります");
     }
 
     @Test
     void 記録の指定の誤り() {
         assertError(client.get("/record?id=999999"), 404, "RECORD_NOT_FOUND");
-        assertThat(client.get("/record?id=999999").text("/message")).isEqualTo("記録がありません: 999999");
+        assertThat(client.get("/record?id=999999").text("/message")).startsWith("記録 99999 がありません。");
         for (String path : List.of("/record", "/record?id=", "/record?id=x", "/record?id=1.5",
                 "/record?id=99999999999999999999")) {
             assertError(client.get(path), 400, "INVALID_REQUEST");
@@ -482,7 +489,7 @@ class RecordingApiTest {
         assertThat(call.get("outcome").stringValue()).isEqualTo("THREW");
         assertThat(call.get("exception")).isEqualTo(record.get("exception"));
         assertThat(record.propertyNames()).containsExactly("id", "startedAt", "request", "status", "exception",
-                "callCount", "firstCall", "inputs", "calls");
+                "callCount", "firstCall", "calls");
     }
 
     /** 記録が1つあり、その呼出しが指定した件数になるまで待つ。 */
@@ -623,7 +630,7 @@ class RecordingApiTest {
         List<JsonNode> records = list();
         long base = records.getLast().get("id").longValue();
         String call = "{\"index\":%d,\"depth\":%d,\"className\":\"%s\",\"method\":\"%s\",\"arguments\":[\"%d\"],\"outcome\":\"RETURNED\",\"result\":\"%s\"}";
-        assertThat(response.body()).isEqualTo("{\"base\":" + base + ",\"target\":" + (base + 1) + ",\"differences\":["
+        assertThat(response.body()).isEqualTo("{\"base\":" + base + ",\"target\":" + (base + 1) + ",\"argumentsDiffer\":true,\"differences\":["
                 + "{\"kind\":\"VALUE\",\"base\":"
                 + call.formatted(1, 1, ITEMS, "find(int)", 1, "Optional[\\\"item1\\\"]") + ",\"target\":"
                 + call.formatted(1, 1, ITEMS, "find(int)", 2, "Optional[\\\"item2\\\"]") + "},"
@@ -658,10 +665,66 @@ class RecordingApiTest {
 
     @Test
     void 比べる記録の指定の誤り() {
-        assertError(client.get("/comparison"), 400, "INVALID_REQUEST");
-        assertError(client.get("/comparison?base=1"), 400, "INVALID_REQUEST");
+        assertError(client.get("/comparison?base="), 400, "INVALID_REQUEST");
+        assertError(client.get("/comparison?target=1.5"), 400, "INVALID_REQUEST");
         assertError(client.get("/comparison?base=x&target=1"), 400, "INVALID_REQUEST");
+        assertError(client.get("/comparison?base=1"), 404, "RECORD_NOT_FOUND");
         assertError(client.get("/comparison?base=999999&target=999999"), 404, "RECORD_NOT_FOUND");
+    }
+
+    /** 引数の値の違う、load(1)(中で find(1))と load(2)(中で find(2))を、続けて呼ぶ要求と比べる。 */
+    @Test
+    void widenedは内容の違うリクエストと比べて引数が条件から外れるときだけ付ける(@Autowired Endpoints endpoints) {
+        endpoints.gate = new Gate();
+        endpoints.gate.opened.countDown();
+        enable(true);
+        app.get("/gate");
+        app.get("/items/1");
+        app.get("/items/2");
+        List<JsonNode> records = records(3);
+        String gate = "&target=" + records.getLast().get("id").longValue() + "&targetCall=";
+        String one = "/record-script?call=1&id=" + records.get(1).get("id").longValue() + gate;
+        String two = "/record-script?call=1&id=" + records.getFirst().get("id").longValue() + gate;
+        // 最初の load の引数が同じなら、内容の同じリクエストとみなす。
+        assertThat(client.get(one + 3).json().get("conditional").booleanValue()).isFalse();
+        assertThat(client.get(one + 3).json().has("widened")).isFalse();
+        assertThat(client.get(two + 1).json().get("widened").booleanValue()).isTrue();
+        assertThat(client.get(two + 3).json().get("conditional").booleanValue()).isTrue();
+        assertThat(client.get(two + 3).json().has("widened")).isFalse();
+    }
+
+    @Test
+    void 比べる記録を省けば勧める組か決めたほうに合う相手と比べる() {
+        Response none = client.get("/comparison");
+        assertError(none, 404, "RECORD_NOT_FOUND");
+        assertThat(none.text("/message")).startsWith("比べる相手の記録がありません。");
+        enable(true);
+        app.get("/void");
+        assertThat(records(1).getFirst().propertyNames()).doesNotContain("suggestedBase", "suggestedTarget");
+        assertThat(client.get("/records").json().has("suggested")).isFalse();
+        // 同じリクエストを、スタブで失敗させる。
+        client.put(query("/stub", "className", SERVICE, "method", "nothing()"),
+                "{\"script\": \"throw new (Java.type('java.lang.IllegalStateException'))('x')\"}");
+        app.get("/void");
+        List<JsonNode> records = records(2);
+        long target = records.getFirst().get("id").longValue();
+        long base = records.getLast().get("id").longValue();
+        assertThat(records.getFirst().get("suggestedBase").longValue()).isEqualTo(base);
+        assertThat(records.getFirst().has("suggestedTarget")).isFalse();
+        assertThat(records.getLast().get("suggestedTarget").longValue()).isEqualTo(target);
+        assertThat(records.getLast().has("suggestedBase")).isFalse();
+        assertThat(client.get("/records").json().get("suggested").toString())
+                .isEqualTo("{\"base\":" + base + ",\"target\":" + target + "}");
+        assertThat(detail(records.getFirst()).propertyNames()).doesNotContain("suggestedBase", "suggestedTarget");
+
+        String compared = client.get("/comparison?base=" + base + "&target=" + target).body();
+        assertThat(compared).startsWith("{\"base\":" + base + ",\"target\":" + target + ",\"differences\":[{");
+        for (String query : List.of("", "?base=" + base, "?target=" + target)) {
+            assertThat(client.get("/comparison" + query).body()).as(query).isEqualTo(compared);
+        }
+        for (String query : List.of("?base=" + target, "?target=" + base)) {
+            assertError(client.get("/comparison" + query), 404, "RECORD_NOT_FOUND");
+        }
     }
 
     @Test

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { Comparison, DifferenceKind, RecordCall, RecordFirstCall, RecordSummary } from './types'
+import type { DifferenceKind, ListedRecord, RecordCall, RecordFirstCall, RecordSummary, SuggestedPair } from './types'
 
 /** 記録中に、一覧と状態を自動で取り直す間隔(ミリ秒)。前の応答が終わってから数える。 */
 export const AUTO_REFRESH_MS = 2000
@@ -28,92 +28,34 @@ export interface PairIds {
   targetId: number | null
 }
 
+/** 画面に出す記録の番号。id の下5桁(176675234500012 なら #12)で、サーバが作る文言やスクリプトのコメントの番号と同じ。 */
+export const recordNo = (id: number): string => `#${id % 100000}`
+
 /**
  * 前の一覧の記録が、消されたか、別の記録に入れ替わったか。
  *
- * 記録の id は、対象アプリが動いている間は増えるだけで、起動し直すと1から振り直される。古い記録が上限で押し出されただけなら false。
+ * 記録の id は起動し直しても戻らず、後の記録ほど大きい。前の一覧の最も新しい記録以前のものが、次の一覧に1件もなければ、入れ替わっている。
+ * 古い記録が上限で押し出されただけなら、新しい記録は残るので false。
  */
 export function recordsReset(prev: RecordSummary[], next: RecordSummary[]): boolean {
   if (prev.length === 0) return false
-  const newest = (list: RecordSummary[]) => Math.max(0, ...list.map((r) => r.id))
-  const startedAt = new Map(prev.map((r) => [r.id, r.startedAt]))
-  return newest(next) < newest(prev) || next.some((r) => startedAt.has(r.id) && startedAt.get(r.id) !== r.startedAt)
+  const newest = Math.max(...prev.map((r) => r.id))
+  return !next.some((r) => r.id <= newest)
 }
-
-/**
- * 目印(場所:値)のうち、値の違うものの数。
- *
- * どちらかにしかない場所は数えない。失敗したリクエストは途中で終わり、エラー応答の処理のように、失敗したときだけ動くものもある。
- * 同じ場所が1つもなければ、別の処理なので、すべて違うとする。
- */
-const differing = (target: string[], base: string[]): number => {
-  const place = (mark: string) => mark.slice(0, mark.indexOf(':'))
-  const values = new Set(base)
-  const places = new Set(base.map(place))
-  const common = target.filter((m) => places.has(place(m)))
-  return common.length === 0 ? target.length : common.filter((m) => !values.has(m)).length
-}
-
-/**
- * 比較先から見た、基準との引数の値の違い。[値の違い, 毎回変わりそうな値の違い] の数で、どちらも小さいほど近い。
- */
-export function inputDistance(target: RecordSummary, base: RecordSummary): [number, number] {
-  return [differing(target.inputs.values, base.inputs.values), differing(target.inputs.changing, base.inputs.changing)]
-}
-
-/** 数の並びの大小。先のものほど優先する。 */
-const compareRanks = (a: number[], b: number[]): number => a.map((n, i) => n - b[i]!).find((d) => d !== 0) ?? 0
 
 /** スタブが結果を差し替えたか。 */
 export const isReplaced = (x: { replaced?: boolean }): boolean => !!x.replaced
 
-/** 基準にする成功の優先順。小さいほど優先: 引数の値が近い、スタブで差し替えていない。 */
-const baseRank = (target: RecordSummary, r: RecordSummary): number[] => [...inputDistance(target, r), isReplaced(r) ? 1 : 0]
-
-/** records[i] より古い、同じリクエストの成功のうち、基準にふさわしいもの。同順位なら新しいもの。records は新しい順。 */
-const previousSuccess = (records: RecordSummary[], i: number): RecordSummary | undefined => {
-  const target = records[i]!
-  let best: RecordSummary | undefined
-  for (const r of records.slice(i + 1)) {
-    if (r.request !== target.request || isFailedStatus(r.status)) continue
-    if (!best || compareRanks(baseRank(target, r), baseRank(target, best)) < 0) best = r
-  }
-  return best
-}
-
 /**
- * 比べる記録の提案。records は新しい順。
- * 「それより古い、同じリクエストの成功がある失敗」のうち最も新しいものを比較先にし、基準は previousSuccess で選ぶ。
+ * 比べる組。手で選んだ記録(picked)は動かさず、選んでいないほうは、その記録についてサーバが勧めるものにする。
+ * どちらも選んでいなければ、サーバが勧める組(suggested)。求められないほうは null。
  */
-export function suggestPair(records: RecordSummary[]): { baseId: number; targetId: number } | null {
-  for (let i = 0; i < records.length; i++) {
-    if (!isFailedStatus(records[i]!.status)) continue
-    const base = previousSuccess(records, i)
-    if (base) return { baseId: base.id, targetId: records[i]!.id }
-  }
-  return null
-}
-
-/**
- * 比べる組。手で選んだ記録(picked)は動かさず、選んでいないほうを一覧から求める。
- * 比較先だけなら、基準は previousSuccess で。基準だけなら、同じリクエストの失敗のうち、引数の値が近いもの、新しいものの順に比較先にする
- * (基準より古くてもよい)。どちらも手で選んでいなければ、suggestPair。求められないほうは null。
- */
-export function selectPair(records: RecordSummary[], picked: PairIds): PairIds {
+export function selectPair(records: ListedRecord[], picked: PairIds, suggested?: SuggestedPair): PairIds {
   const { baseId, targetId } = picked
   if (baseId !== null && targetId !== null) return picked
-  if (targetId !== null) {
-    const i = records.findIndex((r) => r.id === targetId)
-    return { baseId: i < 0 ? null : (previousSuccess(records, i)?.id ?? null), targetId }
-  }
-  if (baseId !== null) {
-    const base = records.find((r) => r.id === baseId)
-    const failures = records.filter((r) => r.id !== baseId && r.request === base?.request && isFailedStatus(r.status))
-    // sort は、同順位のものの順(新しい順)を保つ。
-    const [failed] = [...failures].sort((a, b) => compareRanks(inputDistance(a, base!), inputDistance(b, base!)))
-    return { baseId, targetId: failed?.id ?? null }
-  }
-  return suggestPair(records) ?? picked
+  if (targetId !== null) return { baseId: records.find((r) => r.id === targetId)?.suggestedBase ?? null, targetId }
+  if (baseId !== null) return { baseId, targetId: records.find((r) => r.id === baseId)?.suggestedTarget ?? null }
+  return suggested ? { baseId: suggested.base, targetId: suggested.target } : picked
 }
 
 /** 一覧に添えるときの、引数1つの長さの上限。後ろの引数も見えるようにする。 */
@@ -130,28 +72,6 @@ export function firstCallLabel(c: RecordFirstCall, short = false): string {
     return short && chars.length > MAX_ARGUMENT_LABEL ? `${chars.slice(0, MAX_ARGUMENT_LABEL - 1).join('')}…` : a
   })
   return `${c.className.slice(c.className.lastIndexOf('.') + 1)}#${name}(${args.join(', ')})`
-}
-
-/** 選んだ組についての注意。基準と比較先の、片方でも手がかりがなければ引数は見ない。毎回変わりそうな値の違いは知らせない。 */
-export function pairWarnings(base: RecordSummary, target: RecordSummary): { argumentsDiffer: boolean; baseReplaced: boolean } {
-  return {
-    argumentsDiffer: !!base.firstCall && !!target.firstCall && inputDistance(target, base)[0] > 0,
-    baseReplaced: isReplaced(base),
-  }
-}
-
-/**
- * 比べた結果から作るスクリプトの条件から、別の処理と見分けるための引数が外れるか。
- *
- * サーバは、比べた相手と値の違う引数を条件に含めない。日時のように毎回変わる引数なら、それでよい。
- * 内容の違うリクエストの組(別の注文など)では、外れるのは見分けに要る引数なので、ほかの処理にも効いてしまう。
- */
-export function losesIdentifyingArguments(comparison: Comparison, records: RecordSummary[], call: number, targetCall: number): boolean {
-  const base = records.find((r) => r.id === comparison.base)
-  const target = records.find((r) => r.id === comparison.target)
-  if (!base || !target || !pairWarnings(base, target).argumentsDiffer) return false
-  const diff = comparison.differences.find((d) => d.base?.index === call && d.target?.index === targetCall)
-  return !!diff && JSON.stringify(diff.base?.arguments) !== JSON.stringify(diff.target?.arguments)
 }
 
 const KIND_LABELS: Record<DifferenceKind, string> = {

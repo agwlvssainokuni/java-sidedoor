@@ -30,10 +30,10 @@ describe('ErrorBoundary', () => {
   it('版の違う core の応答で描けなくなっても、真っ白にせず、版をそろえる案内を示す', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {}) // React が、受け止めたエラーも出す
     const server = installFakeServer()
-    // 引数の目印(inputs)のない、古い core の記録。
+    // 最初の呼出し(firstCall)の中身がない、版の違う core の記録。
     const old = (id: number, status: number) => ({
       id, startedAt: '2026-12-24T10:00:00+09:00', request: 'POST /', status, callCount: 1,
-      firstCall: { className: 'app.Svc', method: 'a()', arguments: [] },
+      firstCall: { className: 'app.Svc' },
     })
     server.handlers['GET /recording'] = () => json(200, { enabled: false, masked: [] })
     server.handlers['GET /records'] = () => json(200, { records: [old(2, 500), old(1, 200)] })

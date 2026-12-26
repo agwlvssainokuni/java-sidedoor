@@ -15,9 +15,9 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { firstCallLabel, formatStarted, isFailedStatus, isReplaced, losesIdentifyingArguments, pairWarnings, ROLLBACK_INSIDE_SCRIPT, ROLLBACK_SCRIPT } from '../recording'
+import { firstCallLabel, formatStarted, isFailedStatus, isReplaced, recordNo, ROLLBACK_INSIDE_SCRIPT, ROLLBACK_SCRIPT } from '../recording'
 import type { OpMessage, ScriptShape, ScriptShapeId } from './OpStatus'
-import type { RecordScript, RecordSummary } from '../types'
+import type { ListedRecord, RecordScript } from '../types'
 import { reveal } from '../reveal'
 import { openId, useRecording } from '../useRecording'
 import { Button } from './Button'
@@ -37,13 +37,13 @@ interface Props {
 /**
  * 記録から作ったスクリプトを入れたあとに、スタブのタブへ示す文言。notes はスクリプトの先頭のコメントにもあるので、並べない。
  *
- * widened は、別の処理と見分けるための引数が条件から外れているか。いつも返す形では、もともと引数を見ないので触れない。
+ * s.widened は、別の処理と見分けるための引数が条件から外れているか。いつも返す形では、もともと引数を見ないので触れない。
  */
-function scriptMessage(s: RecordScript, id: ScriptShapeId, notes: string[], widened: boolean): OpMessage {
+function scriptMessage(s: RecordScript, id: ScriptShapeId, notes: string[]): OpMessage {
   // 引数のないメソッドは、形を分ける意味がないので触れない。
   const always = id === 'unconditional' && !s.method.endsWith('()')
   const replaces = id !== 'combined' && s.registered
-  const wide = widened && id !== 'unconditional'
+  const wide = !!s.widened && id !== 'unconditional'
   const shape =
     id === 'combined'
       ? '登録済みのスクリプトに、この引数の分を書き足しています。'
@@ -79,10 +79,10 @@ const ROLLBACK_INSIDE_MESSAGE: OpMessage = {
 }
 
 /** 作ったスクリプトを入れる。選べる形が複数あれば、書き足した形、条件つき、いつも返す形の順に並べて、先頭を入れる。 */
-function applyScript(s: RecordScript, widened: boolean, prepare: Props['onPrepareStub']) {
+function applyScript(s: RecordScript, prepare: Props['onPrepareStub']) {
   const shapes: ScriptShape[] = []
   const add = (id: ScriptShapeId, f: { script: string; notes: string[] }) =>
-    shapes.push({ id, script: f.script, message: scriptMessage(s, id, f.notes, widened) })
+    shapes.push({ id, script: f.script, message: scriptMessage(s, id, f.notes) })
   if (s.combined) add('combined', s.combined)
   // 条件のない形は、いつも返す形として扱う。
   add(s.conditional ? 'conditional' : 'unconditional', s)
@@ -94,10 +94,10 @@ function RecordItem({
   r,
   rec,
 }: {
-  r: RecordSummary
+  r: ListedRecord
   rec: ReturnType<typeof useRecording>
 }) {
-  const label = `#${r.id} ${r.request}`
+  const label = `${recordNo(r.id)} ${r.request}`
   const open = openId(rec.detail) === r.id
   return (
     <li className={rec.baseId === r.id || rec.targetId === r.id ? 'selected' : undefined}>
@@ -116,7 +116,7 @@ function RecordItem({
           {r.rolledBack && <span className="badge warn">更新を取り消し</span>}
           <span className="muted">{formatStarted(r.startedAt)}</span>
           <span className="muted">呼出し {r.callCount} 件</span>
-          <span className="muted mono">#{r.id}</span>
+          <span className="muted mono">{recordNo(r.id)}</span>
         </span>
       </div>
       <div className="rec-pick">
@@ -157,9 +157,7 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
   const rec = useRecording(active)
   const [confirming, setConfirming] = useState(false)
   const { status, records } = rec
-  const pairBase = records?.find((r) => r.id === rec.baseId)
-  const pairTarget = records?.find((r) => r.id === rec.targetId)
-  const warnings = pairBase && pairTarget ? pairWarnings(pairBase, pairTarget) : null
+  const baseReplaced = !!records?.find((r) => r.id === rec.baseId && isReplaced(r))
   const msgEl = useRef<HTMLDivElement>(null)
   const comparisonEl = useRef<HTMLDivElement>(null)
   const detailEl = useRef<HTMLElement>(null)
@@ -180,12 +178,7 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
   const script: ScriptOps = {
     state: rec.script,
     run: (key, id, call, target) => {
-      // 待つ間に一覧が替わっても、押したときの組で決める。
-      const widened =
-        target !== undefined &&
-        rec.comparison.kind === 'done' &&
-        losesIdentifyingArguments(rec.comparison.comparison, records ?? [], call, target.call)
-      void rec.makeScript(key, id, call, target, (s) => applyScript(s, widened, onPrepareStub))
+      void rec.makeScript(key, id, call, target, (s) => applyScript(s, onPrepareStub))
     },
   }
 
@@ -315,9 +308,8 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
             )}
             {rec.canCompare && rec.comparison.kind !== 'running' && (
               <span className="muted">
-                基準 #{rec.baseId} と比較先 #{rec.targetId} を比べます。
-                {warnings?.argumentsDiffer && '引数の値が違います。'}
-                {warnings?.baseReplaced && '基準に、スタブで差し替えた結果があります。'}
+                基準 {recordNo(rec.baseId!)} と比較先 {recordNo(rec.targetId!)} を比べます。
+                {baseReplaced && '基準に、スタブで差し替えた結果があります。'}
               </span>
             )}
             {!rec.canCompare && <span className="muted">基準と比較先に、違う記録を1件ずつ選ぶと比べられます。</span>}

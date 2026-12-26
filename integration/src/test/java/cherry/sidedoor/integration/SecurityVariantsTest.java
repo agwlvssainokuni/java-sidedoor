@@ -289,7 +289,8 @@ class SecurityVariantsTest {
             String alice = "Basic " + Base64.getEncoder().encodeToString("alice:pass".getBytes(UTF_8));
             assertThat(client.send("GET", "/greeting", null, "Authorization", alice).body()).isEqualTo("hello");
             // 要求を処理するスレッドは1つなので、前のリクエストの記録は終わっている。
-            JsonNode record = client.get("/sidedoor/v1/record?id=1").json();
+            long id = client.get("/sidedoor/v1/records").json().at("/records/0/id").longValue();
+            JsonNode record = client.get("/sidedoor/v1/record?id=" + id).json();
             assertThat(record.get("calls").valueStream().map(call -> call.get("method").stringValue()))
                     .containsExactly("loadUserByUsername(java.lang.String)", "hello()");
             assertThat(record.at("/firstCall/method").stringValue()).isEqualTo("hello()");

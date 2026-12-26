@@ -105,5 +105,13 @@ test.describe('対象アプリの起動し直し', () => {
     await page.getByRole('button', { name: '比べる' }).click()
     await expect(page.getByText('基準 #1 と比較先 #2 を比べました。')).toBeVisible()
     await expect(candidate).toContainText('"K-002"')
+
+    // 一覧を取り直していない間に起動し直し、同じ番号の記録ができても、そちらのスクリプトは作らない。
+    await page.getByRole('checkbox', { name: '自動で更新' }).uncheck()
+    await stack.restartDemo()
+    await stack.startRecording()
+    expect(await order('K-003')).toBe(201)
+    await candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
+    await expect(candidate).toContainText('記録 1 がありません。記録は、消したときと、対象アプリを起動し直したときになくなります')
   })
 })

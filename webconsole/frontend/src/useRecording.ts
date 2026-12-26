@@ -17,12 +17,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as api from './api'
 import type { OpMessage } from './components/OpStatus'
-import { AUTO_REFRESH_MS, recordsReset, selectPair, suggestPair } from './recording'
+import { AUTO_REFRESH_MS, recordsReset, selectPair } from './recording'
 import type { PairIds } from './recording'
 import { sameJson } from './sameJson'
 import { useLatest } from './useLatest'
 import { useVisible } from './useVisible'
-import type { CallRef, Comparison, Failure, RecordDetail, RecordingState, RecordScript, RecordSummary } from './types'
+import type { CallRef, Comparison, Failure, ListedRecord, RecordDetail, RecordingState, RecordList, RecordScript } from './types'
 
 export type RecordingStatus =
   | { kind: 'idle' } // 記録のタブをまだ開いていない
@@ -57,7 +57,7 @@ const NO_PICK: PairIds = { baseId: null, targetId: null }
  */
 export function useRecording(active: boolean) {
   const [status, setStatus] = useState<RecordingStatus>({ kind: 'idle' })
-  const [records, setRecords] = useState<RecordSummary[] | null>(null)
+  const [list, setList] = useState<RecordList | null>(null)
   const [listFailure, setListFailure] = useState<Failure | null>(null)
   const [msg, setMsg] = useState<OpMessage>(NO_MSG)
   const [busy, setBusy] = useState(false)
@@ -81,7 +81,7 @@ export function useRecording(active: boolean) {
   // 最初にタブを開いたときの読込みの直後は、すぐには取り直さない(二重に要求しないため)。
   const justLoaded = useRef(false)
   // 最後に反映した一覧。次の一覧と比べて、記録が入れ替わったことに気付くために持つ。
-  const latest = useRef<RecordSummary[]>([])
+  const latest = useRef<ListedRecord[]>([])
   // 比較の結果か記録の内容を出しているか(待っている間を含む)。
   const showing = useRef(false)
   useEffect(() => {
@@ -105,19 +105,19 @@ export function useRecording(active: boolean) {
   }, [compareReq, detailReq, resetScript])
 
   /** 一覧の取得結果を反映する。手動と自動の取得で共通。 */
-  const reflectList = useCallback((data: RecordSummary[]) => {
-    // 残しておくと、振り直された id で別の記録を指し、別のリクエストのスクリプトを作ってしまう。
-    if (recordsReset(latest.current, data)) {
+  const reflectList = useCallback((next: RecordList) => {
+    // 起動し直すと、番号(#1 など)が1から始まるので、残しておくと、新しい記録のものと見間違える。
+    if (recordsReset(latest.current, next.records)) {
       if (showing.current) {
         setMsg({ kind: 'warn', text: '記録が消されたか、対象アプリが起動し直したので、前の記録の比較の結果と内容を閉じました。' })
       }
       dropRecords()
     }
-    latest.current = data
-    setRecords((p) => (p !== null && sameJson(p, data) ? p : data))
+    latest.current = next.records
+    setList((p) => (sameJson(p, next) ? p : next))
     setListFailure(null)
     // 上限で押し出されて一覧から消えた記録は、手で選んだ組に残さない。
-    const ids = new Set(data.map((x) => x.id))
+    const ids = new Set(next.records.map((x) => x.id))
     const alive = (id: number | null) => (id !== null && ids.has(id) ? id : null)
     setManual((m) => {
       const [baseId, targetId] = [alive(m.baseId), alive(m.targetId)]
@@ -246,7 +246,7 @@ export function useRecording(active: boolean) {
         listReq.cancel()
         dropRecords()
         latest.current = []
-        setRecords([])
+        setList({ records: [] })
         setListFailure(null)
         setMsg({ kind: 'ok', text: `${r.data.removed} 件の記録を消去しました。` })
       } else {
@@ -255,11 +255,11 @@ export function useRecording(active: boolean) {
       }
     })
 
-  const suggested = suggestPair(records ?? [])
-  const { baseId, targetId } = selectPair(records ?? [], manual)
+  const { records = null, suggested } = list ?? {}
+  const { baseId, targetId } = selectPair(records ?? [], manual, suggested)
   const picked = manual.baseId !== null || manual.targetId !== null
-  const usingSuggestion = !picked && suggested !== null
-  const canResuggest = picked && suggested !== null && (suggested.baseId !== baseId || suggested.targetId !== targetId)
+  const usingSuggestion = !picked && suggested !== undefined
+  const canResuggest = picked && suggested !== undefined && (suggested.base !== baseId || suggested.target !== targetId)
 
   // 選択が変わったら、比較中の要求は捨てる(終わった結果は、どの2件のものか示して残す)。
   const dropRunningComparison = () => {
@@ -311,16 +311,9 @@ export function useRecording(active: boolean) {
   const makeScript = async (key: string, id: number, call: number, target: CallRef | undefined, onDone: (s: RecordScript) => void) => {
     if (scriptReq.running) return
     setScript({ kind: 'loading', key })
-    // 一覧を自動で取り直していない間は、入れ替わりに気付けないので、ここで確かめる。替わっていなければ、一覧は動かさない。
-    const response = await scriptReq.run((signal) =>
-      Promise.all([api.fetchRecordScript(id, call, signal, target), autoOn ? undefined : api.fetchRecords(signal)]),
-    )
-    if (!response) return
-    const [r, ls] = response
-    if (ls?.ok && recordsReset(latest.current, ls.data)) {
-      reflectList(ls.data) // 作ったものは、別の記録のものかもしれないので捨てる
-      return
-    }
+    // 前の記録の id なら、サーバが 404 を返す。
+    const r = await scriptReq.run((signal) => api.fetchRecordScript(id, call, signal, target))
+    if (!r) return
     if (r.ok) {
       setScript({ kind: 'idle' })
       onDone(r.data)

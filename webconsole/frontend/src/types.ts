@@ -111,8 +111,26 @@ export interface RecordSummary {
   rolledBack?: boolean
   /** リクエストを代表する呼出し。本文の違うリクエストを見分ける手がかり。呼出しが1件もなければ付かない。 */
   firstCall?: RecordFirstCall
-  /** コントローラから直に呼んだ処理の、引数の値ごとの目印(場所:値)。changing は、毎回変わりそうな値のもの。 */
-  inputs: { values: string[]; changing: string[] }
+}
+
+/** 一覧の記録。次の2つは、一覧のときだけ付く(記録1件の内容には付かない)。 */
+export interface ListedRecord extends RecordSummary {
+  /** この記録を比較先にするときに、サーバが勧める基準の id。なければ省略。 */
+  suggestedBase?: number
+  /** この記録を基準にするときに、サーバが勧める比較先の id。なければ省略。 */
+  suggestedTarget?: number
+}
+
+/** サーバが勧める、比べる2件の id。 */
+export interface SuggestedPair {
+  base: number
+  target: number
+}
+
+export interface RecordList {
+  records: ListedRecord[]
+  /** 比べるのに勧める2件。なければ省略。 */
+  suggested?: SuggestedPair
 }
 
 export interface RecordFirstCall {
@@ -181,6 +199,8 @@ export interface Comparison {
   target: number
   differences: Difference[]
   suggested?: number
+  /** 引数の値の違うリクエストどうしの比較。違うときだけ付く。 */
+  argumentsDiffer?: boolean
   outsideCalls?: boolean
   rollbackPoints: RollbackPoint[]
 }
@@ -203,6 +223,8 @@ export interface RecordScript {
   unconditional?: { script: string; notes: string[] }
   /** 同じメソッドのスタブがいま登録されているか。登録すると置き換わる。 */
   registered: boolean
+  /** 見分けに要る引数が条件から外れた。true のときだけ付く。 */
+  widened?: boolean
   /** 登録済みのスクリプトに、この引数の分を書き足した形。 */
   combined?: { script: string; notes: string[] }
 }

@@ -32,7 +32,7 @@ const JST_OFFSET = 9 * 3600 * 1000
 const FIXED_DATETIME = '2026-01-15T10:00:00'
 const DATETIME = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?/g
 
-/** JSON の中の日時を固定する。startedAt は記録の id 秒ずつ進め、文字列の中の日時は1つの値にする。 */
+/** JSON の中の日時を固定する。startedAt は記録の番号(id の下5桁)の秒ずつ進め、文字列の中の日時は1つの値にする。 */
 function fixDates(value: unknown, id?: number): unknown {
   if (typeof value === 'string') return value.replace(DATETIME, FIXED_DATETIME)
   if (Array.isArray(value)) return value.map((v) => fixDates(v, id))
@@ -43,7 +43,7 @@ function fixDates(value: unknown, id?: number): unknown {
       Object.entries(obj).map(([k, v]) => [
         k,
         k === 'startedAt' && typeof v === 'string' && own !== undefined
-          ? new Date(BASE_TIME + own * 1000 + JST_OFFSET).toISOString().slice(0, 19) + '+09:00'
+          ? new Date(BASE_TIME + (own % 100000) * 1000 + JST_OFFSET).toISOString().slice(0, 19) + '+09:00'
           : fixDates(v, own),
       ]),
     )

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { isReplaced, kindLabel, stubTarget } from '../recording'
+import { isReplaced, kindLabel, recordNo, stubTarget } from '../recording'
 import { shortName } from '../targets'
 import type { Comparison, Difference, DifferenceKind, DifferencePlace, RollbackPoint } from '../types'
 import { Button } from './Button'
@@ -172,7 +172,8 @@ export function ComparisonView({ comparison, script, onPrepare, onPrepareRollbac
   return (
     <section className="comparison" aria-label="比較の結果">
       <p className="muted">
-        基準 <span className="mono">#{comparison.base}</span> と比較先 <span className="mono">#{comparison.target}</span> を比べました。
+        基準 <span className="mono">{recordNo(comparison.base)}</span> と比較先 <span className="mono">{recordNo(comparison.target)}</span> を比べました。
+        {comparison.argumentsDiffer && '引数の値が違うリクエストどうしです。'}
       </p>
 
       {!outsideCalls && candidateSection}

@@ -40,6 +40,7 @@ import cherry.sidedoor.SidedoorException;
 import cherry.sidedoor.invoke.MethodInvoker;
 import cherry.sidedoor.record.CallRecord;
 import cherry.sidedoor.record.CallRecorder;
+import cherry.sidedoor.record.RecordPairs;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.resolve.BeanCandidate;
 import cherry.sidedoor.resolve.BeanResolver;
@@ -317,21 +318,27 @@ public class SidedoorServlet extends HttpServlet {
     private Object writeScript(HttpServletRequest request) {
         RequestRecord record = record(requiredId(request, "id"));
         CallRecord call = call(record, requiredId(request, "call"));
-        StubScript made = scriptGenerator.generate(record, call, counterpart(request, call));
+        RequestRecord target = counterpart(request);
+        CallRecord counterpart = target == null ? null : counterpart(request, target, call);
+        StubScript made = scriptGenerator.generate(record, call, counterpart);
         // 途中で登録や解除があっても食い違わないよう、1度だけ得る。
         Stub registered = stubRegistry.find(made.className(), made.method());
         return new ScriptView(made, registered != null,
-                registered == null ? null : scriptGenerator.combine(made, registered.script()));
+                registered == null ? null : scriptGenerator.combine(made, registered.script()),
+                // 日時のように毎回変わる引数なら、外れてよい。内容の違うリクエストでは、見分けに要る引数まで外れる。
+                RecordViews.trueOrNull(target != null && counterpart != null && target.differsInArguments(record)
+                        && !counterpart.arguments().equals(call.arguments())));
     }
 
-    /** 比べた相手の呼出し。指定がなければ null。 */
-    private @Nullable CallRecord counterpart(HttpServletRequest request, CallRecord call) {
-        if (request.getParameter("target") == null && request.getParameter("targetCall") == null) {
-            return null;
-        }
-        long target = requiredId(request, "target");
-        long targetCall = requiredId(request, "targetCall");
-        CallRecord counterpart = call(record(target), targetCall);
+    /** 比べた相手の記録。指定がなければ null。 */
+    private @Nullable RequestRecord counterpart(HttpServletRequest request) {
+        return request.getParameter("target") == null && request.getParameter("targetCall") == null ? null
+                : record(requiredId(request, "target"));
+    }
+
+    /** 比べた相手の、同じメソッドの呼出し。 */
+    private static CallRecord counterpart(HttpServletRequest request, RequestRecord target, CallRecord call) {
+        CallRecord counterpart = call(target, requiredId(request, "targetCall"));
         if (!counterpart.target().equals(call.target())) {
             throw new SidedoorException(ErrorCode.INVALID_REQUEST,
                     "target と targetCall には、同じメソッドの呼出しを指定してください");
@@ -340,9 +347,30 @@ public class SidedoorServlet extends HttpServlet {
     }
 
     private Object compareRecords(HttpServletRequest request) {
-        long base = requiredId(request, "base");
-        long target = requiredId(request, "target");
-        return ComparisonView.of(record(base), record(target));
+        RequestRecord base = optionalRecord(request, "base");
+        RequestRecord target = optionalRecord(request, "target");
+        if (base != null && target != null) {
+            return ComparisonView.of(base, target);
+        }
+        RecordPairs pairs = new RecordPairs(recorder.records());
+        if (base == null && target == null) {
+            RecordPairs.Pair suggested = pairs.suggested();
+            base = suggested == null ? null : suggested.base();
+            target = suggested == null ? null : suggested.target();
+        } else if (target != null) {
+            base = pairs.baseFor(target);
+        } else if (base != null) {
+            target = pairs.targetFor(base);
+        }
+        if (base == null || target == null) {
+            throw new SidedoorException(ErrorCode.RECORD_NOT_FOUND,
+                    "比べる相手の記録がありません。同じリクエストの成功と、その後の失敗を記録するか、base と target を指定してください");
+        }
+        return ComparisonView.of(base, target);
+    }
+
+    private @Nullable RequestRecord optionalRecord(HttpServletRequest request, String name) {
+        return request.getParameter(name) == null ? null : record(requiredId(request, name));
     }
 
     private RequestRecord record(long id) {
@@ -352,8 +380,9 @@ public class SidedoorServlet extends HttpServlet {
                     // 2回目が失敗するリクエストは、同じ内容で送り直しても、成功の記録を取れない。
                     ? ("記録 %d は、新しい記録に押し出されて消えました(残るのは新しい%d件まで)。リクエストを送り直して、記録し直してください。"
                             + "同じ内容では成功しないときは、番号などの値を変えて送ってください。")
-                            .formatted(id, CallRecorder.MAX_RECORDS)
-                    : "記録がありません: " + id);
+                            .formatted(RequestRecord.numberOf(id), CallRecorder.MAX_RECORDS)
+                    : "記録 %d がありません。記録は、消したときと、対象アプリを起動し直したときになくなります"
+                            .formatted(RequestRecord.numberOf(id)));
         }
         return record;
     }
@@ -361,7 +390,7 @@ public class SidedoorServlet extends HttpServlet {
     private static CallRecord call(RequestRecord record, long index) {
         return record.calls().stream().filter(call -> call.index() == index).findFirst()
                 .orElseThrow(() -> new SidedoorException(ErrorCode.RECORD_NOT_FOUND,
-                        "記録 %d に呼出しがありません: %d".formatted(record.id(), index)));
+                        "記録 %d に呼出しがありません: %d".formatted(record.number(), index)));
     }
 
     private static long requiredId(HttpServletRequest request, String name) {

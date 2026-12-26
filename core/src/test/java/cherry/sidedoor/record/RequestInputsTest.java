@@ -19,14 +19,15 @@ package cherry.sidedoor.record;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Instant;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.IntStream;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+
+import cherry.sidedoor.record.RequestInputs.Distance;
 
 /** リクエストの内容を見分けるための目印と、リクエストを代表する呼出し。 */
 class RequestInputsTest {
@@ -76,24 +77,18 @@ class RequestInputsTest {
         return inputs(INVITE, 1L, new Origin("127.0.0.1", traceId), new Command(new Email(email), "ja", Instant.now()));
     }
 
-    /** target にあって base にない値の数。 */
-    private static int missing(List<String> target, List<String> base) {
-        Set<String> marks = new HashSet<>(target);
-        marks.removeAll(base);
-        return marks.size();
-    }
-
     @Test
-    void 値ごとに目印を付け毎回変わりそうな値を分ける() {
+    void 値を1つずつ残し毎回変わりそうな値を分ける() {
         RequestInputs base = invite("a@example.com", "6b1f0a3c9d2e4f58a7b6c5d4e3f2a1b0");
         RequestInputs same = invite("a@example.com", "7b1f0a3c9d2e4f58a7b6c5d4e3f2a1b0");
         RequestInputs other = invite("b@example.com", "8b1f0a3c9d2e4f58a7b6c5d4e3f2a1b0");
         // 1、ip、email、language と、traceId、at。
-        assertThat(base.values()).hasSize(4).allMatch(mark -> mark.matches("[0-9a-f]{1,8}:[0-9a-f]{1,8}"));
+        assertThat(base.values()).hasSize(4);
         assertThat(base.changing()).hasSize(2);
         assertThat(same.values()).isEqualTo(base.values());
-        assertThat(missing(same.changing(), base.changing())).isEqualTo(2);
-        assertThat(missing(other.values(), base.values())).isEqualTo(1);
+        assertThat(same.distanceFrom(base)).isEqualTo(new Distance(0, 2));
+        assertThat(other.distanceFrom(base)).isEqualTo(new Distance(1, 2));
+        assertThat(base.distanceFrom(base)).isEqualTo(new Distance(0, 0));
     }
 
     /** 引数にそのまま渡した UUID などは、対象を指すことが多い。日時は、処理を始めた時刻であることが多い。 */
@@ -117,23 +112,34 @@ class RequestInputsTest {
                 .isNotEqualTo(base.changing());
     }
 
-    /** 失敗したときだけ動く処理の引数と、値の違いを区別するため。 */
+    /** 失敗したリクエストは途中で終わり、エラー応答の処理のように、失敗したときだけ動くものもある。 */
     @Test
-    void 場所が同じかどうかも分かる() {
-        String base = inputs(FIND, "a").values().getFirst();
-        String other = inputs(FIND, "b").values().getFirst();
-        assertThat(other).isNotEqualTo(base);
-        assertThat(other.split(":", 2)[0]).isEqualTo(base.split(":", 2)[0]);
-        assertThat(inputs(INVITE, "a").values().getFirst().split(":", 2)[0]).isNotEqualTo(base.split(":", 2)[0]);
+    void 片方にしかない場所の値は違いに数えない() {
+        RequestInputs shorter = inputs(FIND, "a");
+        call(FIND, "a");
+        call(INVITE, "b");
+        RequestInputs longer = record().inputs();
+        assertThat(shorter.distanceFrom(longer)).isEqualTo(new Distance(0, 0));
+        assertThat(longer.distanceFrom(shorter)).isEqualTo(new Distance(0, 0));
     }
 
     @Test
-    void 同じ値でも場所が違えば違う目印にする() {
-        assertThat(inputs(FIND, "a", "b").values()).doesNotContainAnyElementsOf(inputs(FIND, "b", "a").values());
-        assertThat(inputs(FIND, "a").values()).doesNotContainAnyElementsOf(inputs(INVITE, "a").values());
+    void 同じ場所が1つもなければ別の処理なのですべて違うとする() {
+        assertThat(inputs(FIND, "a", "b").distanceFrom(inputs(INVITE, "a", "b"))).isEqualTo(new Distance(2, 0));
+        assertThat(inputs(FIND).distanceFrom(inputs(INVITE))).isEqualTo(new Distance(0, 0));
+    }
+
+    @Test
+    void 同じ値でも場所が違えば区別する() {
+        assertThat(inputs(FIND, "a", "b").distanceFrom(inputs(FIND, "b", "a"))).isEqualTo(new Distance(2, 0));
         call(FIND, "a");
         call(FIND, "a");
-        assertThat(record().inputs().values()).doesNotHaveDuplicates().hasSize(2);
+        assertThat(record().inputs().values()).hasSize(2);
+    }
+
+    @Test
+    void 毎回変わりそうな値の違いよりほかの値の違いを先に見る() {
+        assertThat(new Distance(0, 5)).isLessThan(new Distance(1, 0)).isGreaterThan(new Distance(0, 4));
     }
 
     /** フィルタなどの呼出しと、業務の処理の中の呼出しは、手がかりにしない。 */
@@ -175,13 +181,13 @@ class RequestInputsTest {
     }
 
     @Test
-    void 目印の数には上限がある() {
+    void 残す値の数には上限がある() {
         IntStream.range(0, 300).forEach(i -> call(FIND, i));
         assertThat(record().inputs().values()).hasSize(200);
     }
 
     @Test
-    void 呼出しがなければ目印もない() {
-        assertThat(record().inputs()).isEqualTo(new RequestInputs(List.of(), List.of()));
+    void 呼出しがなければ何も残さない() {
+        assertThat(record().inputs()).isEqualTo(new RequestInputs(Map.of(), Map.of()));
     }
 }
