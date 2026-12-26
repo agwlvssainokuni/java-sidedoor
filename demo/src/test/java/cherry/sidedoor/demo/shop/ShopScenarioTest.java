@@ -17,6 +17,7 @@
 package cherry.sidedoor.demo.shop;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.awaitility.Awaitility.await;
 
 import java.io.IOException;
@@ -493,6 +494,19 @@ class ShopScenarioTest {
         assertThat(get("/api/shop").body().get("orders")).hasSize(1);
         // 別の注文番号でも、同じ商品を登録できる(在庫は減らない)。
         assertThat(place(orderNo + "-b", "C001", productCode).status()).isEqualTo(201);
+    }
+
+    /** 横取り点の外のメソッドにも登録はできるが、動かないので、回数が増えない。 */
+    @Test
+    void 動いたスタブの回数だけが増える() {
+        putStub(PACKAGE + "admin.ShopAdmin", "snapshot", "({customers: [], stocks: [], orders: []})");
+        putStub(PACKAGE + "external.MailClient", "send", "undefined");
+        assertThat(place().status()).isEqualTo(201);
+        assertThat(get("/api/shop").body().get("orders")).hasSize(1);
+        assertThat(get("/sidedoor/v1/stubs").body().get("stubs"))
+                .extracting(stub -> stub.get("method").stringValue().replaceFirst("\\(.*", ""),
+                        stub -> stub.get("runs").intValue())
+                .containsExactly(tuple("snapshot", 0), tuple("send", 1));
     }
 
     @Test

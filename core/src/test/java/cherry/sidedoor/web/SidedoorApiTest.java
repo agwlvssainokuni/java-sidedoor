@@ -250,7 +250,7 @@ class SidedoorApiTest {
         assertError(client.get(stub("add(long,long)")), 404, "STUB_NOT_FOUND");
         assertThat(client.delete(stub("add(long,long)")).body()).isEqualTo("{\"removed\":0}");
 
-        String expected = "{\"className\":\"" + SERVICE + "\",\"method\":\"add(long,long)\",\"script\":\"9999\"}";
+        String expected = "{\"className\":\"" + SERVICE + "\",\"method\":\"add(long,long)\",\"script\":\"9999\",\"runs\":0}";
         Response put = client.put(stub("add( long, long )"), "{\"script\":\"9999\"}");
         assertThat(put.status()).isEqualTo(200);
         assertThat(put.body()).isEqualTo(expected);

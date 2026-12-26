@@ -108,10 +108,10 @@ public class SidedoorServlet extends HttpServlet {
             "/v1/record-script", Map.of("GET", this::writeScript),
             "/v1/comparison", Map.of("GET", this::compareRecords));
 
-    record StubView(String className, String method, String script) {
+    record StubView(String className, String method, String script, long runs) {
 
         static StubView of(Stub stub) {
-            return new StubView(stub.className(), stub.notation(), stub.script());
+            return new StubView(stub.className(), stub.notation(), stub.script(), stub.runs());
         }
     }
 

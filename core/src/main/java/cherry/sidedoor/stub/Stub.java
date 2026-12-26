@@ -17,17 +17,41 @@
 package cherry.sidedoor.stub;
 
 import java.lang.reflect.Method;
+import java.util.concurrent.atomic.LongAdder;
 
 import cherry.sidedoor.resolve.MethodNotation;
 
-/**
- * 登録されたスタブ。
- *
- * @param type 登録時に指定されたクラス
- * @param method 対象のメソッド。継承したメソッドのときは、{@code type} の親で宣言されている
- * @param script 戻り値を作るスクリプト
- */
-public record Stub(Class<?> type, Method method, String script) {
+/** 登録されたスタブ。登録するたびに別のものになり、動いた回数も数え直す。 */
+public final class Stub {
+
+    private final Class<?> type;
+
+    private final Method method;
+
+    private final String script;
+
+    private final LongAdder runs = new LongAdder();
+
+    Stub(Class<?> type, Method method, String script) {
+        this.type = type;
+        this.method = method;
+        this.script = script;
+    }
+
+    /** 登録時に指定されたクラス。 */
+    public Class<?> type() {
+        return type;
+    }
+
+    /** 対象のメソッド。継承したメソッドのときは、{@link #type()} の親で宣言されている。 */
+    public Method method() {
+        return method;
+    }
+
+    /** 戻り値を作るスクリプト。 */
+    public String script() {
+        return script;
+    }
 
     public String className() {
         return type.getName();
@@ -36,5 +60,14 @@ public record Stub(Class<?> type, Method method, String script) {
     /** メソッドの正規の表記。 */
     public String notation() {
         return MethodNotation.canonical(method);
+    }
+
+    /** スクリプトを動かした回数。失敗したときや、元の処理の結果をそのまま返したときも数える。 */
+    public long runs() {
+        return runs.sum();
+    }
+
+    void countRun() {
+        runs.increment();
     }
 }

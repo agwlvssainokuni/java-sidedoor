@@ -127,6 +127,7 @@ public class StubInterception {
     /** @param call 記録しないときは null */
     private @Nullable Object execute(Stub stub, Invocation invocation, OriginalCall original,
             @Nullable Object[] args, @Nullable CallRecording call) throws Throwable {
+        stub.countRun();
         String name = stub.className() + "#" + stub.notation();
         LOG.trace("スタブを実行します: {} args={}", name, args);
         RecordedProceed recorded = call == null ? null : new RecordedProceed(original, call);

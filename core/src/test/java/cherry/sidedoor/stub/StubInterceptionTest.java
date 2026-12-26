@@ -307,6 +307,26 @@ public class StubInterceptionTest {
         assertThat(calculator.add(1, 2)).isEqualTo(3);
     }
 
+    /** 登録したスタブが効いているかを、利用者が確かめるための回数。 */
+    @Test
+    void 動いた回数を数え登録し直すと数え直す() {
+        Stub add = register(Service.class, "add", "arg0 < 0 ? foo.bar : proceed()");
+        Stub other = register(SubService.class, "add", "1");
+        assertThat(add.runs()).isZero();
+        calculator.add(1, 2);
+        calculator.primitive();
+        assertThat(add.runs()).isEqualTo(1);
+        assertThatExceptionOfType(StubExecutionException.class).isThrownBy(() -> calculator.add(-1, 2));
+        assertThat(add.runs()).as("失敗したときも数える").isEqualTo(2);
+        assertThat(other.runs()).as("選ばれなかったスタブ").isZero();
+
+        Stub again = register(Service.class, "add", add.script());
+        assertThat(again.runs()).isZero();
+        calculator.add(1, 2);
+        assertThat(again.runs()).isEqualTo(1);
+        assertThat(add.runs()).isEqualTo(2);
+    }
+
     @Test
     void 元の引数を参照できる() {
         register(Service.class, "add", "arg0 * arg1 * args.length");
