@@ -122,10 +122,18 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
         return base.result().absent() != target.result().absent() ? Kind.PRESENCE : Kind.VALUE;
     }
 
+    /** 同じ種類の中では、スタブで差し替えた結果の違いを後にする。スタブの値は、時刻のように、わざと違えてあることが多い。 */
     private static @Nullable Integer suggest(List<Difference> differences) {
         return Stream.of(Set.of(Kind.EXCEPTION, Kind.PRESENCE), Set.of(Kind.VALUE), Set.of(Kind.CALL))
                 .flatMap(kinds -> IntStream.range(0, differences.size())
-                        .filter(i -> kinds.contains(differences.get(i).kind())).boxed())
+                        .filter(i -> kinds.contains(differences.get(i).kind())).boxed()
+                        .sorted(Comparator.comparing(i -> returnsReplaced(differences.get(i)))))
                 .findFirst().orElse(null);
+    }
+
+    /** 比べる記録で、スタブの値を返したか。スタブが例外を投げたときは、それが失敗の原因になるので、含めない。 */
+    private static boolean returnsReplaced(Difference difference) {
+        CallRecord target = difference.target();
+        return target != null && target.replaced() && target.exception() == null;
     }
 }

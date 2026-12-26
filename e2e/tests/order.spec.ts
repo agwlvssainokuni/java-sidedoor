@@ -350,6 +350,35 @@ test.describe('注文のシナリオ', () => {
     expect((await (await stack.demoFetch('/api/orders/N-002')).json()).status).toBe('ACCEPTED')
   })
 
+  test('スタブの値が基準と違うために失敗したら、候補にそのことを示す', async ({ page }) => {
+    await stack.clearStubs()
+    expect(await order('P-001', 'P002')).toBe(201)
+    expect((await stack.demoFetch('/sidedoor/v1/records', { method: 'DELETE' })).status).toBe(200)
+    expect((await stack.demoFetch('/sidedoor/v1/recording', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    })).status).toBe(200)
+    expect(await ship('P-001')).toBe(201)
+    // 状態を戻し忘れたスタブ。
+    const target = new URLSearchParams({ className: `${SHOP}.repository.OrderRepository`, method: 'findByOrderNo' })
+    expect((await stack.demoFetch(`/sidedoor/v1/stub?${target}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ script: "({orderNo: arg0, customerId: 'C001', productCode: 'P002', quantity: 1, amount: 800, status: 'SHIPPED', paymentNo: 'x', orderedAt: '2026-01-02T03:04:05'})" }),
+    })).status).toBe(200)
+    expect(await ship('P-001')).toBe(409)
+
+    await page.goto(stack.consoleUrl)
+    await page.getByRole('tab', { name: '記録' }).click()
+    await page.getByRole('button', { name: '比べる' }).click()
+    const candidate = page.getByRole('region', { name: 'スタブの候補' })
+    await expect(candidate).toContainText('OrderRepository#findByOrderNo(String)')
+    await expect(candidate).toContainText('スタブで差し替え')
+    await expect(candidate).toContainText('比較先の結果は、スタブの値です。')
+    await stack.clearStubs()
+  })
+
   test('当てる場所を変えても、同じ注文を送り直せる', async () => {
     const put = async (dir: string) => {
       await stack.clearStubs()

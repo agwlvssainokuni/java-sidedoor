@@ -807,6 +807,33 @@ describe('記録のタブ: 比較の結果', () => {
     expect(note).not.toHaveTextContent('取消しのスタブを試してください')
   })
 
+  it('候補の比較先がスタブの値なら、作り直しても直らないことがあると知らせる。例外なら知らせない', async () => {
+    const user = userEvent.setup()
+    const show = async (target: object, rollbackPoints: object[] = COMPARISON.rollbackPoints) => {
+      comparison = () => json(200, { ...COMPARISON, differences: [{ ...diffPresence, target: { ...diffPresence.target, ...target } }], rollbackPoints })
+      await compare(user)
+      return inRec().getByRole('region', { name: 'スタブの候補' })
+    }
+    const NOTE = '比較先の結果は、スタブの値です。'
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+
+    let candidate = await show({ stubbed: true, replaced: true })
+    await waitFor(() => expect(candidate).toHaveTextContent(NOTE))
+    expect(candidate).toHaveTextContent('更新を取り消すスタブを試してください')
+    expect(within(candidate).getByText('スタブで差し替え')).toHaveClass('badge', 'warn')
+
+    candidate = await show({ stubbed: true, replaced: true }, [])
+    await waitFor(() => expect(inRec().getByRole('region', { name: 'スタブの候補' })).not.toHaveTextContent('更新を取り消すスタブ'))
+    expect(inRec().getByRole('region', { name: 'スタブの候補' })).toHaveTextContent('作り直しても直りません。スクリプトに書き足してください。')
+
+    for (const target of [{}, { stubbed: true, replaced: false }, { stubbed: true, replaced: true, outcome: 'THREW', result: undefined, exception: { type: 'a.b.E' } }]) {
+      await show(target)
+      await waitFor(() => expect(inRec().getByRole('region', { name: 'スタブの候補' })).not.toHaveTextContent(NOTE))
+    }
+  })
+
   it('違いがなければ、その旨を示す', async () => {
     comparison = () => json(200, { base: 12, target: 13, differences: [], rollbackPoints: [] })
     const user = userEvent.setup()

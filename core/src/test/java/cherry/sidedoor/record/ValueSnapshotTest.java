@@ -120,6 +120,15 @@ class ValueSnapshotTest {
         });
     }
 
+    @Test
+    void バイト列はまとめて1つの値とし後から変わっても影響されない() {
+        byte[] bytes = { 1, -2 };
+        ValueSnapshot snapshot = ValueSnapshot.of(bytes);
+        bytes[0] = 9;
+        assertThat(snapshot).isEqualTo(new Scalar(byte[].class, "Af4=")).isNotEqualTo(ValueSnapshot.of(bytes));
+        assertThat(ValueSnapshot.of(new byte[7_500])).isInstanceOf(Scalar.class);
+    }
+
     static Stream<Arguments> unreadable() {
         return Stream.of(
                 Arguments.of(new LazyList(), "LazyList"),
@@ -128,7 +137,8 @@ class ValueSnapshotTest {
                 Arguments.of((Runnable) () -> {
                 }, "Runnable(ラムダ式)"),
                 Arguments.of("a".repeat(10_001), "String(10001文字)"),
-                Arguments.of(new byte[1_001], "byte[](1001件)"),
+                Arguments.of(new byte[7_501], "byte[](7501件)"),
+                Arguments.of(new int[1_001], "int[](1001件)"),
                 Arguments.of(IntStream.range(0, 1_001).boxed().toList(), "List(1001件)"));
     }
 

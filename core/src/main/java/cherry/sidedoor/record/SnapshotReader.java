@@ -50,6 +50,12 @@ final class SnapshotReader {
 
     private static final int MAX_STRING = 10_000;
 
+    /** Base64 にすると {@link #MAX_STRING} になる長さ。 */
+    private static final int MAX_BYTES = 7_500;
+
+    /** 引数の {@code byte[]} の上限。スクリプトの条件に書くので、ハッシュ値や識別子が収まればよい。 */
+    private static final int MAX_ARGUMENT_BYTES = 256;
+
     private static final int MAX_ITEMS = 1_000;
 
     private static final int MAX_DEPTH = 10;
@@ -231,6 +237,7 @@ final class SnapshotReader {
             spend(1);
             return new Null();
         }
+        checkBytes(value, MAX_ARGUMENT_BYTES);
         Scalar scalar = scalar(value);
         if (scalar == null) {
             throw new UnreadableException(TypeNames.of(value.getClass()));
@@ -242,6 +249,7 @@ final class SnapshotReader {
         if (value instanceof String string && string.length() > MAX_STRING) {
             throw new UnreadableException("String(%d文字)".formatted(string.length()));
         }
+        checkBytes(value, MAX_BYTES);
         Scalar scalar = JdkValues.scalar(value);
         if (scalar != null) {
             spend(1 + scalar.text().length() / CHARACTERS_PER_VALUE);
@@ -326,7 +334,17 @@ final class SnapshotReader {
 
     /** 大きな並びは、読み始める前に断る。 */
     private static void checkCount(String kind, int count) {
-        if (count > MAX_ITEMS) {
+        checkCount(kind, count, MAX_ITEMS);
+    }
+
+    private static void checkBytes(Object value, int limit) {
+        if (value instanceof byte[] bytes) {
+            checkCount("byte[]", bytes.length, limit);
+        }
+    }
+
+    private static void checkCount(String kind, int count, int limit) {
+        if (count > limit) {
             throw new UnreadableException("%s(%d件)".formatted(kind, count));
         }
     }

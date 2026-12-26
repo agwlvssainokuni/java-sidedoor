@@ -42,6 +42,7 @@ import java.time.temporal.TemporalAmount;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Currency;
@@ -228,6 +229,7 @@ final class JdkValues {
             case Locale locale when Locale.forLanguageTag(locale.toLanguageTag()).equals(locale) ->
                 locale.toLanguageTag();
             case Date date -> dateText(date);
+            case byte[] bytes -> Base64.getEncoder().encodeToString(bytes);
             default -> null;
         };
         return text == null ? null : new Scalar(value.getClass(), text);

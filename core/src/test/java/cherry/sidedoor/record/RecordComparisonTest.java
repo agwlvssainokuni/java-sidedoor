@@ -196,6 +196,33 @@ class RecordComparisonTest {
         assertThat(RecordComparison.of(base, record(500, returning(FIND, 1))).outsideCalls()).isFalse();
     }
 
+    /** 値が index で決まり、比べる側では違う呼出し。 */
+    private static CallRecord valued(int index, CallTarget target, Object value, boolean replaced) {
+        return new CallRecord(index, 0, index, target, List.of(), List.of(), ValueSummary.of(value), null,
+                value instanceof Exception e ? ThrownException.of(e) : null, null, false, false, replaced, replaced,
+                false);
+    }
+
+    private static RequestRecord recordOf(int status, CallRecord... calls) {
+        return new RequestRecord(1, record(200).startedAt(), "POST /", status, null, false, List.of(calls), 0, 0);
+    }
+
+    @Test
+    void 同じ種類の違いではスタブで差し替えた結果より元の処理の結果の違いを候補にする() {
+        RequestRecord base = recordOf(200, valued(0, FIND, 1, false), valued(1, SAVE, 1, false),
+                valued(2, NOTIFY, 1, false));
+        assertThat(RecordComparison.of(base, recordOf(500, valued(0, FIND, 2, true), valued(1, SAVE, 2, false),
+                valued(2, NOTIFY, 2, false))).suggested()).isEqualTo(1);
+        // 種類の違いは、それより先に見る。
+        assertThat(RecordComparison.of(base, recordOf(500, valued(0, FIND, 2, false), valued(1, SAVE, 0, true),
+                valued(2, NOTIFY, 2, false))).suggested()).isEqualTo(1);
+        assertThat(RecordComparison.of(base, recordOf(500, valued(0, FIND, 2, true), valued(1, SAVE, 2, true)))
+                .suggested()).isZero();
+        // スタブが例外を投げたのなら、それが原因になる。
+        assertThat(RecordComparison.of(base, recordOf(500, valued(0, FIND, new IllegalStateException(), true),
+                valued(1, SAVE, 0, false))).suggested()).isZero();
+    }
+
     private static CallRecord call(int index, CallTarget target, boolean startsTransaction) {
         return call(index, target, startsTransaction, false);
     }
