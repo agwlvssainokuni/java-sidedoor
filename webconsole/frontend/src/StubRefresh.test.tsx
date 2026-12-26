@@ -15,6 +15,7 @@
  */
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { EditorView } from '@codemirror/view'
 import { App } from './App'
 
 // スタブ一覧の自動更新。時間は setTimeout だけを偽物にして進める(応答の処理は実時間のまま)。
@@ -30,6 +31,7 @@ let calls: string[]
 let gate: Record<string, Promise<void> | undefined>
 let listStatus: number
 let deleteFails: boolean
+let putFails: boolean
 const deferred = () => {
   let release!: () => void
   const p = new Promise<void>((r) => (release = r))
@@ -57,6 +59,7 @@ beforeEach(() => {
   gate = {}
   listStatus = 200
   deleteFails = false
+  putFails = false
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const u = new URL(url, 'http://x')
@@ -73,6 +76,12 @@ beforeEach(() => {
           if (listStatus !== 200) return json(listStatus, { code: 'BACKEND_UNAVAILABLE', message: 'down' })
           return json(200, { stubs: [...stubs] })
         case 'GET /stub': { const s = stubs.find((x) => x.className === cn && x.method === m); return s ? json(200, s) : json(404, { code: 'STUB_NOT_FOUND', message: 'none' }) }
+        case 'PUT /stub': {
+          // 失敗と返るときも、登録はされている(応答だけが失われた)。
+          const s = { className: cn!, method: m!, script: JSON.parse(init!.body as string).script as string, runs: 0 }
+          stubs = [...stubs.filter((x) => !(x.className === cn && x.method === m)), s]
+          return putFails ? json(502, { code: 'BACKEND_UNAVAILABLE', message: 'down' }) : json(200, s)
+        }
         case 'DELETE /stub': if (deleteFails) return json(502, { code: 'BACKEND_UNAVAILABLE', message: 'down' }); { const n = stubs.length; stubs = stubs.filter((x) => !(x.className === cn && x.method === m)); return json(200, { removed: n - stubs.length }) }
       }
       return json(404, { code: 'X', message: key })
@@ -314,6 +323,15 @@ describe('スタブ一覧の自動更新', () => {
 
 describe('スタブ一覧の自動更新: 選択中の対象の登録状況', () => {
   const statuses = () => within(panel()).getAllByRole('status').map((x) => x.textContent).join(' | ')
+  const register = async () => {
+    fireEvent.click(within(panel()).getByRole('button', { name: '登録' }))
+    await flush()
+  }
+  /** エディタの内容を、入力したものとして替える。 */
+  const type = async (text: string) => {
+    const view = EditorView.findFromDOM(stubEditor())!
+    await act(async () => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }))
+  }
   const unregister = async () => {
     fireEvent.click(within(panel()).getByRole('button', { name: '解除' }))
     await flush()
@@ -355,6 +373,119 @@ describe('スタブ一覧の自動更新: 選択中の対象の登録状況', ()
     expect(count('GET /stub')).toBe(n + 1)
     expect(statuses()).toMatch(/解除しました。/)
     expect(statuses()).toMatch(/登録されていません/)
+  })
+
+  it('動いた回数だけが変わっていたときも、残る文言は消さない', async () => {
+    stubs = [{ className: SS, method: A, script: '1', runs: 0 }]
+    await open()
+    await pick(/^a\(\)/)
+    await register()
+    expect(statuses()).toMatch(/登録しました。/)
+    // 呼ばれて回数が増え、別のスタブも登録された。
+    stubs = [{ ...stubs[0]!, runs: 5 }, { className: SS, method: B, script: '9', runs: 0 }]
+    const n = count('GET /stub')
+    await tick(5000)
+    expect(count('GET /stub')).toBe(n + 1)
+    expect(statuses()).toMatch(/登録しました。/)
+  })
+
+  describe('ほかで登録内容が変わったとき', () => {
+    const NOTICE = 'ほかで登録内容が変わりました。このまま登録すると上書きします。'
+    const notice = () => within(panel()).queryByText(NOTICE)
+    const elsewhere = (script: string) => { stubs = [{ className: SS, method: A, script, runs: 0 }] }
+    const start = async () => {
+      elsewhere('1')
+      await open()
+      await pick(/^a\(\)/)
+    }
+
+    it('自分で書き換えただけでは出さず、ほかで変わったら注意の色で示す。自分で登録すると消える', async () => {
+      await start()
+      await type('mine')
+      await tick(5000)
+      expect(statuses()).toMatch(/エディタの内容と異なります/)
+      expect(notice()).toBeNull()
+      elsewhere('2')
+      await tick(5000)
+      expect(notice()).toHaveClass('notice', 'warn')
+      expect(stubEditor().textContent).toBe('mine')
+      await tick(5000) // 取り直しても残る
+      expect(notice()).toBeInTheDocument()
+      await register()
+      expect(notice()).toBeNull()
+      expect(statuses()).toMatch(/登録しました。/)
+      // その後に自分で書き換えても、出さない。
+      await type('mine2')
+      await tick(5000)
+      expect(notice()).toBeNull()
+    })
+
+    it('エディタへ読み込むと、確かめたことになる', async () => {
+      await start()
+      await type('mine')
+      elsewhere('2')
+      await tick(5000)
+      expect(notice()).toBeInTheDocument()
+      fireEvent.click(within(panel()).getByRole('button', { name: 'エディタへ読み込む' }))
+      await flush()
+      expect(stubEditor().textContent).toBe('2')
+      await type('2 + 1')
+      expect(statuses()).toMatch(/エディタの内容と異なります/)
+      expect(notice()).toBeNull()
+    })
+
+    it('元の内容に戻れば消える。未登録だった対象に登録されたときも出し、解除されれば消える', async () => {
+      await start()
+      await type('mine')
+      elsewhere('2')
+      await tick(5000)
+      elsewhere('1')
+      await tick(5000)
+      expect(notice()).toBeNull()
+      await unregister()
+      elsewhere('3')
+      await tick(5000)
+      expect(notice()).toBeInTheDocument()
+      stubs = []
+      await tick(5000)
+      expect(notice()).toBeNull()
+      expect(statuses()).toMatch(/登録されていません/)
+    })
+
+    it('「再読込み」で見つかったときも出す。エディタが空なら、登録できないので出さない', async () => {
+      await start()
+      await type('mine')
+      elsewhere('2')
+      fireEvent.click(within(list()).getByRole('button', { name: '再読込み' }))
+      await flush()
+      expect(notice()).toBeInTheDocument()
+      await type('')
+      expect(notice()).toBeNull()
+    })
+
+    it('失敗と返った自分の登録を、ほかでの変更と取り違えない', async () => {
+      await start()
+      await type('mine')
+      putFails = true
+      await register()
+      await type('mine2')
+      expect(statuses()).toMatch(/エディタの内容と異なります/)
+      expect(notice()).toBeNull()
+    })
+
+    it('対象を選び直したら、そのときの内容を確かめたものとする', async () => {
+      elsewhere('1')
+      stubs.push({ className: SS, method: B, script: 'b' })
+      await open()
+      await pick(/^a\(\)/)
+      stubs = [{ className: SS, method: A, script: '2' }, stubs[1]!]
+      await tick(5000)
+      expect(notice()).toBeInTheDocument()
+      await pick(/^b\(\)/)
+      expect(notice()).toBeNull()
+      await pick(/^a\(\)/)
+      expect(notice()).toBeNull()
+    })
   })
 
   it('取り直しの間に対象が替わったら、古い応答で上書きしない', async () => {

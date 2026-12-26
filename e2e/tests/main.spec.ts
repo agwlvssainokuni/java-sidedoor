@@ -214,6 +214,28 @@ for (const keyed of [false, true]) {
       await expect(panel.getByText('この対象のスタブは登録されていません。')).toBeVisible()
     })
 
+    test('画面: 書いている間にほかで登録し直されたら、上書きすることを知らせる', async ({ page }) => {
+      await page.goto(stack.consoleUrl)
+      await selectTarget(page, SAMPLE, INT_STUB)
+      await page.getByRole('tab', { name: 'スタブ' }).click()
+      const panel = page.getByRole('tabpanel', { name: 'スタブ' })
+      const notice = panel.getByText('ほかで登録内容が変わりました。このまま登録すると上書きします。')
+      await setScript(page, '戻り値のスクリプト', '1')
+      await page.getByRole('button', { name: '登録' }).click()
+      await expect(panel.getByText('登録しました。')).toBeVisible()
+      await setScript(page, '戻り値のスクリプト', '2')
+      await expect(panel.getByText('エディタの内容と異なります。')).toBeVisible()
+      await expect(notice).toHaveCount(0)
+
+      expect((await stack.runCli(['stub', 'put', path.join(root, 'demo', 'stub-samples')])).code).toBe(0)
+      await expect(notice).toBeVisible({ timeout: 10_000 })
+      await expect(page.getByRole('textbox', { name: '戻り値のスクリプト' })).toHaveText('2')
+      await page.getByRole('button', { name: '登録' }).click()
+      await expect(panel.getByText('登録しました。')).toBeVisible()
+      await expect(notice).toHaveCount(0)
+      expect(await stubbed1()).toBe('2')
+    })
+
     test('画面: 例外を投げるスタブを登録でき、呼び出すと例外が表示される', async ({ page }) => {
       await page.goto(stack.consoleUrl)
       await selectTarget(page, SAMPLE, INT_STUB)
