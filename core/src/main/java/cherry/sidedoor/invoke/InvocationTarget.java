@@ -17,16 +17,12 @@
 package cherry.sidedoor.invoke;
 
 import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
-import java.util.Arrays;
-import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.aop.framework.Advised;
-import org.springframework.aop.framework.AopProxyUtils;
 import org.springframework.aop.support.AopUtils;
 
-import cherry.sidedoor.resolve.MethodSelection;
+import cherry.sidedoor.resolve.ProxiedMethods;
 
 /**
  * リフレクションで呼び出すメソッドとオブジェクト。
@@ -40,38 +36,11 @@ record InvocationTarget(Method method, @Nullable Object object) {
      * プロキシに対して呼ぶと、初期化されていないフィールドを参照するため、内側の実体に対して呼び出す。
      */
     static InvocationTarget select(Method method, @Nullable Object bean) {
-        if (bean == null) {
-            return new InvocationTarget(method, null);
+        if (bean == null || !AopUtils.isAopProxy(bean)) {
+            return new InvocationTarget(method, bean);
         }
-        if (AopUtils.isCglibProxy(bean)) {
-            // CGLIB のプロキシのクラスは、横取りできるメソッドをすべてオーバーライドしている。総称型の親のメソッドは、
-            // 引数型が異なることがあるため、実装クラスでのメソッドにそろえて比べる。実装が final でも、引数型の違う bridge を
-            // 横取りできることがあるので、元のメソッドでも比べる。
-            Method specific = MethodSelection.specific(method, bean.getClass());
-            boolean intercepted = MethodSelection.isVisible(specific, bean.getClass())
-                    && Stream.of(bean.getClass().getDeclaredMethods())
-                            .anyMatch(each -> isSameSignature(each, specific) || isSameSignature(each, method));
-            return new InvocationTarget(method, intercepted ? bean : unwrap(bean));
-        }
-        if (AopUtils.isJdkDynamicProxy(bean)) {
-            Method interfaceMethod = findInterfaceMethod(method, bean);
-            return interfaceMethod == null ? new InvocationTarget(method, unwrap(bean))
-                    : new InvocationTarget(interfaceMethod, bean);
-        }
-        return new InvocationTarget(method, bean);
-    }
-
-    /** JDK プロキシが実装するインタフェースから、対応するメソッドを探す。 */
-    private static @Nullable Method findInterfaceMethod(Method method, Object proxy) {
-        Class<?> targetClass = AopProxyUtils.ultimateTargetClass(proxy);
-        Method specific = MethodSelection.specific(method, targetClass);
-        return Stream.of(proxy.getClass().getInterfaces())
-                .flatMap(type -> Stream.of(type.getMethods()))
-                .filter(each -> each.getName().equals(method.getName())
-                        && each.getParameterCount() == method.getParameterCount()
-                        && !Modifier.isStatic(each.getModifiers()))
-                .filter(each -> MethodSelection.specific(each, targetClass).equals(specific))
-                .findFirst().orElse(null);
+        Method proxied = ProxiedMethods.find(method, bean);
+        return proxied == null ? new InvocationTarget(method, unwrap(bean)) : new InvocationTarget(proxied, bean);
     }
 
     @SuppressWarnings("ReferenceEquality") // 同じオブジェクトかどうかを調べる
@@ -92,9 +61,5 @@ record InvocationTarget(Method method, @Nullable Object object) {
             throw new IllegalStateException("プロキシの実体を取得できません: " + proxy.getClass().getName());
         }
         return current;
-    }
-
-    private static boolean isSameSignature(Method a, Method b) {
-        return a.getName().equals(b.getName()) && Arrays.equals(a.getParameterTypes(), b.getParameterTypes());
     }
 }

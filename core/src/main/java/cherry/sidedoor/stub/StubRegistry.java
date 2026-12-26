@@ -53,11 +53,19 @@ public class StubRegistry {
 
     private final ScriptEvaluator scriptEvaluator;
 
+    private final @Nullable StubReach reach;
+
     private final Map<Key, Stub> stubs = new ConcurrentHashMap<>();
 
+    /** スタブが効くかどうかを調べないものを作る。 */
     public StubRegistry(ClassResolver classResolver, ScriptEvaluator scriptEvaluator) {
+        this(classResolver, scriptEvaluator, null);
+    }
+
+    public StubRegistry(ClassResolver classResolver, ScriptEvaluator scriptEvaluator, @Nullable StubReach reach) {
         this.classResolver = classResolver;
         this.scriptEvaluator = scriptEvaluator;
+        this.reach = reach;
     }
 
     /** 名前のないスタブを登録する。登録済みなら上書きする。 */
@@ -82,7 +90,8 @@ public class StubRegistry {
         } catch (ScriptException e) {
             throw new SidedoorException(ErrorCode.SCRIPT_ERROR, String.valueOf(e.getMessage()), e.getCause());
         }
-        Stub stub = new Stub(type, resolved, checked, script);
+        Stub stub = new Stub(type, resolved, checked, script,
+                reach == null ? null : reach.ineffective(type, resolved));
         stubs.put(key(type, resolved, checked), stub);
         return stub;
     }

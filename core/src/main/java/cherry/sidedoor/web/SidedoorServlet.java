@@ -143,14 +143,16 @@ public class SidedoorServlet extends HttpServlet {
     /**
      * @param name なければ null
      * @param failure 最後に失敗した理由。失敗していなければ null
+     * @param ineffective 効かない見込みの理由。なければ null
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record StubView(String className, String method, @Nullable String name, String script, long runs, long replaced,
-            long failed, @Nullable String failure, long skipped) {
+            long failed, @Nullable String failure, long skipped, @Nullable String ineffective) {
 
         static StubView of(Stub stub) {
             return new StubView(stub.className(), stub.notation(), stub.name().isEmpty() ? null : stub.name(),
-                    stub.script(), stub.runs(), stub.replaced(), stub.failed(), stub.failure(), stub.skipped());
+                    stub.script(), stub.runs(), stub.replaced(), stub.failed(), stub.failure(), stub.skipped(),
+                    stub.ineffective());
         }
     }
 

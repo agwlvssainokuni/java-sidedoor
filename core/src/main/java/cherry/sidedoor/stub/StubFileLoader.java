@@ -103,6 +103,9 @@ public class StubFileLoader {
             }
             Stub stub = registry.register(className, parsed.method(), parsed.name(), read(file));
             replaced = registered.put(List.of(stub.className(), stub.notation(), stub.name()), file);
+            if (stub.ineffective() != null) {
+                LOG.warn("スタブは効かない見込みです: {}: {}", file, stub.ineffective());
+            }
         } catch (IOException | RuntimeException | LinkageError e) {
             error = e;
             LOG.warn("スタブを登録できません: {}: {}", file, describe(e));

@@ -18,6 +18,8 @@ package cherry.sidedoor.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
+
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
@@ -79,6 +81,18 @@ class AdviceOrderTest {
         void 認可もトランザクションも動かない() {
             client.putStub(OrderService.class, "cancelAll", IN_TRANSACTION);
             assertThat(client.invoke(OrderService.class, "cancelAll", null).text("/value")).isEqualTo("0");
+        }
+
+        /** この構成のアスペクトは、サービスだけを範囲にしている。 */
+        @Test
+        void 範囲の外のリポジトリのスタブは効かない見込みと知らせる() {
+            assertThat(client.putStub(OrderService.class, "cancelAll", "0").json().has("ineffective")).isFalse();
+            for (String method : List.of("findByCode", "findById(Object)", "count()", "require")) {
+                assertThat(client.putStub(ProductRepository.class, method, "null").text("/ineffective")).as(method)
+                        .contains("アスペクトの範囲に入っていません");
+            }
+            client.invoke(ProductRepository.class, "count()", null);
+            assertThat(client.get("/sidedoor/v1/stubs").json().at("/stubs/0/ineffective").isString()).isTrue();
         }
 
         @Test
