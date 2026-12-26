@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { EditorView } from '@codemirror/view'
 import { App } from './App'
@@ -318,6 +318,19 @@ describe('操作の受付', () => {
     await waitFor(() => expect(server.keys()).toContain('DELETE /stubs'))
   })
 
+  it('描き直す前に続けて2回押しても、登録の要求は1回だけ送る', async () => {
+    const user = await openMethod(A)
+    await typeStub(user, '111')
+    const button = screen.getByRole('button', { name: '登録' })
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'false'))
+    act(() => {
+      button.click()
+      button.click()
+    })
+    await settle()
+    expect(server.count('PUT /stub')).toBe(1)
+  })
+
   it('実行中もフォーカスが実行ボタンに残り、二重には送らない', async () => {
     const user = await openMethod(A)
     const g = deferred()
@@ -370,6 +383,21 @@ describe('クラス欄の自動の確認と応答の順序', () => {
     render(<App />)
     await flush()
   }
+
+  it('候補の取得を待つ間にクラスを消したら、遅れて届いた候補を出さない(中断が間に合わなくても)', async () => {
+    server.ignoreAbort = true
+    await start()
+    const g = deferred()
+    server.gate['GET /methods'] = g.p
+    typeClass(SS)
+    fireEvent.keyDown(cls(), { key: 'Enter' })
+    await flush()
+    typeClass('')
+    fireEvent.keyDown(cls(), { key: 'Enter' })
+    g.release()
+    await flush()
+    expect(has(/^a\(\)/)).toBe(false)
+  })
 
   it('確認の古い応答は、その後の入力を上書きしない(中断が間に合わなくても)', async () => {
     server.ignoreAbort = true

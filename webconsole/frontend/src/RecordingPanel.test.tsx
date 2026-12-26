@@ -981,6 +981,57 @@ describe('記録のタブ: 遅れて届いた応答', () => {
     expect(within(inRec().getByRole('region', { name: '記録の内容' })).getByText('Customer{id=2}')).toBeInTheDocument()
     expect(inRec().queryByText('a.b.DuplicateException')).not.toBeInTheDocument()
   })
+
+  it('応答を待っている内容を閉じたら、遅れて届いた応答で開き直さない', async () => {
+    const user = await openList()
+    const g = deferred()
+    server.gate['GET /record 13'] = g.p
+    server.ignoreAbort = true
+    const button = inRec().getByRole('button', { name: /^内容: #13 / })
+    await user.click(button)
+    await user.click(button)
+    g.release()
+    await settle()
+    expect(inRec().queryByRole('region', { name: '記録の内容' })).not.toBeInTheDocument()
+  })
+
+  it('再読込みの応答を待つ間に全消去したら、遅れて届いた一覧を出さない', async () => {
+    const user = await openList()
+    const g = deferred()
+    server.gate['GET /records'] = g.p
+    server.ignoreAbort = true
+    await user.click(inRec().getByRole('button', { name: '再読込み' })) // この時点の応答は、消す前の一覧
+    await user.click(inRec().getByRole('button', { name: '全消去' }))
+    await user.click(inRec().getByRole('button', { name: 'すべて消去する' }))
+    await inRec().findByText(/件の記録を消去しました/)
+    g.release()
+    await settle()
+    expect(inRec().queryAllByRole('listitem')).toHaveLength(0)
+  })
+})
+
+describe('記録のタブ: 描き直す前の二度押し', () => {
+  /** ボタンが無効になる(描き直す)前に、続けて2回押す。 */
+  const pressTwice = async (button: HTMLElement) => {
+    act(() => {
+      button.click()
+      button.click()
+    })
+    await settle()
+  }
+
+  it('記録を始める要求は1回だけ送る', async () => {
+    await openTab()
+    await pressTwice(inRec().getByRole('button', { name: '記録を始める' }))
+    expect(server.count('PUT /recording')).toBe(1)
+  })
+
+  it('スクリプトを作る要求は1回だけ送る', async () => {
+    await openComparison()
+    const candidate = within(inRec().getByRole('region', { name: 'スタブの候補' }))
+    await pressTwice(candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }))
+    expect(server.count('GET /record-script')).toBe(1)
+  })
 })
 
 describe('記録のタブ: 記録と同じ結果のスタブ', () => {
@@ -1363,6 +1414,20 @@ describe('記録のタブ: 一覧の自動更新', () => {
     expect(inRec().getByText(/記録した呼出しがありません/)).toBeInTheDocument()
   })
 
+  it('再読込みより前に出した自動の取得が遅れて届いても、古い一覧に戻さない', async () => {
+    const user = await open()
+    server.ignoreAbort = true
+    const g = deferred()
+    server.gate['GET /records'] = g.p
+    await tick(2000) // この時点の応答は、新しい記録が増える前のもの
+    records = [NEW, ...RECORDS]
+    await user.click(inRec().getByRole('button', { name: '再読込み' }))
+    expect(inRec().getByText('GET /api/new')).toBeInTheDocument()
+    g.release()
+    await flush()
+    expect(inRec().getByText('GET /api/new')).toBeInTheDocument()
+  })
+
   it('一覧の取得が失敗したら示し、取り直しは続けて、次に成功したら消す', async () => {
     await open()
     recordsResponse = () => json(500, { code: 'DOWN', message: '対象アプリに届きません' })
@@ -1427,6 +1492,24 @@ describe('記録のタブ: 対象アプリの記録が入れ替わったとき',
       expect(vi.mocked(reveal).mock.calls[0]![0]).toContainElement(inRec().getByText(CLOSED))
       expect(inRec().queryByRole('button', { name: '自動で選び直す' })).not.toBeInTheDocument()
       expect(inRec().getByText(/^同じリクエストの成功\(基準\)と失敗\(比較先\)を選んであります。/)).toBeInTheDocument()
+    })
+  })
+
+  it('比較と内容の応答を待っている間に入れ替わったら、遅れて届いた応答も出さない', async () => {
+    await withTimers(async () => {
+      const [c, d] = [deferred(), deferred()]
+      server.gate['GET /comparison'] = c.p
+      server.gate['GET /record 12'] = d.p
+      server.ignoreAbort = true
+      await fireUser.click(compareButton())
+      await fireUser.click(inRec().getByRole('button', { name: /^内容: #12 / }))
+      records = RESTARTED
+      await tick(2000)
+      c.release()
+      d.release()
+      await flush()
+      expect(comparisonView()).not.toBeInTheDocument()
+      expect(detailView()).not.toBeInTheDocument()
     })
   })
 

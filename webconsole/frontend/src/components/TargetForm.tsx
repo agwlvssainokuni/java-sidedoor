@@ -73,7 +73,7 @@ export function TargetForm({ target }: { target: TargetState }) {
           ))}
         </datalist>
         <div id="class-status" className="field-status" role="status">
-          {classError && classError.type !== 'aborted' && (
+          {classError && (
             <>
               <span className="error-text">{failureSummary(classError)}</span>{' '}
               <Button className="small" onClick={retry}>
@@ -83,7 +83,7 @@ export function TargetForm({ target }: { target: TargetState }) {
           )}
           {!classError && (loading || checking) && <span className="muted">候補を取得中…</span>}
           {!classError && !loading && !checking && notFound && <span className="muted">このクラスは見つかりません。</span>}
-          {!classError && !loading && !checking && !notFound && allBeansError && allBeansError.type !== 'aborted' && (
+          {!classError && !loading && !checking && !notFound && allBeansError && (
             <>
               <span className="muted">Bean の一覧を取得できませんでした({failureSummary(allBeansError)})。クラス名は直接入力できます。</span>{' '}
               <Button className="small" onClick={retry}>

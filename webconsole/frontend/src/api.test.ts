@@ -47,13 +47,6 @@ describe('api の失敗の区別', () => {
     expect(r).toMatchObject({ ok: false, failure: { type: 'network', message: 'Failed to fetch' } })
   })
 
-  it('中断は aborted', async () => {
-    const c = new AbortController()
-    vi.stubGlobal('fetch', vi.fn(async () => { c.abort(); throw new DOMException('x', 'AbortError') }))
-    const r = await fetchStub('a.B', 'm()', c.signal)
-    expect(r).toMatchObject({ ok: false, failure: { type: 'aborted' } })
-  })
-
   it('本文は JSON で送る', async () => {
     respond(200, '{"outcome":"RETURNED"}')
     await invoke({ className: 'a.B', method: 'm()', script: '1' })

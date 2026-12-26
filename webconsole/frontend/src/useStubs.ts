@@ -19,6 +19,7 @@ import type { RefObject } from 'react'
 import * as api from './api'
 import { sameJson } from './sameJson'
 import type { Failure, StubInfo } from './types'
+import { useLatest } from './useLatest'
 import { useVisible } from './useVisible'
 
 /** スタブ一覧を自動で取り直す間隔(ミリ秒)。前の応答が終わってから数える。 */
@@ -36,8 +37,8 @@ export function useStubs(busyRef: RefObject<boolean>, onChange: () => void) {
   const [loaded, setLoaded] = useState(false)
   const [failure, setFailure] = useState<Failure | null>(null)
   const stubsRef = useRef<StubInfo[]>([])
-  const manualCtl = useRef<AbortController | null>(null)
-  const autoCtl = useRef<AbortController | null>(null)
+  const manualReq = useLatest()
+  const autoReq = useLatest()
   // 直前に取得した直後は、すぐには取り直さない(最初の取得や、手動の取得と二重に要求しないため)。
   const fresh = useRef(true)
   const onChangeRef = useRef(onChange)
@@ -58,47 +59,32 @@ export function useStubs(busyRef: RefObject<boolean>, onChange: () => void) {
 
   /** 手動の取得。自動の取得は捨てる。成功すれば、401 で止まっていた自動の取得も再開する。 */
   const reload = useCallback(async () => {
-    manualCtl.current?.abort()
-    autoCtl.current?.abort()
-    autoCtl.current = null
-    const c = new AbortController()
-    manualCtl.current = c
-    const r = await api.fetchStubs(c.signal)
-    if (c.signal.aborted) return
-    manualCtl.current = null
+    autoReq.cancel()
+    const r = await manualReq.run(api.fetchStubs)
+    if (!r) return
     if (r.ok) {
       show(r.data)
       fresh.current = true
-    } else if (r.failure.type !== 'aborted') {
+    } else {
       fail(r.failure)
       setLoaded(true)
     }
-  }, [show, fail])
+  }, [manualReq, autoReq, show, fail])
 
   /** 自動の取得。失敗しても前の一覧を残し、「読込み中…」に戻さない。 */
   const autoRefresh = useCallback(async () => {
-    if (busyRef.current || manualCtl.current || autoCtl.current) return
-    const c = new AbortController()
-    autoCtl.current = c
-    const r = await api.fetchStubs(c.signal)
-    if (c.signal.aborted) return
-    autoCtl.current = null
+    if (busyRef.current || manualReq.running || autoReq.running) return
+    const r = await autoReq.run(api.fetchStubs)
+    if (!r) return
     if (r.ok) show(r.data)
-    else if (r.failure.type !== 'aborted') fail(r.failure)
-  }, [busyRef, show, fail])
+    else fail(r.failure)
+  }, [busyRef, manualReq, autoReq, show, fail])
 
   /** 進行中の自動の取得を捨てる。操作より前に出した取得の応答で、操作の結果を上書きしない。 */
-  const dropAuto = useCallback(() => {
-    autoCtl.current?.abort()
-    autoCtl.current = null
-  }, [])
+  const dropAuto = useCallback(() => autoReq.cancel(), [autoReq])
 
   useEffect(() => {
     void reload()
-    return () => {
-      manualCtl.current?.abort()
-      autoCtl.current?.abort()
-    }
   }, [reload])
 
   // 隠れたら、戻ったときはすぐ取り直す。
@@ -123,7 +109,7 @@ export function useStubs(busyRef: RefObject<boolean>, onChange: () => void) {
     }
     // フォーカスを得たらすぐ取り直し、間隔を数え直す。取得の最中なら、その応答を待つ。
     const onFocus = () => {
-      if (!autoCtl.current) void tick()
+      if (!autoReq.running) void tick()
     }
     window.addEventListener('focus', onFocus)
     if (fresh.current) timer = setTimeout(() => void tick(), STUBS_REFRESH_MS)
@@ -134,7 +120,7 @@ export function useStubs(busyRef: RefObject<boolean>, onChange: () => void) {
       window.removeEventListener('focus', onFocus)
       dropAuto()
     }
-  }, [autoOn, autoRefresh, dropAuto])
+  }, [autoOn, autoReq, autoRefresh, dropAuto])
 
   return { stubs, loaded, failure, reload, dropAuto }
 }

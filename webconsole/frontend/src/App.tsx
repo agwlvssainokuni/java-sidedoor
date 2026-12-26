@@ -36,8 +36,9 @@ import type { HistoryEntry } from './history'
 import { reveal } from './reveal'
 import { buildScriptFile, downloadText, scriptFileName } from './scriptFile'
 import { toShortMethod } from './targets'
-import type { Failure, StubInfo } from './types'
+import type { ApiResult, Failure, StubInfo } from './types'
 import { sameJson } from './sameJson'
+import { useLatest } from './useLatest'
 import { useStubs } from './useStubs'
 import { useTarget } from './useTarget'
 
@@ -142,10 +143,10 @@ export function App() {
 
   const resultEl = useRef<HTMLDivElement>(null)
   const running = result.kind === 'running'
-  const runningRef = useRef(false)
-  const invokeCtl = useRef<AbortController | null>(null)
-  // quiet は、一覧の中身が変わったときの取り直し(「確認中…」には戻さない)。
-  const lookupRef = useRef<{ key: string; ctl: AbortController; quiet: boolean } | null>(null)
+  const invokeReq = useLatest()
+  const lookupReq = useLatest()
+  // 確認している対象。quiet は、一覧の中身が変わったときの取り直し(「確認中…」には戻さない)。
+  const looking = useRef({ key: '', quiet: false })
   const stubBusyRef = useRef(false)
   // 操作の最中で見送った取り直しがある。操作が終わってから行う。
   const recheckRef = useRef(false)
@@ -168,7 +169,6 @@ export function App() {
     const { committed: cn, method: m } = targetRef.current
     if (cn && m) void lookup(cn, m, true)
   }
-  useEffect(() => () => invokeCtl.current?.abort(), [])
 
   // 別のタブでの履歴の変更を取り込む。
   useEffect(() => {
@@ -183,21 +183,17 @@ export function App() {
   const lookup = useCallback(async (className: string, m: string, quiet = false) => {
     const key = keyOf(className, m)
     // 手動の確認の最中は、その応答に任せる(取り直しで「確認中…」のまま残さない)。
-    const running = lookupRef.current
-    if (quiet && running && !running.quiet && !running.ctl.signal.aborted) return
-    lookupRef.current?.ctl.abort()
-    const ctl = new AbortController()
-    lookupRef.current = { key, ctl, quiet }
+    if (quiet && lookupReq.running && !looking.current.quiet) return
+    looking.current = { key, quiet }
     // 同じ対象の取り直しでは、確かめた内容を引き継ぐ。
     const seen = () => (regRef.current?.key === key ? regRef.current.seen : undefined)
     if (!quiet) setReg({ key, status: { state: 'checking' }, seen: seen() })
-    const r = await api.fetchStub(className, m, ctl.signal)
-    if (ctl.signal.aborted) return // 古い応答は捨てる
-    lookupRef.current = null
+    const r = await lookupReq.run((signal) => api.fetchStub(className, m, signal))
+    if (!r) return
     let status: Registered
     if (r.ok) status = { state: 'found', stub: r.data }
     else if (r.failure.type === 'http' && r.failure.error.code === 'STUB_NOT_FOUND') status = { state: 'none' }
-    else if (r.failure.type === 'aborted' || quiet) return // 取り直しの失敗では、前の状況を残す
+    else if (quiet) return // 取り直しの失敗では、前の状況を残す
     else status = { state: 'error', failure: r.failure }
     if (quiet) {
       const prev = regRef.current
@@ -207,21 +203,15 @@ export function App() {
     }
     const before = seen()
     setReg({ key, status, seen: before === undefined ? scriptOf(status) : before })
-  }, [])
+  }, [lookupReq])
 
   useEffect(() => {
-    if (!committed || !method) {
-      lookupRef.current?.ctl.abort()
-      lookupRef.current = null
-      return
-    }
-    void lookup(committed, method)
-    return () => lookupRef.current?.ctl.abort()
+    if (committed && method) void lookup(committed, method)
   }, [committed, method, lookup])
 
   // 登録・解除の応答が確認の応答より先に届いても、あとから古い確認の結果で上書きしない。
   const invalidateLookup = (key?: string) => {
-    if (!key || lookupRef.current?.key === key) lookupRef.current?.ctl.abort()
+    if (!key || looking.current.key === key) lookupReq.cancel()
   }
   /** 現在の対象についてのときだけ登録状況を反映する。 */
   const setRegFor = (key: string, status: Registered) => {
@@ -238,34 +228,22 @@ export function App() {
 
   // ---- 呼出し ----
   const doInvoke = useCallback(async () => {
-    if (!ready || runningRef.current) return
-    runningRef.current = true
-    const c = new AbortController()
-    invokeCtl.current = c
+    if (!ready || invokeReq.running) return
     setResult({ kind: 'running' })
     const script = argText.current
     const entry: HistoryEntry = { className: committed, method, beanName, script, at: Date.now() }
     setHistory((h) => addHistory(h, entry))
-    const r = await api.invoke(
-      {
-        className: committed,
-        method,
-        beanName: beanName || undefined,
-        script: script.trim() ? script : undefined,
-      },
-      c.signal,
-    )
-    runningRef.current = false
-    if (c.signal.aborted) return
+    const body = { className: committed, method, beanName: beanName || undefined, script: script.trim() ? script : undefined }
+    const r = await invokeReq.run((signal) => api.invoke(body, signal))
+    if (!r) return
     if (r.ok) {
       setResult({ kind: 'done', response: r.data })
       if (r.data.outcome === 'THREW') setHistory((h) => markFailure(h, entry, 'THREW'))
-    } else if (r.failure.type === 'aborted') setResult({ kind: 'idle' })
-    else {
+    } else {
       setResult({ kind: 'failed', failure: r.failure })
       setHistory((h) => markFailure(h, entry, 'ERROR'))
     }
-  }, [ready, committed, method, beanName])
+  }, [ready, committed, method, beanName, invokeReq])
 
   // 結果が出たら、見える位置へ寄せる。結果が替わったときだけ動く。待つ間に別のタブへ移っていたら動かさない。
   useEffect(() => {
@@ -282,93 +260,82 @@ export function App() {
   }
 
   // ---- スタブの登録・解除 ----
-  // 同時に1つだけ。完了時の反映は、操作した対象(key)についてだけ行う。
-  async function withStubBusy(setMsg: (m: OpMessage) => void, text: string, op: () => Promise<void>) {
+  const tabMsg = (key: string) => (msg: OpMessage) => setStubMsg({ key, msg })
+
+  /**
+   * スタブを変える操作。同時に1つだけ。成功したら一覧を取り直し、失敗したら登録状況を確かめ直す。
+   *
+   * @param stub 変えるスタブ。全解除なら null
+   * @param done 成功を、操作した対象についてだけ画面に反映し、示す文言を返す
+   */
+  async function changeStub<T>(
+    setMsg: (m: OpMessage) => void,
+    text: string,
+    stub: { className: string; method: string } | null,
+    send: () => Promise<ApiResult<T>>,
+    done: (data: T) => string,
+  ) {
     if (stubBusyRef.current) return
     stubBusyRef.current = true
     setStubBusy(true)
     // 操作より前に出した取得の応答で、操作の結果を上書きしない。
     dropAuto()
-    if (lookupRef.current?.quiet) {
-      lookupRef.current.ctl.abort()
+    if (lookupReq.running && looking.current.quiet) {
+      lookupReq.cancel()
       recheckRef.current = true
     }
+    invalidateLookup(stub ? keyOf(stub.className, stub.method) : undefined)
     setMsg({ kind: 'busy', text })
     try {
-      await op()
+      const r = await send()
+      if (r.ok) {
+        setMsg({ kind: 'ok', text: done(r.data) })
+        void reloadStubs()
+      } else {
+        setMsg({ kind: 'failed', failure: r.failure })
+        const target = stub ?? { className: committed, method }
+        relookup(target.className, target.method)
+      }
     } finally {
       stubBusyRef.current = false
       setStubBusy(false)
       if (recheckRef.current) recheck()
     }
   }
-  const tabMsg = (key: string) => (msg: OpMessage) => setStubMsg({ key, msg })
 
   const doRegister = () => {
     if (!ready) return
-    const [cn, m, script, key] = [committed, method, stubText.current, targetKey!]
-    return withStubBusy(tabMsg(key), '登録中…', async () => {
-      invalidateLookup(key)
-      const r = await api.putStub(cn, m, script)
-      if (r.ok) {
-        setRegFor(key, { state: 'found', stub: r.data })
-        tabMsg(key)({ kind: 'ok', text: '登録しました。' })
-        void reloadStubs()
-      } else {
-        tabMsg(key)({ kind: 'failed', failure: r.failure })
-        relookup(cn, m)
-      }
+    const key = targetKey!
+    return changeStub(tabMsg(key), '登録中…', { className: committed, method }, () => api.putStub(committed, method, stubText.current), (stub) => {
+      setRegFor(key, { state: 'found', stub })
+      return '登録しました。'
     })
   }
 
   const doUnregister = () => {
     if (!ready) return
-    const [cn, m, key] = [committed, method, targetKey!]
-    return withStubBusy(tabMsg(key), '解除中…', async () => {
-      invalidateLookup(key)
-      const r = await api.deleteStub(cn, m)
-      if (r.ok) {
-        setRegFor(key, { state: 'none' })
-        tabMsg(key)({ kind: 'ok', text: r.data.removed > 0 ? '解除しました。' : '登録されていませんでした。' })
-        void reloadStubs()
-      } else {
-        tabMsg(key)({ kind: 'failed', failure: r.failure })
-        relookup(cn, m)
-      }
+    const key = targetKey!
+    return changeStub(tabMsg(key), '解除中…', { className: committed, method }, () => api.deleteStub(committed, method), ({ removed }) => {
+      setRegFor(key, { state: 'none' })
+      return removed > 0 ? '解除しました。' : '登録されていませんでした。'
     })
   }
 
   const removeFromList = (s: StubInfo) => {
     const key = keyOf(s.className, s.method)
-    return withStubBusy(setListMsg, '解除中…', async () => {
-      invalidateLookup(key)
-      const r = await api.deleteStub(s.className, s.method)
-      if (r.ok) {
-        setListMsg({ kind: 'ok', text: `${toShortMethod(s.method)} を解除しました。` })
-        setRegFor(key, { state: 'none' })
-        // その対象についてタブに残る「登録しました。」などは、もう事実と違う。
-        setStubMsg((p) => (p.key === key ? { key: '', msg: NO_MSG } : p))
-        void reloadStubs()
-      } else {
-        setListMsg({ kind: 'failed', failure: r.failure })
-        relookup(s.className, s.method)
-      }
+    return changeStub(setListMsg, '解除中…', s, () => api.deleteStub(s.className, s.method), () => {
+      setRegFor(key, { state: 'none' })
+      // その対象についてタブに残る「登録しました。」などは、もう事実と違う。
+      setStubMsg((p) => (p.key === key ? { key: '', msg: NO_MSG } : p))
+      return `${toShortMethod(s.method)} を解除しました。`
     })
   }
 
   const clearAll = () =>
-    withStubBusy(setListMsg, '全解除中…', async () => {
-      invalidateLookup()
-      const r = await api.deleteAllStubs()
-      if (r.ok) {
-        setListMsg({ kind: 'ok', text: `${r.data.removed} 件のスタブを解除しました。` })
-        if (targetKeyRef.current) setRegFor(targetKeyRef.current, { state: 'none' })
-        setStubMsg({ key: '', msg: NO_MSG })
-        void reloadStubs()
-      } else {
-        setListMsg({ kind: 'failed', failure: r.failure })
-        relookup(committed, method)
-      }
+    changeStub(setListMsg, '全解除中…', null, api.deleteAllStubs, ({ removed }) => {
+      if (targetKeyRef.current) setRegFor(targetKeyRef.current, { state: 'none' })
+      setStubMsg({ key: '', msg: NO_MSG })
+      return `${removed} 件のスタブを解除しました。`
     })
 
   // ---- 選択の反映 ----
