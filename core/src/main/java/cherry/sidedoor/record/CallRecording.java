@@ -48,6 +48,9 @@ public final class CallRecording {
     /** この呼出しの中で、トランザクションが始まったか。 */
     private boolean transactionInside;
 
+    /** 始めたか、中で始まったトランザクションに、読み取り専用でないものがあるか。 */
+    private boolean updatable;
+
     /** 中で始まったトランザクションが終わるのを待っているか。 */
     private boolean awaitsCompletion;
 
@@ -70,7 +73,8 @@ public final class CallRecording {
 
     CallRecording(RequestRecording recording, @Nullable CallRecording parent, CallTarget target,
             List<String> arguments, List<ValueSnapshot> argumentValues, boolean returnsVoid,
-            @Nullable String transaction, boolean startsTransaction, boolean transactionActive, boolean stubbed) {
+            @Nullable String transaction, boolean startsTransaction, boolean transactionActive, boolean readOnly,
+            boolean stubbed) {
         this.recording = recording;
         this.parent = parent;
         this.depth = parent == null ? 0 : parent.depth + 1;
@@ -81,16 +85,18 @@ public final class CallRecording {
         this.transaction = transaction;
         this.startsTransaction = startsTransaction;
         this.transactionActive = transactionActive;
+        this.updatable = startsTransaction && !readOnly;
         this.stubbed = stubbed;
         this.replaced = stubbed;
     }
 
     /** 直に内側の呼出しが、トランザクションの中で始まった。その呼出しが始めたものを除く。 */
-    void enteredInTransaction() {
+    void enteredInTransaction(boolean readOnly) {
         if (transactionActive) {
             return;
         }
         transactionInside = true;
+        updatable |= !readOnly;
         if (awaitsCompletion) {
             return;
         }
@@ -165,6 +171,6 @@ public final class CallRecording {
 
     CallRecord toRecord(int index) {
         return new CallRecord(index, depth, finishOrder, target, arguments, argumentValues, result, snapshot,
-                exception, transaction, startsTransaction, transactionInside, stubbed, replaced, rolledBack);
+                exception, transaction, startsTransaction, transactionInside, updatable, stubbed, replaced, rolledBack);
     }
 }

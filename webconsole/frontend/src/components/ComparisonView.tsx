@@ -39,7 +39,7 @@ function PrepareButton({ diff, onPrepare }: { diff: Difference; onPrepare: Props
 }
 
 /** 基準と同じ結果にそろえれば解決しうる違い。呼び出したメソッド自体が違う CALL と、知らない種類は含めない。 */
-const ALIGNABLE = new Set(['EXCEPTION', 'PRESENCE', 'VALUE'])
+const ALIGNABLE = new Set(['EXCEPTION', 'PRESENCE', 'TYPE', 'VALUE'])
 
 function DiffBody({
   diff,
@@ -156,7 +156,7 @@ export function ComparisonView({ comparison, script, onPrepare, onPrepareRollbac
       {rollbackPoints.length > 0 && (
         <section className="rollback" aria-label="更新を取り消す場所">
           <h3>更新を取り消す場所</h3>
-          <p className="hint">基準の中でトランザクションを始めたメソッドです。ここに更新だけを取り消すスタブを登録すると、同じリクエストを繰り返せます。決済やメールの送信のような、データベースの外への作用は取り消せないので、別に差し替えてください。</p>
+          <p className="hint">基準の中でトランザクションを始めたメソッドです。ここに更新だけを取り消すスタブを登録すると、同じリクエストを繰り返せます。決済やメールの送信のような、データベースの外への作用は取り消せないので、別に差し替えてください。{rollbackPoints.length > 1 && '候補の呼出しを囲むものを、先に並べています。'}</p>
           <ul className="plain">
             {rollbackPoints.map((p) => (
               <li key={`${p.className}#${p.method}`}>

@@ -132,11 +132,12 @@ public final class RequestRecording {
         List<ValueSnapshot> values = Stream.of(arguments)
                 .map(argument -> argumentValues.take(reader -> reader.readArgument(argument))).toList();
         boolean transactionActive = CurrentTransaction.isActive();
+        boolean readOnly = CurrentTransaction.isReadOnly();
         if (transactionActive && !startsTransaction && innermost != null) {
-            innermost.enteredInTransaction();
+            innermost.enteredInTransaction(readOnly);
         }
         CallRecording call = new CallRecording(this, innermost, target, texts, values, returnsVoid, transaction,
-                startsTransaction, transactionActive, stubbed);
+                startsTransaction, transactionActive, readOnly, stubbed);
         calls.add(call);
         innermost = call;
         return call;

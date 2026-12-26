@@ -44,7 +44,7 @@ class RecordViewsTest {
     /** 外側の呼出しでは、スタブが動いている。 */
     private static CallRecord call(int index, boolean rolledBack) {
         return new CallRecord(index, index, 1 - index, new CallTarget("a.B", "c" + index + "()"), List.of(), List.of(),
-                null, null, null, "a.B.c0", index == 0, false, index == 0, false, rolledBack);
+                null, null, null, "a.B.c0", index == 0, false, index == 0, index == 0, false, rolledBack);
     }
 
     private static RequestRecord record(boolean... rolledBack) {
@@ -83,7 +83,7 @@ class RecordViewsTest {
     @Test
     void トランザクションが中で始まった呼出しと取消しの場所にtransactionInsideを付ける() {
         CallRecord call = new CallRecord(0, 0, 0, new CallTarget("a.B", "c()"), List.of(), List.of(), null, null, null,
-                null, false, true, false, false, false);
+                null, false, true, true, false, false, false);
         assertThat(json.format(CallView.of(call))).isEqualTo("{\"index\":0,\"depth\":0,\"className\":\"a.B\","
                 + "\"method\":\"c()\",\"arguments\":[],\"outcome\":\"RETURNED\",\"transactionInside\":true}");
         RequestRecord record = new RequestRecord(1, OffsetDateTime.parse("2026-01-02T03:04:05.678+09:00"), "POST /", 200,

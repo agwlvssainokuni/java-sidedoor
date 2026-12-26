@@ -834,6 +834,31 @@ describe('記録のタブ: 比較の結果', () => {
     }
   })
 
+  it('取り消す場所が2つ以上あれば、並び順を説明する', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+    const ORDER = '候補の呼出しを囲むものを、先に並べています。'
+    await compare(user)
+    expect(inRec().getByRole('region', { name: '更新を取り消す場所' })).not.toHaveTextContent(ORDER)
+    comparison = () => json(200, { ...COMPARISON, rollbackPoints: [...COMPARISON.rollbackPoints, { className: REPO, method: FIND }] })
+    await compare(user)
+    await waitFor(() => expect(inRec().getByRole('region', { name: '更新を取り消す場所' })).toHaveTextContent(ORDER))
+  })
+
+  it('戻り値の型の違いでも、基準と同じ結果のスタブを用意できる', async () => {
+    comparison = () => json(200, { ...COMPARISON, differences: [{ ...diffPresence, kind: 'TYPE' }] })
+    const user = userEvent.setup()
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+    await compare(user)
+    const candidate = inRec().getByRole('region', { name: 'スタブの候補' })
+    expect(candidate).toHaveTextContent('戻り値の型が違う')
+    expect(within(candidate).getByRole('button', { name: /^基準と同じ結果のスタブを用意/ })).toBeInTheDocument()
+  })
+
   it('違いがなければ、その旨を示す', async () => {
     comparison = () => json(200, { base: 12, target: 13, differences: [], rollbackPoints: [] })
     const user = userEvent.setup()

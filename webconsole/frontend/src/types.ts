@@ -144,7 +144,7 @@ export interface RecordDetail extends RecordSummary {
 /** 比較の結果の片側。calls の要素と同じ形だが、一部の項目は略されることがある。 */
 export type DifferenceSide = Partial<RecordCall> & { index: number; className: string }
 
-export type DifferenceKind = 'EXCEPTION' | 'PRESENCE' | 'VALUE' | 'CALL'
+export type DifferenceKind = 'EXCEPTION' | 'PRESENCE' | 'TYPE' | 'VALUE' | 'CALL'
 
 export interface Difference {
   kind: DifferenceKind | string

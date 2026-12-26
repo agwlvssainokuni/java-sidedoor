@@ -432,6 +432,15 @@ class CallRecordingTest {
         }
 
         @Test
+        void 読み取り専用のトランザクションは取り消す場所にしない() {
+            JsonNode comparison = compareTwice("/api/customers/bob/import/checked", null);
+            assertRollbackPoint(comparison, CustomerImportService.class, "importCustomer(java.lang.String)");
+            assertThat(calls(records(2).getLast())).filteredOn(call -> call.has("transactionInside"))
+                    .extracting(call -> call.get("method").stringValue())
+                    .containsExactly("canImport(java.lang.String)", "importCustomer(java.lang.String)");
+        }
+
+        @Test
         void アプリ自身がTransactionTemplateで取消しにした成功にも印を付ける() {
             assertThat(rolledBack(recorded("/api/customers/bob/import/trial", 200)))
                     .containsExactly("CustomerImportService.tryImportCustomer");

@@ -55,6 +55,11 @@ public class CustomerService {
         return customerJdbc.insert(name, LocalDate.now(ZoneId.systemDefault()));
     }
 
+    @Transactional(readOnly = true)
+    public boolean exists(String name) {
+        return customers.findByName(name).isPresent();
+    }
+
     /** 顧客を登録できるかを試す。更新は、自分で取り消す。 */
     public Registration tryRegister(String name) {
         Registration registration = register(name);

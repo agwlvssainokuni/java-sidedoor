@@ -44,6 +44,11 @@ final class CurrentTransaction {
         return AVAILABLE && TransactionSynchronizationManager.isActualTransactionActive();
     }
 
+    /** 動いているトランザクションが、読み取り専用か。 */
+    static boolean isReadOnly() {
+        return AVAILABLE && TransactionSynchronizationManager.isCurrentTransactionReadOnly();
+    }
+
     /**
      * 動いているトランザクションが終わったときに知らせる。{@link #isActive} が true のときだけ使う。
      *
