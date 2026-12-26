@@ -86,7 +86,6 @@ export type Failure =
   | { type: 'unauthorized'; status: 401; error?: ApiError }
   | { type: 'not-json'; status: number; snippet: string }
   | { type: 'network'; message: string }
-  | { type: 'aborted' }
 
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; failure: Failure }
 

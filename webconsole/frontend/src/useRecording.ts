@@ -20,6 +20,7 @@ import type { OpMessage } from './components/OpStatus'
 import { AUTO_REFRESH_MS, recordsReset, selectPair, suggestPair } from './recording'
 import type { PairIds } from './recording'
 import { sameJson } from './sameJson'
+import { useLatest } from './useLatest'
 import { useVisible } from './useVisible'
 import type { CallRef, Comparison, Failure, RecordDetail, RecordingState, RecordScript, RecordSummary } from './types'
 
@@ -70,13 +71,13 @@ export function useRecording(active: boolean) {
 
   const started = useRef(false)
   const busyRef = useRef(false)
-  const statusCtl = useRef<AbortController | null>(null)
-  const listCtl = useRef<AbortController | null>(null)
-  const compareCtl = useRef<AbortController | null>(null)
-  const detailCtl = useRef<AbortController | null>(null)
-  const scriptCtl = useRef<AbortController | null>(null)
-  // 自動の取り直しの要求。手動の一覧の要求(listCtl)とは別に持ち、手動の要求を中断しない。
-  const autoCtl = useRef<AbortController | null>(null)
+  const statusReq = useLatest()
+  const listReq = useLatest()
+  const compareReq = useLatest()
+  const detailReq = useLatest()
+  const scriptReq = useLatest()
+  // 自動の取り直しの要求。手動の一覧の要求(listReq)とは別に持ち、手動の要求を中断しない。
+  const autoReq = useLatest()
   // 最初にタブを開いたときの読込みの直後は、すぐには取り直さない(二重に要求しないため)。
   const justLoaded = useRef(false)
   // 最後に反映した一覧。次の一覧と比べて、記録が入れ替わったことに気付くために持つ。
@@ -89,20 +90,19 @@ export function useRecording(active: boolean) {
 
   /** 待っているスクリプトの作成と、前の失敗の表示を捨てる。key は位置なので、中身が替わると別のボタンを指してしまう。 */
   const resetScript = useCallback(() => {
-    scriptCtl.current?.abort()
-    scriptCtl.current = null
+    scriptReq.cancel()
     setScript({ kind: 'idle' })
-  }, [])
+  }, [scriptReq])
 
   /** 前の記録についての選択・比較・内容・スクリプトの作成を、待っているものも含めて捨てる。 */
   const dropRecords = useCallback(() => {
-    compareCtl.current?.abort()
-    detailCtl.current?.abort()
+    compareReq.cancel()
+    detailReq.cancel()
     resetScript()
     setManual(NO_PICK)
     setComparison({ kind: 'idle' })
     setDetail({ kind: 'idle' })
-  }, [resetScript])
+  }, [compareReq, detailReq, resetScript])
 
   /** 一覧の取得結果を反映する。手動と自動の取得で共通。 */
   const reflectList = useCallback((data: RecordSummary[]) => {
@@ -126,27 +126,20 @@ export function useRecording(active: boolean) {
   }, [dropRecords])
 
   const reloadList = useCallback(async () => {
-    listCtl.current?.abort()
-    autoCtl.current?.abort() // 自動の取得が、あとから手動の取得の結果を上書きしない
-    const c = new AbortController()
-    listCtl.current = c
-    const r = await api.fetchRecords(c.signal)
-    if (c.signal.aborted) return
-    listCtl.current = null // 手動の要求が終わった(自動の取り直しは、進行中の間だけ飛ばす)
+    autoReq.cancel() // 自動の取得が、あとから手動の取得の結果を上書きしない
+    const r = await listReq.run(api.fetchRecords)
+    if (!r) return
     if (r.ok) reflectList(r.data)
-    else if (r.failure.type !== 'aborted') setListFailure(r.failure)
-  }, [reflectList])
+    else setListFailure(r.failure)
+  }, [autoReq, listReq, reflectList])
 
   const loadStatus = useCallback(async () => {
-    statusCtl.current?.abort()
-    const c = new AbortController()
-    statusCtl.current = c
     setStatus({ kind: 'loading' })
-    const r = await api.fetchRecording(c.signal)
-    if (c.signal.aborted) return
+    const r = await statusReq.run(api.fetchRecording)
+    if (!r) return
     if (r.ok) setStatus({ kind: 'ready', ...r.data })
-    else if (r.failure.type !== 'aborted') setStatus({ kind: 'failed', failure: r.failure })
-  }, [])
+    else setStatus({ kind: 'failed', failure: r.failure })
+  }, [statusReq])
 
   // 初めて開いたときだけ読み込む。開発時の二重実行でも、後始末のあとにもう一度読み込む。
   useEffect(() => {
@@ -163,42 +156,28 @@ export function useRecording(active: boolean) {
     if (!active) resetScript()
   }, [active, resetScript])
 
-  useEffect(
-    () => () => {
-      scriptCtl.current?.abort()
-      started.current = false
-      statusCtl.current?.abort()
-      listCtl.current?.abort()
-      compareCtl.current?.abort()
-      detailCtl.current?.abort()
-      autoCtl.current?.abort()
-    },
-    [],
-  )
+  useEffect(() => () => { started.current = false }, [])
 
   /**
    * 状態と一覧を取り直す。結果の文言・選択・比較・開いた内容・スクリプトの作成には触れず、
    * 失敗しても「読込み中…」に戻さない。進行中の手動の取得や、記録の操作の間は飛ばす。
    */
   const autoRefresh = useCallback(async () => {
-    if (busyRef.current || (listCtl.current && !listCtl.current.signal.aborted)) return
-    autoCtl.current?.abort()
-    const c = new AbortController()
-    autoCtl.current = c
-    const [st, ls] = await Promise.all([api.fetchRecording(c.signal), api.fetchRecords(c.signal)])
-    if (c.signal.aborted) return
-    autoCtl.current = null
+    if (busyRef.current || listReq.running) return
+    const r = await autoReq.run((signal) => Promise.all([api.fetchRecording(signal), api.fetchRecords(signal)]))
+    if (!r) return
+    const [st, ls] = r
     // 状態の取得の失敗は無視する(一覧の失敗を示す)。
     if (st.ok) {
       const next: RecordingStatus = { kind: 'ready', ...st.data }
       setStatus((p) => (sameJson(p, next) ? p : next))
     }
     if (ls.ok) reflectList(ls.data)
-    else if (ls.failure.type !== 'aborted') {
+    else {
       const f = ls.failure
       setListFailure((p) => (p !== null && sameJson(p, f) ? p : f))
     }
-  }, [reflectList])
+  }, [autoReq, listReq, reflectList])
 
   const polling = status.kind === 'ready' && status.enabled
   const autoOn = active && polling && visible && auto
@@ -223,10 +202,9 @@ export function useRecording(active: boolean) {
     return () => {
       stopped = true
       clearTimeout(timer)
-      autoCtl.current?.abort()
-      autoCtl.current = null
+      autoReq.cancel()
     }
-  }, [autoOn, autoRefresh])
+  }, [autoOn, autoReq, autoRefresh])
 
   /** 状態の取得が失敗したときの取り直し。 */
   const retry = useCallback(() => {
@@ -239,7 +217,7 @@ export function useRecording(active: boolean) {
     if (busyRef.current) return
     busyRef.current = true
     setBusy(true)
-    autoCtl.current?.abort() // 操作より前に出した取得の応答で、操作の結果を上書きしない
+    autoReq.cancel() // 操作より前に出した取得の応答で、操作の結果を上書きしない
     setMsg({ kind: 'busy', text })
     try {
       await op()
@@ -251,7 +229,6 @@ export function useRecording(active: boolean) {
 
   const setEnabled = (enabled: boolean) =>
     exclusive(enabled ? '記録を始めています…' : '記録を止めています…', async () => {
-      statusCtl.current?.abort() // 取得中の古い状態で、操作の結果を上書きしない
       const r = await api.putRecording(enabled)
       if (r.ok) {
         setStatus({ kind: 'ready', ...r.data })
@@ -266,7 +243,7 @@ export function useRecording(active: boolean) {
     exclusive('記録を消去しています…', async () => {
       const r = await api.deleteRecords()
       if (r.ok) {
-        listCtl.current?.abort()
+        listReq.cancel()
         dropRecords()
         latest.current = []
         setRecords([])
@@ -286,7 +263,7 @@ export function useRecording(active: boolean) {
 
   // 選択が変わったら、比較中の要求は捨てる(終わった結果は、どの2件のものか示して残す)。
   const dropRunningComparison = () => {
-    compareCtl.current?.abort()
+    compareReq.cancel()
     setComparison((s) => (s.kind === 'running' ? { kind: 'idle' } : s))
   }
   // 手で選んだほうだけを固定する。もう片方は、一覧が更新されれば同じリクエストの中で替わる。
@@ -307,55 +284,47 @@ export function useRecording(active: boolean) {
 
   const compare = async () => {
     if (!canCompare || comparison.kind === 'running') return
-    compareCtl.current?.abort()
     resetScript()
-    const c = new AbortController()
-    compareCtl.current = c
     setComparison({ kind: 'running' })
-    const r = await api.fetchComparison(baseId, targetId, c.signal)
-    if (c.signal.aborted) return
+    const r = await compareReq.run((signal) => api.fetchComparison(baseId, targetId, signal))
+    if (!r) return
     if (r.ok) setComparison({ kind: 'done', comparison: r.data })
-    else if (r.failure.type === 'aborted') setComparison({ kind: 'idle' })
     else setComparison({ kind: 'failed', failure: r.failure })
   }
 
   /** 内容を開く。開いている記録をもう一度選べば閉じる。 */
   const toggleDetail = async (id: number) => {
-    detailCtl.current?.abort()
+    detailReq.cancel()
     resetScript()
     if (detail.kind !== 'idle' && openId(detail) === id) {
       setDetail({ kind: 'idle' })
       return
     }
-    const c = new AbortController()
-    detailCtl.current = c
     setDetail({ kind: 'loading', id })
-    const r = await api.fetchRecord(id, c.signal)
-    if (c.signal.aborted) return
+    const r = await detailReq.run((signal) => api.fetchRecord(id, signal))
+    if (!r) return
     if (r.ok) setDetail({ kind: 'done', detail: r.data })
-    else if (r.failure.type === 'aborted') setDetail({ kind: 'idle' })
     else setDetail({ kind: 'failed', id, failure: r.failure })
   }
 
   /** 記録した呼出しと同じ結果になるスクリプトを作る。成功したら onDone に渡す。同時には1つだけ。 */
   const makeScript = async (key: string, id: number, call: number, target: CallRef | undefined, onDone: (s: RecordScript) => void) => {
-    if (scriptCtl.current) return
-    const c = new AbortController()
-    scriptCtl.current = c
+    if (scriptReq.running) return
     setScript({ kind: 'loading', key })
     // 一覧を自動で取り直していない間は、入れ替わりに気付けないので、ここで確かめる。替わっていなければ、一覧は動かさない。
-    const [r, ls] = await Promise.all([
-      api.fetchRecordScript(id, call, c.signal, target),
-      autoOn ? undefined : api.fetchRecords(c.signal),
-    ])
-    if (!c.signal.aborted && ls?.ok && recordsReset(latest.current, ls.data)) reflectList(ls.data)
-    if (c.signal.aborted) return
-    scriptCtl.current = null
+    const response = await scriptReq.run((signal) =>
+      Promise.all([api.fetchRecordScript(id, call, signal, target), autoOn ? undefined : api.fetchRecords(signal)]),
+    )
+    if (!response) return
+    const [r, ls] = response
+    if (ls?.ok && recordsReset(latest.current, ls.data)) {
+      reflectList(ls.data) // 作ったものは、別の記録のものかもしれないので捨てる
+      return
+    }
     if (r.ok) {
       setScript({ kind: 'idle' })
       onDone(r.data)
-    } else if (r.failure.type === 'aborted') setScript({ kind: 'idle' })
-    else setScript({ kind: 'failed', key, failure: r.failure })
+    } else setScript({ kind: 'failed', key, failure: r.failure })
   }
 
   return {

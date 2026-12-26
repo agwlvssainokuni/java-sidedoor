@@ -112,6 +112,21 @@ describe('スタブ一覧の自動更新', () => {
     expect(server.count('GET /stubs')).toBe(2)
   })
 
+  it('再読込みより前に出した自動の取得が遅れて届いても、古い一覧に戻さない', async () => {
+    await open()
+    server.ignoreAbort = true
+    const g = deferred()
+    server.gate['GET /stubs'] = g.p
+    await tick(5000) // この時点の応答は、登録される前のもの
+    server.stubs = [{ className: SS, method: A, script: '1' }]
+    fireEvent.click(within(list()).getByRole('button', { name: '再読込み' }))
+    await flush()
+    expect(within(list()).getByText('a()')).toBeInTheDocument()
+    g.release()
+    await flush()
+    expect(within(list()).getByText('a()')).toBeInTheDocument()
+  })
+
   it('前の応答が終わってから5秒を数え、要求をためない', async () => {
     await open()
     const g = deferred()
@@ -292,6 +307,21 @@ describe('スタブ一覧の自動更新: 選択中の対象の登録状況', ()
     fireEvent.click(within(panel()).getByRole('button', { name: '解除' }))
     await flush()
   }
+
+  it('対象を選んだときの確認を待つ間に一覧が変わっても、その確認に任せて、割り込まない', async () => {
+    server.stubs = [{ className: SS, method: A, script: '1' }]
+    await open()
+    const g = deferred()
+    server.gate['GET /stub a()'] = g.p
+    await pick(/^a\(\)/)
+    const n = server.count('GET /stub')
+    server.stubs = [{ className: SS, method: A, script: '9' }]
+    await tick(5000)
+    expect(server.count('GET /stub')).toBe(n)
+    g.release()
+    await flush()
+    expect(statuses()).not.toContain('確認中')
+  })
 
   it('一覧が変わったら登録状況を取り直す。「確認中…」に戻さず、前と違えば残る文言を消し、エディタは変えない', async () => {
     server.stubs = [{ className: SS, method: A, script: '1' }]

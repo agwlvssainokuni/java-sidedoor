@@ -68,9 +68,6 @@ async function request<T>(
     }
     text = await res.text()
   } catch (e) {
-    if (init.signal?.aborted || (e instanceof DOMException && e.name === 'AbortError')) {
-      return { ok: false, failure: { type: 'aborted' } }
-    }
     return {
       ok: false,
       failure: { type: 'network', message: e instanceof Error ? e.message : String(e) },

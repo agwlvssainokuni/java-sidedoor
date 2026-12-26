@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchBeans, fetchMethods } from './api'
 import type { BeanInfo, Failure, MethodInfo, Target } from './types'
+import { useLatest } from './useLatest'
 
 /** クラス欄の入力が止まってから、クラスの有無を確かめるまでの待ち(ミリ秒)。 */
 export const CLASS_CHECK_DELAY_MS = 400
@@ -50,14 +51,14 @@ export function useTarget() {
   const [checking, setChecking] = useState(false)
   const [notFound, setNotFound] = useState(false)
 
-  const controller = useRef<AbortController | null>(null)
+  const loadReq = useLatest()
   const loadedFor = useRef('')
   const failedRef = useRef(false)
   const committedRef = useRef('')
-  const checkCtl = useRef<AbortController | null>(null)
+  const checkReq = useLatest()
   const checkTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const allCtl = useRef<AbortController | null>(null)
-  const allState = useRef<'idle' | 'loading' | 'ok' | 'failed'>('idle')
+  const allReq = useLatest()
+  const allLoaded = useRef(false)
 
   /** 取得結果を表示に反映する。load と確認で共通。 */
   const reflect = useCallback((className: string, r: ClassResult) => {
@@ -67,11 +68,11 @@ export function useTarget() {
     // 失敗したクラスは「取得済み」としない。同じクラスでも取り直せるようにする。
     failedRef.current = r.failure !== null
     loadedFor.current = r.failure ? '' : className
-    setClassError(r.failure && r.failure.type !== 'aborted' ? r.failure : null)
+    setClassError(r.failure)
   }, [])
 
   const load = useCallback(async (className: string) => {
-    controller.current?.abort()
+    loadReq.cancel()
     loadedFor.current = ''
     failedRef.current = false
     setBeans([])
@@ -81,47 +82,38 @@ export function useTarget() {
       setLoading(false)
       return
     }
-    const c = new AbortController()
-    controller.current = c
     setLoading(true)
-    const r = await fetchClass(className, c.signal)
-    if (c.signal.aborted) return
-    reflect(className, r)
-  }, [reflect])
+    const r = await loadReq.run((signal) => fetchClass(className, signal))
+    if (r) reflect(className, r)
+  }, [loadReq, reflect])
 
   /** 待ちのタイマーと確認中の要求を取り消す(応答が後から届いても何も変えない)。 */
   const cancelCheck = useCallback(() => {
     clearTimeout(checkTimer.current)
-    checkCtl.current?.abort()
-    checkCtl.current = null
+    checkReq.cancel()
     setChecking(false)
     setNotFound(false)
-  }, [])
+  }, [checkReq])
 
   const check = useCallback(
     async (cls: string) => {
-      const c = new AbortController()
-      checkCtl.current = c
       setChecking(true)
-      const r = await fetchClass(cls, c.signal)
-      if (c.signal.aborted) return
-      checkCtl.current = null
+      const r = await checkReq.run((signal) => fetchClass(cls, signal))
+      if (!r) return
       setChecking(false)
-      if (r.failure?.type === 'aborted') return
       if (r.failure?.type === 'http' && r.failure.error.code === 'CLASS_NOT_FOUND') {
         setNotFound(true)
         return
       }
       // 取得済みの結果で確定する。古い load の応答に上書きさせない。
-      controller.current?.abort()
-      controller.current = null
+      loadReq.cancel()
       committedRef.current = cls
       setCommitted(cls)
       setBeanName('')
       setMethod('')
       reflect(cls, r)
     },
-    [reflect],
+    [loadReq, checkReq, reflect],
   )
 
   const setClassText = useCallback(
@@ -137,28 +129,18 @@ export function useTarget() {
 
   /** Bean 全件(クラス欄の補完用)。失敗していれば、次の機会に取り直す。 */
   const loadAllBeans = useCallback(async () => {
-    if (allState.current === 'loading' || allState.current === 'ok') return
-    allState.current = 'loading'
-    const c = new AbortController()
-    allCtl.current = c
-    const r = await fetchBeans(undefined, c.signal)
-    if (c.signal.aborted) return
+    if (allReq.running || allLoaded.current) return
+    const r = await allReq.run((signal) => fetchBeans(undefined, signal))
+    if (!r) return
     if (r.ok) {
-      allState.current = 'ok'
+      allLoaded.current = true
       setAllBeans(r.data)
       setAllBeansError(null)
-    } else {
-      allState.current = 'failed'
-      if (r.failure.type !== 'aborted') setAllBeansError(r.failure)
-    }
-  }, [])
+    } else setAllBeansError(r.failure)
+  }, [allReq])
 
   useEffect(() => {
     void loadAllBeans()
-    return () => {
-      allCtl.current?.abort()
-      allState.current = 'idle'
-    }
   }, [loadAllBeans])
 
   const commitClass = useCallback(
@@ -205,14 +187,7 @@ export function useTarget() {
     if (committedRef.current) void load(committedRef.current)
   }, [load, loadAllBeans, cancelCheck])
 
-  useEffect(
-    () => () => {
-      controller.current?.abort()
-      clearTimeout(checkTimer.current)
-      checkCtl.current?.abort()
-    },
-    [],
-  )
+  useEffect(() => () => clearTimeout(checkTimer.current), [])
 
   return {
     classText,

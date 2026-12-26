@@ -49,8 +49,6 @@ export function FailureView({ failure }: { failure: Failure }) {
     )
   }
   switch (failure.type) {
-    case 'aborted':
-      return null
     case 'network':
       return (
         <div className="notice error">
@@ -115,7 +113,5 @@ export function failureSummary(failure: Failure): string {
       return `JSON ではない応答です(HTTP ${failure.status})`
     case 'network':
       return `通信エラー: ${failure.message}`
-    case 'aborted':
-      return ''
   }
 }
