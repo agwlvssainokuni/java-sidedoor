@@ -180,7 +180,11 @@ class ShopScenarioTest {
     }
 
     private void putStub(String className, String method, String script) {
-        client.put().uri(STUB, className, method).contentType(MediaType.APPLICATION_JSON)
+        putStub(className, method, "", script);
+    }
+
+    private void putStub(String className, String method, String name, String script) {
+        client.put().uri(STUB + "&name={name}", className, method, name).contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("script", script)).retrieve().toBodilessEntity();
     }
 
@@ -348,9 +352,10 @@ class ShopScenarioTest {
     /** {@link #recordScript} のスタブを登録し、そのスクリプトを返す。 */
     private String register(JsonNode record, String name) {
         JsonNode script = recordScript(record, name);
-        String conditional = form(script, "CONDITIONAL").get("script").stringValue();
-        putStub(script.get("className").stringValue(), script.get("method").stringValue(), conditional);
-        return conditional;
+        JsonNode conditional = form(script, "CONDITIONAL");
+        putStub(script.get("className").stringValue(), script.get("method").stringValue(),
+                conditional.get("name").stringValue(), conditional.get("script").stringValue());
+        return conditional.get("script").stringValue();
     }
 
     @Test
@@ -368,7 +373,7 @@ class ShopScenarioTest {
                       && arg0?.customerId?.() === "C001"
                       && arg0?.productCode?.() === "%s"
                       && arg0?.quantity?.() === 1) return undefined
-                  return proceed()  // 記録にない引数では、元の処理を行う
+                  return proceed()  // 記録にない引数では、次のスタブか元の処理へ進む
                 }
                 recorded()""".formatted(orderNo, productCode));
 
@@ -411,13 +416,9 @@ class ShopScenarioTest {
         }
 
         for (String name : List.of("PaymentGateway.charge", "OrderRepository.insert")) {
-            assertThat(recordScript(records.get(1), name).at("/forms/0/form").stringValue()).isEqualTo("CONDITIONAL");
+            // 名前が違うので、先に登録した注文の分も残る。
             register(records.get(1), name);
-            JsonNode script = recordScript(records.get(0), name);
-            assertThat(script.at("/forms/0/form").stringValue()).isEqualTo("COMBINED");
-            assertThat(script.at("/forms/0/notes")).isEmpty();
-            putStub(script.get("className").stringValue(), script.get("method").stringValue(),
-                    script.at("/forms/0/script").stringValue());
+            register(records.get(0), name);
             for (String no : orders) {
                 Result result = place(no, "C001", code);
                 if (name.equals("PaymentGateway.charge")) {

@@ -1370,7 +1370,7 @@ public class StubScriptGeneratorTest {
                     since: "2026-01-02",
                     status: "ACTIVE"
                   }
-                  return proceed()  // 記録にない引数では、元の処理を行う
+                  return proceed()  // 記録にない引数では、次のスタブか元の処理へ進む
                 }
                 recorded()""".formatted(name));
         assertThat(script.unconditional()).isEqualTo(new StubScript.Form(title + """
@@ -1441,7 +1441,7 @@ public class StubScriptGeneratorTest {
                 // arg0 は、比べた呼出しと値が違うので、条件に含めていません
                 const recorded = () => {
                   if (arg1 === "x") return "1"
-                  return proceed()  // 記録にない引数では、元の処理を行う
+                  return proceed()  // 記録にない引数では、次のスタブか元の処理へ進む
                 }
                 recorded()""");
         assertThat(script.unconditional()).isNotNull();
@@ -1495,7 +1495,7 @@ public class StubScriptGeneratorTest {
         assertThat(body(script)).isEqualTo("""
                 const recorded = () => {
                   if ((arg0 === "b" && arg1 === "y") || (arg0 === "a" && arg1 === "x")) return "1"
-                  return proceed()  // 記録にない引数では、元の処理を行う
+                  return proceed()  // 記録にない引数では、次のスタブか元の処理へ進む
                 }
                 recorded()""");
         assertThat(invoke("lookup", "a", "x")).isEqualTo("1");
@@ -1513,7 +1513,7 @@ public class StubScriptGeneratorTest {
                 const recorded = () => {
                   if (arg0 === 4 || arg0 === 2) return "偶数"
                   if (arg0 === 1 || arg0 === 3) return "奇数"
-                  return proceed()  // 記録にない引数では、元の処理を行う
+                  return proceed()  // 記録にない引数では、次のスタブか元の処理へ進む
                 }
                 recorded()""");
         assertThat(invoke("lookupLong", 3L)).isEqualTo("奇数");
@@ -1577,7 +1577,7 @@ public class StubScriptGeneratorTest {
                   if (arg0 === "a" && arg1 === "x") return "1"
                   if (arg0 === null && arg1 === "x") return null
                   if (arg0 === "e" && arg1 === "x") throw new (Java.type("java.lang.IllegalStateException"))("だめ")
-                  return proceed()  // 記録にない引数では、元の処理を行う
+                  return proceed()  // 記録にない引数では、次のスタブか元の処理へ進む
                 }
                 recorded()""");
         assertThat(invoke("lookup", "a", "x")).isEqualTo("1");
@@ -1867,7 +1867,7 @@ public class StubScriptGeneratorTest {
                           && arg0?.orderNo?.() === "A1")
                       || (arg0 instanceof Java.type("%1$s")
                           && arg0?.orderNo?.() === "A2")) return "記録"
-                  return proceed()  // 記録にない引数では、元の処理を行う
+                  return proceed()  // 記録にない引数では、次のスタブか元の処理へ進む
                 }
                 recorded()""".formatted(Placed.class.getName()));
         assertThat(invoke(method, new Placed("A1"))).isEqualTo("記録");
@@ -2151,7 +2151,7 @@ public class StubScriptGeneratorTest {
                       && arg0?.quantity?.() === 3
                       && String(arg0?.amount?.()) === "1"
                       && arg1 === "x") return "2"
-                  return proceed()  // 記録にない引数では、元の処理を行う
+                  return proceed()  // 記録にない引数では、次のスタブか元の処理へ進む
                 }
                 recorded()""");
         assertThat(invoke("enterAs", new Slip("A2", "長い顧客の番号", 2, BigDecimal.ONE, null), "x")).isEqualTo("1");

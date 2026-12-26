@@ -63,8 +63,6 @@ class RecordingApiTest {
 
     private static final String ALWAYS = "引数によらず、いつもこの結果を返すので、ほかの処理でも、元の処理を行わなくなります";
 
-    private static final String REPLACES = "登録すると、いまのスタブと置き換わります";
-
     @LocalServerPort
     private int port;
 
@@ -177,9 +175,9 @@ class RecordingApiTest {
         assertThat(response.status()).as(response.body()).isEqualTo(200);
         String title = "// 記録 #" + number(id) + " の find(int) と同じ結果にする\\n";
         assertThat(response.body()).isEqualTo("{\"className\":\"" + ITEMS + "\",\"method\":\"find(int)\","
-                + "\"forms\":[{\"form\":\"CONDITIONAL\",\"script\":\"" + title
+                + "\"forms\":[{\"form\":\"CONDITIONAL\",\"name\":\"1\",\"script\":\"" + title
                 + "const recorded = () => {\\n  if (arg0 === 1) return \\\"item1\\\"\\n"
-                + "  return proceed()  // 記録にない引数では、元の処理を行う\\n}\\nrecorded()\",\"notes\":[],\"warnings\":[]},"
+                + "  return proceed()  // 記録にない引数では、次のスタブか元の処理へ進む\\n}\\nrecorded()\",\"notes\":[],\"warnings\":[]},"
                 + "{\"form\":\"UNCONDITIONAL\",\"script\":\"" + title + "\\\"item1\\\"\",\"notes\":[],"
                 + "\"warnings\":[\"" + ALWAYS + "\"]}]}");
         assertThat(client.get("/stubs").body()).isEqualTo("{\"stubs\":[]}");
@@ -200,44 +198,39 @@ class RecordingApiTest {
     }
 
     private void putItemStub(String script) {
-        assertThat(client.put(query("/stub", "className", ITEMS, "method", "find"),
+        putItemStub("", script);
+    }
+
+    private void putItemStub(String name, String script) {
+        assertThat(client.put(query("/stub", "className", ITEMS, "method", "find", "name", name),
                 ApiClient.json(Map.of("script", script))).status()).isEqualTo(200);
     }
 
     @Test
-    void 登録済みのスタブに書き足せればその形を先頭にし置き換わる形ではそのことを知らせる() {
+    void 勧める名前で登録すれば別のリクエストの分と一緒に効き内容が違えば置き換わることを知らせる() {
         long first = recorded("/items/1").get("id").longValue();
         app.get("/items/2");
         long second = records(2).getFirst().get("id").longValue();
         enable(false);
+        for (long id : List.of(first, second)) {
+            JsonNode form = script(id).at("/forms/0");
+            assertThat(form.get("warnings")).isEmpty();
+            putItemStub(form.get("name").stringValue(), form.get("script").stringValue().replace("\"item", "\"stub"));
+        }
+        assertThat(List.of("/items/1", "/items/2", "/items/3")).extracting(path -> app.get(path).body())
+                .containsExactly("stub1", "stub2", "item3");
 
-        putItemStub("9999");
+        // 登録したものと中身が違う。いつも返す形は、名前のないスタブになるので、置き換わらない。
         JsonNode script = script(first);
-        assertThat(forms(script)).containsExactly("CONDITIONAL", "UNCONDITIONAL");
-        assertThat(script.at("/forms/0/warnings").toString()).isEqualTo("[\"" + REPLACES + "\"]");
-        assertThat(script.at("/forms/1/warnings").toString()).isEqualTo("[\"" + ALWAYS + "\",\"" + REPLACES + "\"]");
-
-        putItemStub(script.at("/forms/0/script").stringValue());
-        script = script(second);
-        assertThat(forms(script)).containsExactly("COMBINED", "CONDITIONAL", "UNCONDITIONAL");
-        assertThat(script.at("/forms/1/script").stringValue()).doesNotContain("arg0 === 1");
-        assertThat(script.at("/forms/0/notes").toString()).isEqualTo("[]");
-        assertThat(script.at("/forms/0/warnings").toString()).isEqualTo("[]");
-        assertThat(script.at("/forms/0/script").stringValue()).isEqualTo("""
-                // 記録 #%d の find(int) と同じ結果にする
-                // 記録 #%d の find(int) と同じ結果にする
-                const recorded = () => {
-                  if (arg0 === 2) return "item2"
-                  if (arg0 === 1) return "item1"
-                  return proceed()  // 記録にない引数では、元の処理を行う
-                }
-                recorded()""".formatted(number(first), number(second)));
-        // 作るだけで、登録は変えない。
-        assertThat(client.get("/stubs").json().at("/stubs/0/script").stringValue()).doesNotContain("arg0 === 2");
-
-        client.delete("/stubs");
-        assertThat(forms(script(second))).containsExactly("CONDITIONAL", "UNCONDITIONAL");
-        assertThat(script(second).at("/forms/0/warnings")).isEmpty();
+        assertThat(script.at("/forms/0/warnings").toString()).isEqualTo("[\"登録すると、いまの同じ名前のスタブと置き換わります\"]");
+        assertThat(script.at("/forms/1").has("name")).isFalse();
+        assertThat(script.at("/forms/1/warnings").toString()).isEqualTo("[\"" + ALWAYS + "\"]");
+        putItemStub("", "9999");
+        assertThat(script(first).at("/forms/1/warnings").toString())
+                .isEqualTo("[\"" + ALWAYS + "\",\"登録すると、いまの名前のないスタブと置き換わります\"]");
+        // 同じ中身なら、置き換わっても変わらない。
+        putItemStub("1", script.at("/forms/0/script").stringValue());
+        assertThat(script(first).at("/forms/0/warnings")).isEmpty();
     }
 
     /** 応答を作る間に登録や解除があっても、失敗せず、項目が食い違わない。 */
@@ -250,16 +243,14 @@ class RecordingApiTest {
         try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
             Future<?> changing = executor.submit(() -> {
                 while (!finished.get()) {
-                    putItemStub(made);
+                    putItemStub("1", made);
                     client.delete("/stubs");
                 }
             });
             try {
                 for (int i = 0; i < 100; i++) {
                     JsonNode script = script(id);
-                    boolean combined = forms(script).contains("COMBINED");
-                    assertThat(script.at("/forms").valueStream().filter(form -> form.toString().contains(REPLACES)))
-                            .hasSize(combined ? 2 : 0);
+                    assertThat(forms(script)).containsExactly("CONDITIONAL", "UNCONDITIONAL");
                 }
             } finally {
                 finished.set(true);

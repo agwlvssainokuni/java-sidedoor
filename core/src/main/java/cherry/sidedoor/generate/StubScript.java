@@ -23,11 +23,12 @@ import org.jspecify.annotations.Nullable;
 /**
  * 記録した呼出しと同じ結果になる、スタブのスクリプト。
  *
+ * @param name 条件に使う引数の値から作った名前。{@code conditional} が偽なら空文字
  * @param notes 記録と同じにならない点と、そのままでは使えない理由。空なら、同じ結果になることを確かめてある
  * @param conditional 記録と同じ引数のときだけ結果を返すか。そうでなければ、引数によらず、いつも返す
  * @param unconditional 引数によらず、いつも結果を返す形。{@code conditional} が偽なら null
  */
-record StubScript(String className, String method, String script, List<String> notes, boolean conditional,
+record StubScript(String className, String method, String name, String script, List<String> notes, boolean conditional,
         @Nullable Form unconditional) {
 
     /** スクリプトと、その注意。 */
