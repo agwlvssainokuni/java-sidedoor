@@ -131,6 +131,8 @@ beforeEach(() => {
   }
   server.handlers['GET /record-script'] = ({ params }) => recordScript(params.get('id')!, params.get('call')!)
   server.handlers['GET /comparison'] = ({ params }) => comparison(params.get('base')!, params.get('target')!)
+  // まとめて登録するスタブは、別のファイル(ReplayStubs.test.tsx)で確かめる。
+  server.handlers['GET /replay'] = () => json(200, { stubs: [], unavailable: [] })
 })
 afterEach(() => vi.unstubAllGlobals())
 

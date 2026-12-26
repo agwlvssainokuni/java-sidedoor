@@ -19,8 +19,8 @@ import * as api from './api'
 import { EMPTY_DOC, replaced, typed } from './components/Editor'
 import type { OpMessage, ScriptShape } from './components/OpStatus'
 import { reveal } from './reveal'
-import { stubKey, toShortMethod, withStubName } from './targets'
-import type { ApiResult, Failure, ScriptForm, StubInfo } from './types'
+import { shortName, stubKey, toShortMethod, withStubName } from './targets'
+import type { ApiResult, Failure, NewStub, ScriptForm, StubInfo } from './types'
 import { useStubs } from './useStubs'
 import type { TargetState } from './useTarget'
 
@@ -30,7 +30,11 @@ export type Registered =
   | { state: 'found'; stub: StubInfo }
   | { state: 'error'; failure: Failure }
 
-const keyOf = (s: StubInfo) => stubKey(s.className, s.method, s.name)
+const keyOf = (s: NewStub) => stubKey(s.className, s.method, s.name)
+
+/** 登録したスタブを一覧に反映する。並びは動く順なので、置き換えるときは位置を変えない。新しいものの位置は、取り直しで決まる。 */
+const placed = (list: StubInfo[], s: StubInfo) =>
+  list.some((x) => keyOf(x) === keyOf(s)) ? list.map((x) => (keyOf(x) === keyOf(s) ? s : x)) : [...list, s]
 
 /**
  * 利用者が最後に確かめたか、自分で変えた登録内容(未登録なら null、分からなければ undefined)。
@@ -149,73 +153,95 @@ export function useStubEditor(target: TargetState) {
   /**
    * スタブを変える操作。同時に1つだけ。成功したら一覧に反映し、どちらでも一覧を取り直す。
    *
-   * @param changed 変えるスタブ。全解除なら null
-   * @param done 成功を反映した一覧と、示す文言
+   * @param isChanged 変えるスタブか
+   * @param done 成功を反映した一覧と、示す文言。script は、変えたスタブが1つのときの、新しい登録内容(解除なら null)
    */
   async function changeStub<T>(
     setMsg: (m: OpMessage, at?: string | null) => void,
     busyText: string,
-    changed: string | null,
+    isChanged: (key: string) => boolean,
     send: () => Promise<ApiResult<T>>,
-    done: (data: T) => { script: string | null; apply: (p: StubInfo[]) => StubInfo[]; text: string },
+    done: (data: T) => { apply: (p: StubInfo[]) => StubInfo[]; text: string; script?: string | null },
   ) {
     if (busyRef.current) return
     busyRef.current = true
     setBusy(true)
     dropAuto() // 操作より前に出した取得の応答で、操作の結果を上書きしない
     setMsg({ kind: 'busy', text: busyText })
-    const isChanged = (key: string) => changed === null || key === changed
     try {
       const r = await send()
       if (r.ok) {
-        const { script, apply, text: okText } = done(r.data)
+        const { apply, text: okText, script } = done(r.data)
         setStubs(apply)
         setMessage((m) => (isChanged(m.key) ? NOTHING : m)) // 前の内容についての文言は、もう合わない
-        setSeen((s) => (isChanged(s.key) ? { key: s.key, script } : s))
         setMsg({ kind: 'ok', text: okText }, script)
-      } else {
-        setMsg({ kind: 'failed', failure: r.failure })
-        // 失敗と返っても、操作は届いているかもしれない。自分の変更を、ほかでの変更と取り違えない。
-        setSeen((s) => (isChanged(s.key) ? { key: s.key, recheck: 'waiting' } : s))
-      }
+      } else setMsg({ kind: 'failed', failure: r.failure })
+      // 自分の変更を、ほかでの変更と取り違えない。失敗と返っても、操作は届いているかもしれない。
+      setSeen((s) => (isChanged(s.key) ? { key: s.key, recheck: 'waiting' } : s))
       void refetch()
     } finally {
       busyRef.current = false
       setBusy(false)
     }
   }
+  const only = (key: string) => (k: string) => k === key
   const without = (key: string) => (p: StubInfo[]) => p.filter((s) => keyOf(s) !== key)
   const tabMsg = (m: OpMessage, at?: string | null) => setMessage({ key: targetKey, msg: m, at })
 
   const register = () => {
     if (!ready) return
-    return changeStub(tabMsg, '登録中…', targetKey, () => api.putStub(committed, method, name, text.current), (s) => ({
-      script: s.script,
-      // 並びは動く順なので、置き換えるときは位置を変えない。新しいものの位置は、このあとの取り直しで決まる。
-      apply: (p) => (p.some((x) => keyOf(x) === targetKey) ? p.map((x) => (keyOf(x) === targetKey ? s : x)) : [...p, s]),
+    return changeStub(tabMsg, '登録中…', only(targetKey), () => api.putStub(committed, method, name, text.current), (s) => ({
+      apply: (p) => placed(p, s),
       text: '登録しました。',
+      script: s.script,
     }))
+  }
+
+  /** まとめて作ったスタブを、順に登録する。途中で失敗したら、そこで止める。文言は、呼んだ側に示す。 */
+  const registerAll = (all: NewStub[], setMsg: (m: OpMessage) => void) => {
+    const keys = new Set(all.map(keyOf))
+    const added: StubInfo[] = []
+    const failedText = () => {
+      const s = all[added.length]!
+      const before = added.length > 0 ? `${added.length}件を登録しました。` : ''
+      return `${before}${added.length + 1}件目の ${withStubName(shortName(s.className, s.method), s.name)} を登録できませんでした。`
+    }
+    return changeStub(
+      (m) => setMsg(m.kind === 'failed' ? { ...m, text: failedText() } : m),
+      `${all.length}件のスタブを登録中…`,
+      (key) => keys.has(key),
+      async () => {
+        for (const s of all) {
+          const r = await api.putStub(s.className, s.method, s.name ?? '', s.script)
+          if (!r.ok) return r
+          added.push(r.data)
+        }
+        return { ok: true as const, data: added }
+      },
+      () => ({
+        apply: (p) => added.reduce(placed, p),
+        text: `${added.length}件のスタブを登録しました。同じリクエストをもう一度送ってください。`,
+      }),
+    )
   }
 
   const unregister = () => {
     if (!ready) return
-    return changeStub(tabMsg, '解除中…', targetKey, () => api.deleteStub(committed, method, name), ({ removed }) => ({
-      script: null,
+    return changeStub(tabMsg, '解除中…', only(targetKey), () => api.deleteStub(committed, method, name), ({ removed }) => ({
       apply: without(targetKey),
       text: removed > 0 ? '解除しました。' : '登録されていませんでした。',
+      script: null,
     }))
   }
 
   const removeFromList = (s: StubInfo) =>
-    changeStub(setListMessage, '解除中…', keyOf(s), () => api.deleteStub(s.className, s.method, s.name ?? ''), () => ({
-      script: null,
+    changeStub(setListMessage, '解除中…', only(keyOf(s)), () => api.deleteStub(s.className, s.method, s.name ?? ''), () => ({
       apply: without(keyOf(s)),
       text: `${withStubName(toShortMethod(s.method), s.name)} を解除しました。`,
     }))
 
   const clearAll = () =>
-    changeStub(setListMessage, '全解除中…', null, api.deleteAllStubs, ({ removed }) => ({
-      script: null,
+    changeStub(setListMessage, '全解除中…', () => true, api.deleteAllStubs, ({ removed }) => ({
       apply: () => [],
       text: `${removed} 件のスタブを解除しました。`,
     }))
@@ -274,6 +300,7 @@ export function useStubEditor(target: TargetState) {
     opEl,
     busy,
     register,
+    registerAll,
     unregister,
     prepare,
     /** スタブ一覧。 */

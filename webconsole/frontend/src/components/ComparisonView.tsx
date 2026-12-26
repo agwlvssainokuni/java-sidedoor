@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { ReactNode } from 'react'
 import { isReplaced, kindLabel, recordNo, stubTarget } from '../recording'
 import { shortName } from '../targets'
 import type { Comparison, Difference, DifferenceKind, DifferencePlace, RollbackPoint } from '../types'
@@ -26,6 +27,8 @@ interface Props {
   comparison: Comparison
   /** いま選んでいる組の結果ではない。済んだ候補を続けて用意しないよう、主なボタンを目立たせない。 */
   stale: boolean
+  /** まとめて登録するスタブ。あれば、いちばん上に出し、主なボタンはその中のものにする。 */
+  together: ReactNode
   script: ScriptOps
   onPrepare: (className: string, method: string) => void
   onPrepareRollback: (point: RollbackPoint) => void
@@ -168,12 +171,13 @@ function BlindSpots({ uncompared = [], truncated, warn }: Pick<Comparison, 'unco
 }
 
 /** 比較の結果。候補を最初に示す。記録した呼出しの外で失敗したときは、候補より先に、取消しのスタブを示す。 */
-export function ComparisonView({ comparison, stale, script, onPrepare, onPrepareRollback }: Props) {
+export function ComparisonView({ comparison, stale, together, script, onPrepare, onPrepareRollback }: Props) {
   const { differences, suggested, outsideCalls, rollbackPoints } = comparison
   const candidate = suggested !== undefined ? differences[suggested] : undefined
   const candidateSection = candidate && (
-    <section className="candidate" aria-label="スタブの候補">
+    <section className={together ? 'candidate secondary' : 'candidate'} aria-label="スタブの候補">
       <h3>スタブの候補</h3>
+      {together && <p className="hint">まとめて登録せずに、原因を1つずつ確かめたいときは、こちらから作ります。</p>}
       <p className="candidate-title">
         <DiffTitle diff={candidate} />
       </p>
@@ -190,7 +194,7 @@ export function ComparisonView({ comparison, stale, script, onPrepare, onPrepare
         baseId={comparison.base}
         targetId={comparison.target}
         scriptKey="candidate"
-        primary={!outsideCalls && !stale}
+        primary={!outsideCalls && !stale && !together}
       />
       <p className="hint">
         {outsideCalls
@@ -208,6 +212,8 @@ export function ComparisonView({ comparison, stale, script, onPrepare, onPrepare
         基準 <span className="mono">{recordNo(comparison.base)}</span> と比較先 <span className="mono">{recordNo(comparison.target)}</span> を比べました。
         {comparison.argumentsDiffer && '引数の値が違うリクエストどうしです。'}
       </p>
+
+      {together}
 
       {!outsideCalls && candidateSection}
 

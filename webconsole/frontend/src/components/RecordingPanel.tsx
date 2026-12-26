@@ -17,14 +17,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { firstCallLabel, formatStarted, isFailedStatus, isReplaced, recordNo } from '../recording'
 import type { OpMessage, ScriptShape } from './OpStatus'
-import type { ListedRecord, ProposedForm, RecordScript, ScriptForm } from '../types'
+import type { ApiResult, ListedRecord, NewStub, ProposedForm, RecordDetail, RecordScript, ReplayPlan, ReplayStub, ScriptForm } from '../types'
 import { reveal } from '../reveal'
 import { openId, useRecording } from '../useRecording'
 import { Button } from './Button'
 import { ComparisonView } from './ComparisonView'
-import { FailureView } from './FailureView'
+import { FailureView, failureSummary } from './FailureView'
 import { OpStatus } from './OpStatus'
 import { RecordCalls } from './RecordCalls'
+import { ReplayStubs } from './ReplayStubs'
 import type { ScriptOps } from './ScriptButton'
 
 interface Props {
@@ -32,6 +33,10 @@ interface Props {
   active: boolean
   /** 対象を選んでスタブのタブを開く。shapes があれば、先頭の形で名前と戻り値のスクリプトも置き換える(登録はしない)。 */
   onPrepareStub: (className: string, method: string, shapes?: ScriptShape[]) => void
+  /** スタブをまとめて登録する。進み具合と結果の文言は、setMessage に渡す。 */
+  onRegisterStubs: (stubs: NewStub[], setMessage: (m: OpMessage) => void) => void
+  /** スタブの登録や解除の最中か。 */
+  stubBusy: boolean
 }
 
 /** 形そのものの説明。注意(warnings)ではなく、いつでも正しいこと。 */
@@ -66,11 +71,15 @@ const ROLLBACK_INSIDE_MESSAGE: OpMessage = {
   text: '更新だけを取り消すスクリプトを入れました。メソッドの中で始まるトランザクションを、外側の1つにまとめて取り消します。確定をきっかけに動く処理(監査の記録など)は動きません。決済やメールの送信のような、データベースの外への作用は取り消せないので、別に差し替えてください。「登録」を押すと効きます。',
 }
 
+const shapeOf = (f: ProposedForm): ScriptShape => ({ id: f.form, name: f.name ?? '', script: f.script, message: scriptMessage(f) })
+
 /** 作ったスクリプトを入れる。選べる形は応答の順に並べ、先頭を入れる。 */
 function applyScript(s: RecordScript, prepare: Props['onPrepareStub']) {
-  const shapes: ScriptShape[] = s.forms.map((f) => ({ id: f.form, name: f.name ?? '', script: f.script, message: scriptMessage(f) }))
-  prepare(s.className, s.method, shapes)
+  prepare(s.className, s.method, s.forms.map(shapeOf))
 }
+
+/** 失敗を待たずにスタブを作れる、成功した記録か。 */
+const isSuccess = (d: RecordDetail) => !isFailedStatus(d.status) && !d.exception
 
 function RecordItem({
   r,
@@ -135,13 +144,14 @@ function RecordItem({
   )
 }
 
-export function RecordingPanel({ active, onPrepareStub }: Props) {
+export function RecordingPanel({ active, onPrepareStub, onRegisterStubs, stubBusy }: Props) {
   const rec = useRecording(active)
   const [confirming, setConfirming] = useState(false)
   const { status, records } = rec
   const baseReplaced = !!records?.find((r) => r.id === rec.baseId && isReplaced(r))
   // 比べたあとに、新しい記録が増えるか選び直して、組が替わった。前の結果を、いまの組のものと見間違えやすい。
-  const compared = rec.comparison.kind === 'done' ? rec.comparison.comparison : null
+  const done = rec.comparison.kind === 'done' ? rec.comparison : null
+  const compared = done && done.comparison
   const stale = compared !== null && (compared.base !== rec.baseId || compared.target !== rec.targetId)
   const msgEl = useRef<HTMLDivElement>(null)
   const comparisonEl = useRef<HTMLDivElement>(null)
@@ -166,6 +176,20 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
       void rec.makeScript(key, id, call, target, (s) => applyScript(s, onPrepareStub))
     },
   }
+
+  const stubs = (plan: ReplayPlan, compared: boolean) => (
+    <ReplayStubs
+      plan={plan}
+      compared={compared}
+      stale={compared && stale}
+      busy={stubBusy}
+      onRegister={onRegisterStubs}
+      onEdit={(s: ReplayStub) => onPrepareStub(s.className, s.method, [shapeOf(s)])}
+    />
+  )
+  /** 比べた結果の上に出すもの。原因が記録した呼出しの外にありそうなときと、勧めるものがないときは出さない。 */
+  const together = (plan: ApiResult<ReplayPlan>, outsideCalls: boolean) =>
+    !outsideCalls && plan.ok && plan.data.stubs.some((s) => s.recommended) ? stubs(plan.data, true) : null
 
   let body
   if (status.kind === 'idle' || status.kind === 'loading') {
@@ -313,11 +337,15 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
                   : 'いまは、比べる2件を選んでいません。'}
               </p>
             )}
+            {done && !done.plan.ok && (
+              <p className="hint">まとめて登録するスタブを用意できませんでした({failureSummary(done.plan.failure)})。</p>
+            )}
           </div>
-          {compared && (
+          {done && (
             <ComparisonView
-              comparison={compared}
+              comparison={done.comparison}
               stale={stale}
+              together={together(done.plan, !!done.comparison.outsideCalls)}
               script={script}
               onPrepare={(c, m) => onPrepareStub(c, m)}
               onPrepareRollback={(p) =>
@@ -341,6 +369,22 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
                   <span className="mono wrap">{rec.detail.detail.request}</span>{' '}
                   <span className={`badge ${isFailedStatus(rec.detail.detail.status) ? 'ng' : 'ok'}`}>{rec.detail.detail.status}</span>
                 </p>
+                {isSuccess(rec.detail.detail) && (
+                  <>
+                    <div className="actions bar">
+                      <Button onClick={() => void rec.makePlan(openId(rec.detail)!)} disabled={rec.plan.kind === 'loading'}>
+                        この記録をまとめてスタブにする
+                      </Button>
+                      {rec.plan.kind === 'loading' && <span className="muted" role="status">スクリプトを作っています…</span>}
+                    </div>
+                    {rec.plan.kind === 'failed' && (
+                      <div role="alert">
+                        <FailureView failure={rec.plan.failure} />
+                      </div>
+                    )}
+                    {rec.plan.kind === 'done' && stubs(rec.plan.plan, false)}
+                  </>
+                )}
                 <RecordCalls detail={rec.detail.detail} script={script} onPrepare={(c, m) => onPrepareStub(c, m)} />
               </>
             )}
