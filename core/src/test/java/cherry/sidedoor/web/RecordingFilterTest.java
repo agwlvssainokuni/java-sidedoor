@@ -53,7 +53,7 @@ class RecordingFilterTest {
     private void doFilter(HttpServletRequest request, Exception thrown) throws ServletException, IOException {
         recorder.setEnabled(true);
         FilterChain chain = (_, _) -> {
-            recorder.current().start(new CallTarget("a.Service", "call()"), "", false, false, new Object[0])
+            recorder.current().start(new CallTarget("a.Service", "call()"), "", false, false, null, new Object[0])
                     .returned(1);
             switch (thrown) {
                 case ServletException e -> throw e;

@@ -300,7 +300,7 @@ test.describe('注文のシナリオ', () => {
     await expect(row('send(String,String)')).toContainText('まだ動いていません')
     expect(await order('L-001', 'P002')).toBe(201)
     expect((await stack.demoFetch('/api/shop')).status).toBe(200)
-    await expect(row('send(String,String)')).toContainText('1回動きました', { timeout: 10_000 })
+    await expect(row('send(String,String)')).toContainText('1回動き、結果を差し替えました', { timeout: 10_000 })
     // アスペクトの範囲の外なので、呼ばれても動かない。
     await expect(row('snapshot()')).toContainText('まだ動いていません')
     await stack.clearStubs()

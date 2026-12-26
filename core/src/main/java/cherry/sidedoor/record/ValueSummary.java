@@ -29,9 +29,9 @@ public record ValueSummary(String text, boolean absent) {
     private static final ValueSummary FAILED = new ValueSummary("(要約できません)", false);
 
     /** 値を要約する。値のクラスがどんなものでも、例外を投げない。 */
-    static ValueSummary of(@Nullable Object value) {
+    static ValueSummary of(@Nullable Object value, SecretMask mask, SecretMask.Scope scope) {
         try {
-            return new ValueSummary(SummaryWriter.summarize(value), isAbsent(value));
+            return new ValueSummary(SummaryWriter.summarize(value, mask, scope), isAbsent(value));
         } catch (Throwable e) {
             return FAILED;
         }

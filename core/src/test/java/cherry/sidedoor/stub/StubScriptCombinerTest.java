@@ -123,7 +123,7 @@ class StubScriptCombinerTest {
         Method method = Stream.of(Samples.class.getDeclaredMethods()).filter(each -> each.getName().equals(name))
                 .findFirst().orElseThrow();
         CallRecording call = recording.start(new CallTarget(CLASS_NAME, MethodNotation.canonical(method)), "",
-                method.getReturnType() == void.class, false, arguments);
+                method.getReturnType() == void.class, false, null, arguments);
         assertThat(call).isNotNull();
         return call;
     }

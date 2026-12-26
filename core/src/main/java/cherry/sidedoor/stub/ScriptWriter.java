@@ -120,7 +120,7 @@ record ScriptWriter(boolean explicit, Set<Property> excluded, Set<Class<?>> dire
                         indent);
                 yield direct.contains(type) ? "make(" + quote(type.getName()) + ", " + object + ")" : object;
             }
-            case Omitted(var reason) -> throw new IllegalArgumentException(reason);
+            case Omitted(var reason, var _) -> throw new IllegalArgumentException(reason);
         };
     }
 

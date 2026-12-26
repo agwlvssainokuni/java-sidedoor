@@ -66,7 +66,7 @@ class RolledBackCallTest {
     }
 
     private CallRecording start(String ownTransaction, boolean returnsVoid) {
-        CallRecording call = recording.start(TARGET, ownTransaction, returnsVoid, false, new Object[0]);
+        CallRecording call = recording.start(TARGET, ownTransaction, returnsVoid, false, null, new Object[0]);
         assertThat(call).isNotNull();
         return call;
     }
@@ -212,7 +212,7 @@ class RolledBackCallTest {
         assertThatNoException().isThrownBy(() -> call.returned("result"));
         assertThat(calls()).singleElement().satisfies(each -> {
             assertThat(each.rolledBack()).isFalse();
-            assertThat(each.result()).isEqualTo(ValueSummary.of("result"));
+            assertThat(each.result()).isEqualTo(ValueSummary.of("result", SecretMask.NONE, SecretMask.Scope.SHAPE));
             assertThat(each.transaction()).isEqualTo(REGISTER);
         });
     }

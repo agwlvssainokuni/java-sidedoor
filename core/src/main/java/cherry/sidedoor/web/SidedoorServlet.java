@@ -108,10 +108,11 @@ public class SidedoorServlet extends HttpServlet {
             "/v1/record-script", Map.of("GET", this::writeScript),
             "/v1/comparison", Map.of("GET", this::compareRecords));
 
-    record StubView(String className, String method, String script, long runs) {
+    record StubView(String className, String method, String script, long runs, long replaced) {
 
         static StubView of(Stub stub) {
-            return new StubView(stub.className(), stub.notation(), stub.script(), stub.runs());
+            return new StubView(stub.className(), stub.notation(), stub.script(), stub.runs(),
+                    stub.replaced());
         }
     }
 
@@ -251,7 +252,7 @@ public class SidedoorServlet extends HttpServlet {
     }
 
     private Object getRecording(HttpServletRequest request) {
-        return new RecordingView(recorder.isEnabled());
+        return new RecordingView(recorder.isEnabled(), recorder.maskedNames());
     }
 
     private Object putRecording(HttpServletRequest request) throws Exception {
@@ -261,7 +262,7 @@ public class SidedoorServlet extends HttpServlet {
         }
         return audited(request, enabled.booleanValue() ? "RECORD_START" : "RECORD_STOP", null, null, null, () -> {
             recorder.setEnabled(enabled.booleanValue());
-            return new RecordingView(enabled.booleanValue());
+            return new RecordingView(enabled.booleanValue(), recorder.maskedNames());
         }, view -> "OK");
     }
 

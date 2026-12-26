@@ -207,11 +207,11 @@ class ValueSnapshotTest {
     void 大きすぎる項目があってもほかの項目は写す() {
         List<Integer> half = IntStream.range(0, 600).boxed().toList();
         Node node = new Node("a", List.of(half, half));
-        assertThat(new SnapshotReader(2_000).read(node)).isInstanceOfSatisfying(Fields.class,
+        assertThat(new SnapshotReader(SecretMask.NONE, 2_000).read(node, SecretMask.Scope.SHAPE)).isInstanceOfSatisfying(Fields.class,
                 fields -> assertThat(fields.values()).containsEntry("content", new Omitted("大きすぎます"))
                         .containsEntry("name", new Scalar(String.class, "a")).containsEntry("next", new Null()));
         // 写さない項目を調べる手間も抑える。
-        assertThat(new SnapshotReader(2_000).read(Stream.generate(() -> node).limit(30).toList()))
+        assertThat(new SnapshotReader(SecretMask.NONE, 2_000).read(Stream.generate(() -> node).limit(30).toList(), SecretMask.Scope.SHAPE))
                 .isEqualTo(new Omitted("大きすぎます"));
     }
 
@@ -230,10 +230,10 @@ class ValueSnapshotTest {
     @Test
     void 上限を超える値は全体を写さない() {
         List<Node> nodes = Stream.generate(() -> new Node("a", null)).limit(10).toList();
-        assertThat(new SnapshotReader(41).read(nodes)).isInstanceOf(Items.class);
-        assertThat(new SnapshotReader(40).read(nodes)).isEqualTo(new Omitted("大きすぎます"));
-        assertThat(new SnapshotReader(4).read("a".repeat(127))).isInstanceOf(Scalar.class);
-        assertThat(new SnapshotReader(4).read("a".repeat(128))).isEqualTo(new Omitted("大きすぎます"));
+        assertThat(new SnapshotReader(SecretMask.NONE, 41).read(nodes, SecretMask.Scope.SHAPE)).isInstanceOf(Items.class);
+        assertThat(new SnapshotReader(SecretMask.NONE, 40).read(nodes, SecretMask.Scope.SHAPE)).isEqualTo(new Omitted("大きすぎます"));
+        assertThat(new SnapshotReader(SecretMask.NONE, 4).read("a".repeat(127), SecretMask.Scope.SHAPE)).isInstanceOf(Scalar.class);
+        assertThat(new SnapshotReader(SecretMask.NONE, 4).read("a".repeat(128), SecretMask.Scope.SHAPE)).isEqualTo(new Omitted("大きすぎます"));
     }
 
     @Test
@@ -242,7 +242,7 @@ class ValueSnapshotTest {
         RequestRecording recording = recorder.start("GET /");
         List<Integer> numbers = IntStream.range(0, 999).boxed().toList();
         for (int i = 0; i < 21; i++) {
-            CallRecording call = recording.start(new CallTarget("a.B", "c()"), "a.B.c", false, false, new Object[0]);
+            CallRecording call = recording.start(new CallTarget("a.B", "c()"), "a.B.c", false, false, null, new Object[0]);
             assertThat(call).isNotNull();
             call.returned(i == 20 ? 1 : numbers);
         }
@@ -258,7 +258,7 @@ class ValueSnapshotTest {
         CallRecorder recorder = new CallRecorder();
         RequestRecording recording = recorder.start("GET /");
         CallRecording call = recording.start(new CallTarget("a.B", "c()"), "a.B.c", true, false,
-                new @Nullable Object[] { 1L, null, new ArrayList<>(), new Node("a", null), "a".repeat(10_001) });
+                null, new @Nullable Object[] { 1L, null, new ArrayList<>(), new Node("a", null), "a".repeat(10_001) });
         assertThat(call).isNotNull();
         call.returned(null);
         recorder.finish(recording, 200);
@@ -273,7 +273,7 @@ class ValueSnapshotTest {
     }
 
     private static ValueSnapshot argument(@Nullable Object value) {
-        return new SnapshotReader(Integer.MAX_VALUE).readArgument(value);
+        return new SnapshotReader(SecretMask.NONE, Integer.MAX_VALUE).readArgument(value, SecretMask.Scope.SHAPE);
     }
 
     @Test
@@ -366,7 +366,7 @@ class ValueSnapshotTest {
         RequestRecording recording = recorder.start("GET /");
         for (int i = 0; i < count; i++) {
             CallRecording call = recording.start(new CallTarget("a.B", "c(int)"), "a.B.c", false, false,
-                    new Object[] { argument.apply(i) });
+                    null, new Object[] { argument.apply(i) });
             assertThat(call).isNotNull();
             call.returned(result.apply(i));
         }

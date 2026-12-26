@@ -32,6 +32,15 @@ interface Props {
   onReload: () => void
 }
 
+/** 動いた回数と、そのうち結果を差し替えた回数の説明。差し替えた回数は、古い対象アプリでは分からない。 */
+export function runsText(runs: number, replaced: number | undefined): string {
+  if (runs === 0) return 'まだ動いていません'
+  if (replaced === undefined) return `${runs}回動きました`
+  if (replaced === runs) return `${runs}回動き、結果を差し替えました`
+  if (replaced === 0) return `${runs}回動きましたが、結果は差し替えていません`
+  return `${runs}回動き、うち${replaced}回は結果を差し替えました`
+}
+
 export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onRemove, onClear, onReload }: Props) {
   const [confirming, setConfirming] = useState(false)
 
@@ -80,9 +89,7 @@ export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onR
               <button type="button" className="item" onClick={() => onSelect(s)} aria-current={isSel ? 'true' : undefined} title={`${s.className}#${s.method}`}>
                 <span className="mono item-main">{toShortMethod(s.method)}</span>
                 <span className="mono item-sub">{s.className}</span>
-                {s.runs !== undefined && (
-                  <span className="item-sub">{s.runs === 0 ? 'まだ動いていません' : `${s.runs}回動きました`}</span>
-                )}
+                {s.runs !== undefined && <span className="item-sub">{runsText(s.runs, s.replaced)}</span>}
               </button>
               <Button
                 className="small"

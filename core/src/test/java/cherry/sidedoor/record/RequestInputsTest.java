@@ -53,7 +53,7 @@ class RequestInputsTest {
     private final RequestRecording recording = new CallRecorder().start("POST /");
 
     private CallRecording start(CallTarget target, @Nullable Object... arguments) {
-        CallRecording call = recording.start(target, "", false, false, arguments);
+        CallRecording call = recording.start(target, "", false, false, null, arguments);
         assertThat(call).isNotNull();
         return call;
     }

@@ -78,7 +78,12 @@ class RecordingApiTest {
 
     private void enable(boolean enabled) {
         assertThat(client.put("/recording", "{\"enabled\": " + enabled + "}").body())
-                .isEqualTo("{\"enabled\":" + enabled + "}");
+                .isEqualTo(state(enabled));
+    }
+
+    private static String state(boolean enabled) {
+        return "{\"enabled\":" + enabled
+                + ",\"masked\":[\"password\",\"passwd\",\"pwd\",\"passphrase\",\"secret\"]}";
     }
 
     /** 記録は、クライアントが応答を受け取った少し後に終わることがあるので、そろうまで待つ。 */
@@ -125,7 +130,7 @@ class RecordingApiTest {
 
     @Test
     void 既定では記録せず何も残らない() {
-        assertThat(client.get("/recording").body()).isEqualTo("{\"enabled\":false}");
+        assertThat(client.get("/recording").body()).isEqualTo(state(false));
         assertThat(app.get("/items/1").body()).isEqualTo("item1");
         // 記録しているリクエストが後に続けば、前のリクエストの処理も終わっている。
         enable(true);
@@ -361,7 +366,7 @@ class RecordingApiTest {
         enable(false);
         app.get("/items/4");
         assertThat(list()).hasSize(3);
-        assertThat(client.get("/recording").body()).isEqualTo("{\"enabled\":false}");
+        assertThat(client.get("/recording").body()).isEqualTo(state(false));
         assertThat(client.delete("/records").body()).isEqualTo("{\"removed\":3}");
         assertThat(client.delete("/records").body()).isEqualTo("{\"removed\":0}");
         assertThat(client.get("/records").body()).isEqualTo("{\"records\":[]}");
@@ -371,7 +376,7 @@ class RecordingApiTest {
     @ValueSource(strings = { "{}", "{\"enabled\": null}", "{\"enabled\": \"true\"}", "{\"enabled\": 1}", "[]", "" })
     void enabledは必須の真偽値である(String body) {
         assertError(client.put("/recording", body), 400, "INVALID_REQUEST");
-        assertThat(client.get("/recording").body()).isEqualTo("{\"enabled\":false}");
+        assertThat(client.get("/recording").body()).isEqualTo(state(false));
     }
 
     @ParameterizedTest

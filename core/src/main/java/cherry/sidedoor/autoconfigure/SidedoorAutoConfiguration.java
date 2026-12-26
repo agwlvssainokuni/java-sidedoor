@@ -40,6 +40,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import cherry.sidedoor.invoke.MethodInvoker;
 import cherry.sidedoor.record.CallRecorder;
+import cherry.sidedoor.record.SecretMask;
 import cherry.sidedoor.resolve.BeanResolver;
 import cherry.sidedoor.resolve.ClassResolver;
 import cherry.sidedoor.script.ScriptEvaluator;
@@ -62,7 +63,7 @@ import cherry.sidedoor.web.SidedoorServlet;
  * <p>AspectJ や Web のクラスを参照する Bean は、それらがないクラスパスでも起動できるよう、条件付きの別の構成クラスに置く。
  */
 @AutoConfiguration
-@EnableConfigurationProperties(SidedoorApiProperties.class)
+@EnableConfigurationProperties({ SidedoorApiProperties.class, SidedoorRecordingProperties.class })
 public class SidedoorAutoConfiguration {
 
     private final @Nullable ClassLoader classLoader;
@@ -112,8 +113,8 @@ public class SidedoorAutoConfiguration {
     }
 
     @Bean
-    CallRecorder sidedoorCallRecorder() {
-        return new CallRecorder();
+    CallRecorder sidedoorCallRecorder(SidedoorRecordingProperties properties) {
+        return new CallRecorder(new SecretMask(properties.mask()));
     }
 
     @Bean

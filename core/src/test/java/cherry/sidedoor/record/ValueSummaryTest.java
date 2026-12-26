@@ -213,7 +213,7 @@ class ValueSummaryTest {
     }
 
     private static String text(@Nullable Object value) {
-        return ValueSummary.of(value).text();
+        return ValueSummary.of(value, SecretMask.NONE, SecretMask.Scope.SHAPE).text();
     }
 
     static Stream<Arguments> 標準の型() {
@@ -346,7 +346,7 @@ class ValueSummaryTest {
                 Collections.synchronizedList(lazy), Collections.checkedList(lazy, Object.class))) {
             assertThat(text(wrapper)).isEqualTo(wrapper.getClass().getSimpleName());
             assertThat(text(new Pair(wrapper, 1))).startsWith("Pair{left=" + wrapper.getClass().getSimpleName() + ",");
-            assertThat(ValueSummary.of(wrapper).absent()).isFalse();
+            assertThat(ValueSummary.of(wrapper, SecretMask.NONE, SecretMask.Scope.SHAPE).absent()).isFalse();
         }
         assertThat(text(Collections.unmodifiableMap(new LazyMap()))).isEqualTo("UnmodifiableMap");
         assertThat(LazyList.loaded).isZero();
@@ -355,7 +355,7 @@ class ValueSummaryTest {
     @Test
     void JDKのクラスを継承したアプリのクラスのメソッドも呼ばない() {
         assertThat(text(new Money("1.10"))).isEqualTo("Money");
-        assertThat(ValueSummary.of(new Money("0")).absent()).isFalse();
+        assertThat(ValueSummary.of(new Money("0"), SecretMask.NONE, SecretMask.Scope.SHAPE).absent()).isFalse();
     }
 
     /** プロキシの項目を読んでも、元のオブジェクトの値は得られない。 */
@@ -435,7 +435,7 @@ class ValueSummaryTest {
         List<Object> view = list.subList(0, 1);
         list.add(3);
         assertThat(text(view)).isEqualTo("SubList(要約できません: ConcurrentModificationException)");
-        assertThat(ValueSummary.of(view).absent()).isFalse();
+        assertThat(ValueSummary.of(view, SecretMask.NONE, SecretMask.Scope.SHAPE).absent()).isFalse();
         assertThat(text(new Pair(view, 1)))
                 .isEqualTo("Pair{left=SubList(要約できません: ConcurrentModificationException), right=1}");
     }
@@ -471,7 +471,7 @@ class ValueSummaryTest {
         Object value = loader.loadClass(Dependent.class.getName()).getConstructor().newInstance();
         assertThat(text(value)).isEqualTo("ValueSummaryTest$Dependent(要約できません: NoClassDefFoundError)");
         assertThat(text(List.of(1, value))).startsWith("[1, ValueSummaryTest$Dependent(");
-        assertThat(new SnapshotReader(10).readArgument(value))
+        assertThat(new SnapshotReader(SecretMask.NONE, 10).readArgument(value, SecretMask.Scope.SHAPE))
                 .isEqualTo(new ValueSnapshot.Omitted("ValueSummaryTest$Dependent(NoClassDefFoundError)"));
     }
 
@@ -499,6 +499,6 @@ class ValueSummaryTest {
     @ParameterizedTest
     @MethodSource("値の有無")
     void 値がnullや空かどうかを値から判定する(@Nullable Object value, boolean absent) {
-        assertThat(ValueSummary.of(value).absent()).isEqualTo(absent);
+        assertThat(ValueSummary.of(value, SecretMask.NONE, SecretMask.Scope.SHAPE).absent()).isEqualTo(absent);
     }
 }

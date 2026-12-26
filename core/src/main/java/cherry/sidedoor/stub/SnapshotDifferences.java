@@ -57,6 +57,10 @@ final class SnapshotDifferences {
         return List.copyOf(differences.notes);
     }
 
+    /**
+     * 写せなかった部分を、どの形でも同じように数える。型の違う形を、写せない項目がそこにないというだけで、良い形とみなさないように
+     * する。
+     */
     private void noteOmissions(String path, ValueSnapshot value) {
         switch (value) {
             case Omitted omitted when !omitted.isCircular() -> note(path, omission(omitted));
@@ -113,7 +117,10 @@ final class SnapshotDifferences {
             case Entries(var entries) when made instanceof Entries other ->
                 compareEntries(path, entries, other.entries());
             case Fields fields when made instanceof Fields other -> compareFields(path, fields, other);
-            default -> note(path, "の型が違います(%s → %s)".formatted(recorded.kind(), made.kind()));
+            default -> {
+                note(path, "の型が違います(%s → %s)".formatted(recorded.kind(), made.kind()));
+                noteOmissions(path, recorded);
+            }
         }
     }
 
@@ -167,7 +174,11 @@ final class SnapshotDifferences {
         for (Map.Entry<String, ValueSnapshot> field : recorded.values().entrySet()) {
             String name = path.isEmpty() ? field.getKey() : path + "." + field.getKey();
             ValueSnapshot other = made.values().get(field.getKey());
-            if (other == null || isSame(field.getValue(), other)) {
+            if (other == null) {
+                noteOmissions(name, field.getValue());
+                continue;
+            }
+            if (isSame(field.getValue(), other)) {
                 continue;
             }
             if (writer.excludes(recorded.type(), field.getKey())) {

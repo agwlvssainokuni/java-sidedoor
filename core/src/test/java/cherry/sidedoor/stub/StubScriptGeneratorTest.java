@@ -81,6 +81,7 @@ import cherry.sidedoor.ErrorCode;
 import cherry.sidedoor.SidedoorException;
 import cherry.sidedoor.record.CallRecord;
 import cherry.sidedoor.record.CallRecorder;
+import cherry.sidedoor.record.SecretMask;
 import cherry.sidedoor.record.CallRecording;
 import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.record.RequestRecord;
@@ -868,7 +869,7 @@ public class StubScriptGeneratorTest {
 
     private final Samples samples = samples();
 
-    private final CallRecorder recorder = new CallRecorder();
+    private CallRecorder recorder = new CallRecorder(new SecretMask(List.of()));
 
     private RequestRecording recording = recorder.start("GET /");
 
@@ -892,7 +893,7 @@ public class StubScriptGeneratorTest {
     private CallRecording start(String name, @Nullable Object... arguments) {
         Method method = method(name);
         CallRecording call = recording.start(new CallTarget(Samples.class.getName(), MethodNotation.canonical(method)),
-                "", method.getReturnType() == void.class, false, arguments);
+                "", method.getReturnType() == void.class, false, null, arguments);
         assertThat(call).isNotNull();
         return call;
     }
@@ -1110,6 +1111,47 @@ public class StubScriptGeneratorTest {
                 .containsExactly("items は含めていません(UnmodifiableRandomAccessList)");
         assertThat(generate("strings", new LinkedHashSet<>(List.of("b", "a"))).notes()).isEmpty();
         assertThat(generate("collection", new HashMap<>(Map.of(1, "a")).values()).notes()).isEmpty();
+    }
+
+    /** 記録で値を隠す、既定の設定にする。 */
+    private void maskSecrets() {
+        recorder = new CallRecorder();
+        recording = recorder.start("GET /");
+    }
+
+    /** 隠した項目の分だけ、どの作り方にも注意が付く。それでも、型の違わない作り方を選ぶ。 */
+    @ParameterizedTest
+    @ValueSource(strings = { "customer", "versioned", "object" })
+    void 隠した項目は除いて同じ型の値を作り理由を示す(String method) {
+        maskSecrets();
+        StubScript script = generate(method, new Versioned(1L, 7, "秘密の値"));
+        assertThat(script.notes()).containsExactly(
+                "secret は含めていません(秘密の値なので隠しました。対象アプリの sidedoor.recording.mask で変えられます)");
+        assertThat(script.script()).doesNotContain("秘密の値\"");
+        assertThat(invoke(method)).isInstanceOfSatisfying(Versioned.class, made -> {
+            assertThat(made.getName()).isEqualTo("bob");
+            assertThat(made.getSecret()).isNull();
+        });
+    }
+
+    @Test
+    void 隠した引数は条件に含めない() {
+        maskSecrets();
+        start("find", "{noop}a").returned(bob());
+        assertThat(generate(0).script()).doesNotContain("{noop}")
+                .contains("// arg0 は、隠した値なので、条件に含めていません\n");
+        start("find", new Versioned(1L, 7, "秘密の値")).returned(bob());
+        assertThat(generate(0).script()).contains("arg0?.getId?.() === 1").doesNotContain("秘密の値", "ecret");
+    }
+
+    @Test
+    void 結果そのものを隠したときは作れない理由に設定の名前を示す() {
+        maskSecrets();
+        start("string").returned("{noop}a");
+        assertThatExceptionOfType(SidedoorException.class).isThrownBy(() -> generate(0)).satisfies(e -> {
+            assertThat(e.code()).isEqualTo(ErrorCode.SCRIPT_UNAVAILABLE);
+            assertThat(e).hasMessageContaining("sidedoor.recording.mask");
+        });
     }
 
     /** 何も注意せずに違う型の値を返すことのないようにする。 */
@@ -1705,7 +1747,7 @@ public class StubScriptGeneratorTest {
         for (int i = 0; i < 1000; i++) {
             start("lookup", i, "x").returned("1");
         }
-        assertThat(recording.start(new CallTarget("a.B", "c()"), "", false, false, new Object[0])).isNull();
+        assertThat(recording.start(new CallTarget("a.B", "c()"), "", false, false, null, new Object[0])).isNull();
         script = generate(0);
         assertThat(body(script)).isEqualTo("\"1\"");
         assertThat(script.notes()).singleElement().asString().startsWith("呼出しが多すぎて途中から記録していない");
@@ -1881,7 +1923,7 @@ public class StubScriptGeneratorTest {
     /** 記録した呼出しから作り、そのまま登録する。 */
     private StubScript generateSave(Class<?> store) {
         CallRecording call = recording.start(new CallTarget(store.getName(), "save(java.lang.Object)"), "", false,
-                false, new Object[] { new Slip("A1", "C1", 2, BigDecimal.ONE, null) });
+                false, null, new Object[] { new Slip("A1", "C1", 2, BigDecimal.ONE, null) });
         assertThat(call).isNotNull();
         call.returned("記録");
         return generate(0);
@@ -2152,7 +2194,7 @@ public class StubScriptGeneratorTest {
         CustomerFinder finder = factory.getProxy();
 
         CallRecording call = recording.start(new CallTarget(CustomerFinder.class.getName(), "find(java.lang.String)"),
-                "", false, false, new Object[] { "a" });
+                "", false, false, null, new Object[] { "a" });
         assertThat(call).isNotNull();
         call.returned(Optional.of(bob()));
         assertThat(generate(0).notes()).isEmpty();

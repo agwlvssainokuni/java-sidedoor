@@ -50,8 +50,7 @@ public record RequestInputs(List<String> values, List<String> changing) {
                 if (!(call.argumentValues().get(i) instanceof Fields(var _, var items))) {
                     // 引数にそのまま渡した UUID などは、対象を指すことが多い。
                     ValueSnapshot value = call.argumentValues().get(i);
-                    boolean varies = value instanceof Omitted
-                            || (value instanceof Scalar scalar && VolatileValues.isPointInTime(scalar));
+                    boolean varies = isUnknown(value) || (value instanceof Scalar scalar && VolatileValues.isPointInTime(scalar));
                     (varies ? changing : values).add(mark(argument, call.arguments().get(i)));
                     continue;
                 }
@@ -60,14 +59,21 @@ public record RequestInputs(List<String> values, List<String> changing) {
                     if (value instanceof Scalar scalar) {
                         boolean varies = VolatileValues.isPointInTime(scalar) || VolatileValues.isRandom(scalar);
                         (varies ? changing : values).add(mark(argument + "." + name, scalar.text()));
+                    } else if (value instanceof Omitted(var _, var secret) && secret != null) {
+                        values.add(mark(argument + "." + name, secret));
                     }
                 });
-                if (items.values().stream().anyMatch(item -> item.unwrapped() instanceof Omitted)) {
+                if (items.values().stream().anyMatch(item -> isUnknown(item.unwrapped()))) {
                     changing.add(mark(argument, call.arguments().get(i)));
                 }
             }
         }
         return new RequestInputs(limit(values), limit(changing));
+    }
+
+    /** 隠した値は、同じ値かどうかが分かる。 */
+    private static boolean isUnknown(ValueSnapshot value) {
+        return value instanceof Omitted(var _, var secret) && secret == null;
     }
 
     private static List<String> limit(List<String> marks) {

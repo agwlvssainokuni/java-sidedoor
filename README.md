@@ -143,7 +143,7 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) {
 
 - Spring Data のリポジトリは、インタフェースの名前を指定して呼び出せます。スタブの範囲には `execution(* com.example.repository..*(..))` のように加えます(`within` は当たりません)。
 - スタブが効くのは、アスペクトの範囲にあるメソッドだけです。範囲の外のメソッドにも登録はできますが、動きません。Web コンソールのスタブ一覧で、呼んだはずのスタブが「まだ動いていません」のままなら、範囲を確かめてください。
-- 呼出しを記録して2つのリクエストを比べるときは、サービスだけでなく、末端(リポジトリ、Mapper、DAO)もアスペクトの範囲に入れてください。結果が最初に食い違った場所が、より細かく分かります。1回目と同じ結果になるスタブのスクリプトも、記録から作れます([仕組みと限界](docs/architecture.md#38-呼出しの記録と比較))。
+- 呼出しを記録して2つのリクエストを比べるときは、サービスだけでなく、末端(リポジトリ、Mapper、DAO)もアスペクトの範囲に入れてください。結果が最初に食い違った場所が、より細かく分かります。1回目と同じ結果になるスタブのスクリプトも、記録から作れます([仕組みと限界](docs/architecture.md#38-呼出しの記録と比較))。記録には引数と戻り値が残ります。パスワードなどは既定で隠しますが、名前などで見分けるので、すべてを隠せるとは限りません。本物の個人情報や秘密の値を扱う環境では使わないでください。
 - 遅延読込みの関連を持つ JPA のエンティティは、そのままでは結果に表示できません。依存に `tools.jackson.datatype:jackson-datatype-hibernate7` を加えると、読み込んでいない関連を null として表示します(代わりに、JPA の `@Transient` の項目は表示されなくなります)。
 - DevTools で再起動すると、登録したスタブは消えます。`StubFileLoader` で起動時に一括登録すれば、再起動のたびに登録されます。
 - リバースプロキシを経由するときは、`Host` ヘッダを書き換えないでください。別オリジンからの要求とみなされ、拒否されることがあります。
@@ -184,6 +184,7 @@ stub-samples/
 | :--- | :--- | :--- |
 | `SIDEDOOR_API_KEY`(`sidedoor.api.key`) | 対象アプリ・webconsole・cli | 共有キー。3つに同じ値を設定する |
 | `SIDEDOOR_API_ENABLED=false`(`sidedoor.api.enabled`) | 対象アプリ | HTTP API を開かない |
+| `SIDEDOOR_RECORDING_MASK`(`sidedoor.recording.mask`) | 対象アプリ | 呼出しの記録で値を隠す、引数や項目の名前。既定は `password,passwd,pwd,passphrase,secret`。[見分け方](docs/architecture.md#秘密の値) |
 | `sidedoor.console.users[0].username` / `.password` | webconsole | Basic 認証の利用者。パスワードは `{bcrypt}` のハッシュでもよい |
 | `sidedoor.console.backend-url` | webconsole | 対象アプリの URL |
 

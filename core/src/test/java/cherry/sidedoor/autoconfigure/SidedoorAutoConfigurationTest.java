@@ -18,6 +18,7 @@ package cherry.sidedoor.autoconfigure;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -31,6 +32,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.context.ApplicationContext;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.context.annotation.ImportCandidates;
@@ -57,6 +59,7 @@ import org.springframework.web.servlet.HandlerMapping;
 
 import cherry.sidedoor.invoke.MethodInvoker;
 import cherry.sidedoor.record.CallRecorder;
+import cherry.sidedoor.record.SecretMask;
 import cherry.sidedoor.stub.StubFileLoader;
 import cherry.sidedoor.stub.StubInterception;
 import cherry.sidedoor.web.RecordingFilter;
@@ -195,9 +198,25 @@ class SidedoorAutoConfigurationTest {
             request.setContent("{\"enabled\": true}".getBytes(StandardCharsets.UTF_8));
             MockHttpServletResponse response = new MockHttpServletResponse();
             context.getBean("sidedoorServlet", ServletRegistrationBean.class).getServlet().service(request, response);
-            assertThat(response.getContentAsString()).isEqualTo("{\"enabled\":true}");
+            assertThat(response.getContentAsString()).startsWith("{\"enabled\":true,");
             assertThat(context.getBean(CallRecorder.class).isEnabled()).isTrue();
         });
+    }
+
+    @Test
+    void 記録で隠す値の名前を設定できる() {
+        web.run(context -> assertThat(maskedNames(context)).isEqualTo(SecretMask.DEFAULT_NAMES));
+        web.withPropertyValues("sidedoor.recording.mask=password, token")
+                .run(context -> assertThat(maskedNames(context)).containsExactly("password", "token"));
+        web.withPropertyValues("sidedoor.recording.mask[0]=password", "sidedoor.recording.mask[1]=token")
+                .run(context -> assertThat(maskedNames(context)).containsExactly("password", "token"));
+        web.withPropertyValues("sidedoor.recording.mask=").run(context -> assertThat(maskedNames(context)).isEmpty());
+        web.withPropertyValues("sidedoor.recording.mask=password,_")
+                .run(context -> assertThat(context).getFailure().rootCause().hasMessageContaining("[password, _]"));
+    }
+
+    private static List<String> maskedNames(ApplicationContext context) {
+        return context.getBean(CallRecorder.class).maskedNames();
     }
 
     @ParameterizedTest

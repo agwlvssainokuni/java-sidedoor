@@ -47,12 +47,20 @@ export interface MethodInfo {
   actualReturnType?: string
 }
 
+export interface RecordingState {
+  enabled: boolean
+  /** 値を隠す、引数や項目の名前。空なら何も隠さない。古い対象アプリでは付かない。 */
+  masked?: string[]
+}
+
 export interface StubInfo {
   className: string
   method: string
   script: string
   /** 登録してから動いた回数。古い対象アプリでは付かない。 */
   runs?: number
+  /** runs のうち、結果を差し替えた回数。古い対象アプリでは付かない。 */
+  replaced?: number
 }
 
 export interface InvokeReturned {

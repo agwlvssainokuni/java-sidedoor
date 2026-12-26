@@ -23,6 +23,7 @@ import type {
   InvokeResponse,
   MethodInfo,
   RecordDetail,
+  RecordingState,
   RecordScript,
   RecordSummary,
   StubInfo,
@@ -154,11 +155,11 @@ export function deleteAllStubs(signal?: AbortSignal) {
 // ---- 呼出しの記録 ----
 
 export function fetchRecording(signal?: AbortSignal) {
-  return request<{ enabled: boolean }>('/recording', { signal })
+  return request<RecordingState>('/recording', { signal })
 }
 
 export function putRecording(enabled: boolean, signal?: AbortSignal) {
-  return request<{ enabled: boolean }>('/recording', { method: 'PUT', body: { enabled }, signal })
+  return request<RecordingState>('/recording', { method: 'PUT', body: { enabled }, signal })
 }
 
 export async function fetchRecords(signal?: AbortSignal) {
