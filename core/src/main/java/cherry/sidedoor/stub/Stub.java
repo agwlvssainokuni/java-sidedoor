@@ -28,15 +28,18 @@ public final class Stub {
 
     private final Method method;
 
+    private final String name;
+
     private final String script;
 
     private final LongAdder runs = new LongAdder();
 
     private final LongAdder replaced = new LongAdder();
 
-    Stub(Class<?> type, Method method, String script) {
+    Stub(Class<?> type, Method method, String name, String script) {
         this.type = type;
         this.method = method;
+        this.name = name;
         this.script = script;
     }
 
@@ -48,6 +51,11 @@ public final class Stub {
     /** 対象のメソッド。継承したメソッドのときは、{@link #type()} の親で宣言されている。 */
     public Method method() {
         return method;
+    }
+
+    /** 同じメソッドのほかのスタブと区別する名前。なければ空文字。 */
+    public String name() {
+        return name;
     }
 
     /** 戻り値を作るスクリプト。 */
@@ -64,12 +72,17 @@ public final class Stub {
         return MethodNotation.canonical(method);
     }
 
-    /** スクリプトを動かした回数。失敗したときや、元の処理の結果をそのまま返したときも数える。 */
+    @Override
+    public String toString() {
+        return className() + "#" + new StubFileName(notation(), name);
+    }
+
+    /** スクリプトを動かした回数。失敗したときや、{@code proceed()} の結果をそのまま返したときも数える。 */
     public long runs() {
         return runs.sum();
     }
 
-    /** 結果を差し替えた回数。{@link #runs()} のうち、元の処理の結果をそのまま返した回を除く。スクリプトが失敗したときは、差し替えたと数える。 */
+    /** 結果を差し替えた回数。{@link #runs()} のうち、{@code proceed()} の結果をそのまま返した回を除く。スクリプトが失敗したときは、差し替えたと数える。 */
     public long replaced() {
         return replaced.sum();
     }

@@ -44,14 +44,18 @@ record Invocation(Method method, Class<?> targetClass, @Nullable Class<?> proxyC
                 proxy == null ? null : proxy.getClass());
     }
 
-    /** この呼出しに合うスタブのうち、登録時のクラスが呼出しの対象のクラスに最も近いもの。 */
-    @Nullable Stub nearest(Collection<Stub> stubs) {
+    /**
+     * この呼出しに合うスタブを、動かす順に並べたもの。登録時のクラスが呼出しの対象のクラスに近いものを先にし、同じクラスのものは
+     * {@link StubRegistry#ORDER} の順にする。
+     */
+    List<Stub> chain(Collection<Stub> stubs) {
         List<Stub> applicable = stubs.stream().filter(stub -> accepts(stub.type(), stub.method())).toList();
         if (applicable.size() <= 1) {
-            return applicable.isEmpty() ? null : applicable.getFirst();
+            return applicable;
         }
         List<Class<?>> order = types();
-        return applicable.stream().min(Comparator.comparingInt(stub -> order.indexOf(stub.type()))).orElseThrow();
+        return applicable.stream().sorted(Comparator.comparingInt((Stub stub) -> order.indexOf(stub.type()))
+                .thenComparing(StubRegistry.ORDER)).toList();
     }
 
     /** 呼出しの対象の型を、近い順に並べたもの。 */

@@ -22,6 +22,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 import org.jspecify.annotations.Nullable;
 
@@ -33,10 +34,19 @@ import cherry.sidedoor.resolve.MethodResolver;
 import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ScriptException;
 
-/** スタブを保持する。複数のスレッドから同時に使える。 */
+/** スタブを保持する。複数のスレッドから同時に使える。1つのメソッドに、名前で区別して複数を登録できる。 */
 public class StubRegistry {
 
-    private record Key(Class<?> type, String method) {
+    private static final int MAX_NAME = 100;
+
+    /** ファイル名にもするので、OS によって使えない文字は認めない。 */
+    private static final Pattern NAME = Pattern.compile("[^\\p{Cntrl}\\\\/:*?\"<>|]*+(?<![\\s.])");
+
+    /** 同じメソッドのスタブを動かす順。名前の順とし、名前のないものは最後にする。 */
+    static final Comparator<Stub> ORDER = Comparator.comparing((Stub stub) -> stub.name().isEmpty())
+            .thenComparing(Stub::name);
+
+    private record Key(Class<?> type, String method, String name) {
     }
 
     private final ClassResolver classResolver;
@@ -50,53 +60,93 @@ public class StubRegistry {
         this.scriptEvaluator = scriptEvaluator;
     }
 
-    /** スタブを登録する。登録済みなら上書きする。 */
+    /** 名前のないスタブを登録する。登録済みなら上書きする。 */
     public Stub register(String className, String method, @Nullable String script) {
+        return register(className, method, null, script);
+    }
+
+    /**
+     * スタブを登録する。同じ名前のものが登録済みなら上書きする。
+     *
+     * @param name 同じメソッドのほかのスタブと区別する名前。null か空文字なら、名前なし
+     */
+    public Stub register(String className, String method, @Nullable String name, @Nullable String script) {
         Class<?> type = classResolver.resolve(className);
         Method resolved = MethodResolver.resolve(type, method);
         if (script == null || script.isBlank()) {
             throw new SidedoorException(ErrorCode.INVALID_REQUEST, "スクリプトがありません");
         }
+        String checked = check(name);
         try {
             scriptEvaluator.checkSyntax(script);
         } catch (ScriptException e) {
             throw new SidedoorException(ErrorCode.SCRIPT_ERROR, String.valueOf(e.getMessage()), e.getCause());
         }
-        Stub stub = new Stub(type, resolved, script);
-        stubs.put(key(type, resolved), stub);
+        Stub stub = new Stub(type, resolved, checked, script);
+        stubs.put(key(type, resolved, checked), stub);
         return stub;
     }
 
-    /** スタブを得る。未登録なら {@link ErrorCode#STUB_NOT_FOUND} とする。 */
+    private static String check(@Nullable String name) {
+        if (name == null || name.isEmpty()) {
+            return "";
+        }
+        if (name.length() > MAX_NAME || !name.equals(name.strip()) || !NAME.matcher(name).matches()) {
+            throw new SidedoorException(ErrorCode.INVALID_REQUEST,
+                    "スタブの名前が正しくありません: %s(%d文字までで、\\ / : * ? \" < > | と改行は使えません。前後の空白と、終わりの . も使えません)"
+                            .formatted(name, MAX_NAME));
+        }
+        return name;
+    }
+
+    /** 名前のないスタブを得る。未登録なら {@link ErrorCode#STUB_NOT_FOUND} とする。 */
     public Stub get(String className, String method) {
-        Key key = key(className, method);
+        return get(className, method, null);
+    }
+
+    /**
+     * スタブを得る。未登録なら {@link ErrorCode#STUB_NOT_FOUND} とする。
+     *
+     * @param name null か空文字なら、名前のないもの
+     */
+    public Stub get(String className, String method, @Nullable String name) {
+        Key key = key(className, method, name);
         Stub stub = stubs.get(key);
         if (stub == null) {
-            throw new SidedoorException(ErrorCode.STUB_NOT_FOUND,
-                    "スタブが登録されていません: %s#%s".formatted(key.type().getName(), key.method()));
+            throw new SidedoorException(ErrorCode.STUB_NOT_FOUND, "スタブが登録されていません: %s#%s"
+                    .formatted(key.type().getName(), new StubFileName(key.method(), key.name())));
         }
         return stub;
     }
 
-    /** スタブを得る。未登録なら null。 */
+    /** 名前のないスタブを得る。未登録なら null。 */
     public @Nullable Stub find(String className, String method) {
-        return stubs.get(key(className, method));
+        return stubs.get(key(className, method, null));
     }
 
-    /** スタブを解除する。 */
+    /** 名前のないスタブを解除する。 */
     public boolean remove(String className, String method) {
-        return stubs.remove(key(className, method)) != null;
+        return remove(className, method, null);
     }
 
     /**
-     * 登録済みのスタブを、クラス名、メソッドの順に返す。
+     * スタブを解除する。
+     *
+     * @param name null か空文字なら、名前のないもの
+     */
+    public boolean remove(String className, String method, @Nullable String name) {
+        return stubs.remove(key(className, method, name)) != null;
+    }
+
+    /**
+     * 登録済みのスタブを、クラス名、メソッドの順に返す。同じメソッドのものは、動かす順にする。
      *
      * @param className 登録時のクラス名。null ならすべて
      */
     public List<Stub> list(@Nullable String className) {
         return stubs.values().stream()
                 .filter(stub -> className == null || stub.className().equals(className))
-                .sorted(Comparator.comparing(Stub::className).thenComparing(Stub::notation))
+                .sorted(Comparator.comparing(Stub::className).thenComparing(Stub::notation).thenComparing(ORDER))
                 .toList();
     }
 
@@ -108,7 +158,7 @@ public class StubRegistry {
      */
     public int clear(@Nullable String className) {
         return (int) list(className).stream()
-                .filter(stub -> stubs.remove(key(stub.type(), stub.method())) != null)
+                .filter(stub -> stubs.remove(key(stub.type(), stub.method(), stub.name())) != null)
                 .count();
     }
 
@@ -117,12 +167,12 @@ public class StubRegistry {
         return stubs.values();
     }
 
-    private Key key(String className, String method) {
+    private Key key(String className, String method, @Nullable String name) {
         Class<?> type = classResolver.resolve(className);
-        return key(type, MethodResolver.resolve(type, method));
+        return key(type, MethodResolver.resolve(type, method), name == null ? "" : name);
     }
 
-    private static Key key(Class<?> type, Method method) {
-        return new Key(type, MethodNotation.canonical(method));
+    private static Key key(Class<?> type, Method method, String name) {
+        return new Key(type, MethodNotation.canonical(method), name);
     }
 }

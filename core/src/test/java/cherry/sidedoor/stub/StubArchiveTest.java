@@ -132,6 +132,14 @@ class StubArchiveTest {
     }
 
     @Test
+    void 名前のあるスタブの項目にはアットマークに続けて名前を付ける() throws IOException {
+        registry.register(TARGET, "add(int,int)", "1");
+        registry.register(TARGET, "add(int,int)", "A-001", "2");
+        assertThat(names(StubArchive.create(registry.list(null)))).containsExactly(TARGET + "/add(int,int)@A-001.js",
+                TARGET + "/add(int,int).js");
+    }
+
+    @Test
     void 項目の順は渡したスタブの順のままにする() throws IOException {
         registry.register(TARGET, "add(long,long)", "2");
         registry.register(TARGET, "add(int,int)", "1");
@@ -157,18 +165,20 @@ class StubArchiveTest {
         registry.register(TARGET, "same(" + Target.Left.Same.class.getName() + ")", "null");
         registry.register(TARGET, "same(" + Target.Right.Same.class.getName() + ")", "null");
         registry.register(INNER, "text", "'日本語' + args[0]");
+        registry.register(INNER, "text", "注文 A-001", "'名前つき'");
 
         unzip(StubArchive.create(registry.list(null)), root);
         StubRegistry loaded = newRegistry();
         List<StubFileResult> results = new StubFileLoader(loaded).load(root);
 
-        assertThat(results).hasSize(6).allMatch(StubFileResult::succeeded);
+        assertThat(results).hasSize(7).allMatch(StubFileResult::succeeded);
         assertThat(loaded.list(null)).hasSameSizeAs(registry.list(null));
         List<Stub> expected = registry.list(null);
         List<Stub> actual = loaded.list(null);
         for (int i = 0; i < expected.size(); i++) {
             assertThat(actual.get(i).className()).isEqualTo(expected.get(i).className());
             assertThat(actual.get(i).notation()).isEqualTo(expected.get(i).notation());
+            assertThat(actual.get(i).name()).isEqualTo(expected.get(i).name());
             assertThat(actual.get(i).script()).isEqualTo(expected.get(i).script());
         }
     }

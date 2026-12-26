@@ -280,6 +280,25 @@ class SidedoorApiTest {
     }
 
     @Test
+    void 名前を付けて同じメソッドに複数のスタブを登録し動かす順に返す(CapturedOutput output) {
+        String named = query("/stub", "className", SERVICE, "method", "add(long,long)", "name", "注文 A&1");
+        assertThat(client.put(stub("add(long,long)"), "{\"script\":\"proceed() + 100\"}").json().has("name")).isFalse();
+        Response put = client.put(named, "{\"script\":\"arg0 === 1 ? 9 : proceed()\"}");
+        assertThat(put.body()).isEqualTo("{\"className\":\"" + SERVICE + "\",\"method\":\"add(long,long)\","
+                + "\"name\":\"注文 A&1\",\"script\":\"arg0 === 1 ? 9 : proceed()\",\"runs\":0,\"replaced\":0}");
+
+        assertThat(client.get("/stubs").json().get("stubs").valueStream().map(each -> each.path("name").asString("-")))
+                .containsExactly("注文 A&1", "-");
+        assertThat(output).contains("STUB_PUT class=" + SERVICE + " method=add(long,long)@注文 A&1 result=OK");
+
+        assertThat(client.delete(named).body()).isEqualTo("{\"removed\":1}");
+        assertError(client.get(named), 404, "STUB_NOT_FOUND");
+        assertThat(client.get(stub("add(long,long)")).status()).isEqualTo(200);
+        assertError(client.put(query("/stub", "className", SERVICE, "method", "add(long,long)", "name", "a/b"),
+                "{\"script\":\"1\"}"), 400, "INVALID_REQUEST");
+    }
+
+    @Test
     void スタブのエラー() {
         assertError(client.put(stub("add(long,long)"), "{\"script\":\" \"}"), 400, "INVALID_REQUEST");
         assertError(client.put(stub("add(long,long)"), "{}"), 400, "INVALID_REQUEST");

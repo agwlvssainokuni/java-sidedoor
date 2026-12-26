@@ -18,9 +18,14 @@ package cherry.sidedoor.stub;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.tuple;
+
+import java.util.List;
 
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.context.support.StaticApplicationContext;
 
 import cherry.sidedoor.ErrorCode;
@@ -84,6 +89,45 @@ class StubRegistryTest {
         assertThat(registry.get(A.class.getName(), "run()").script()).isEqualTo("1");
         assertThat(registry.find(A.class.getName(), "run()")).isSameAs(registry.get(A.class.getName(), "run()"));
         assertThat(registry.remove(A.class.getName(), "run()")).isTrue();
+    }
+
+    @Test
+    void 同じメソッドに名前で区別して登録でき動かす順に返す() {
+        String className = A.class.getName();
+        registry.register(className, "run()", "0");
+        registry.register(className, "run()", "b", "1");
+        registry.register(className, "run()", "10", "2");
+        registry.register(className, "run()", "9", "3");
+        registry.register(className, "run()", "", "4");
+        registry.register(className, "run()", "b", "5");
+        assertThat(registry.list(null)).extracting(Stub::name, Stub::script).containsExactly(tuple("10", "2"),
+                tuple("9", "3"), tuple("b", "5"), tuple("", "4"));
+        assertThat(registry.get(className, "run()", "b")).hasToString(className + "#run()@b");
+        assertThat(registry.get(className, "run()")).hasToString(className + "#run()");
+        assertFails(ErrorCode.STUB_NOT_FOUND, () -> registry.get(className, "run()", "c"));
+
+        assertThat(registry.remove(className, "run()", "b")).isTrue();
+        assertThat(registry.remove(className, "run()", "b")).isFalse();
+        assertThat(registry.remove(className, "run()")).isTrue();
+        assertThat(registry.list(null)).extracting(Stub::name).containsExactly("10", "9");
+        assertThat(registry.clear(null)).isEqualTo(2);
+    }
+
+    /** ファイル名にもするため。 */
+    @ParameterizedTest
+    @ValueSource(strings = { "a/b", "a\\b", "a:b", "a*", "a?", "\"a\"", "<a", "a>", "a|b", "a\nb", " a", "a ", "\u3000a", "a.", ".", " " })
+    void ファイル名に使えない名前は断る(String name) {
+        assertFails(ErrorCode.INVALID_REQUEST, () -> registry.register(A.class.getName(), "run()", name, "1"));
+        assertThat(registry.list(null)).isEmpty();
+    }
+
+    @Test
+    void 名前には日本語や記号を使え長さに上限がある() {
+        for (String name : List.of("注文 A-001", "01-更新を取り消す", "a@b.c", "(1)", "x".repeat(100))) {
+            assertThat(registry.register(A.class.getName(), "run()", name, "1").name()).isEqualTo(name);
+        }
+        assertFails(ErrorCode.INVALID_REQUEST,
+                () -> registry.register(A.class.getName(), "run()", "x".repeat(101), "1"));
     }
 
     @Test
