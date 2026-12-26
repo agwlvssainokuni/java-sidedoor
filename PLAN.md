@@ -123,6 +123,10 @@
   - [x] 更新を取り消す例で、決済とメールを実行しない
   - [x] 注文の画面に、試し方の手順を載せる
   - [x] 注文と出荷の要求を確かめ、400 と理由を返す
+- [x] 更新を取り消した成功を、本物の成功と見分けられるようにする
+  - [x] 記録と API に、更新が取り消されたかを加える
+  - [x] Web コンソールの記録に印を付ける
+- [x] Web コンソールで、取消しのスタブを用意したときに、注意を含む説明を出す
 
 ## 検証の記録
 
@@ -130,10 +134,10 @@
 
 | 対象 | 件数 |
 | :--- | ---: |
-| core(JUnit) | 1208 |
-| demo(JUnit) | 56 |
+| core(JUnit) | 1219 |
+| demo(JUnit) | 57 |
 | cli(JUnit) | 39 |
 | webconsole サーバ(JUnit) | 39 |
-| webconsole 画面(Vitest) | 287 |
-| integration(JUnit) | 87 |
-| e2e(Playwright、共有キーなし・あり) | 74 |
+| webconsole 画面(Vitest) | 294 |
+| integration(JUnit) | 94 |
+| e2e(Playwright、共有キーなし・あり) | 75 |

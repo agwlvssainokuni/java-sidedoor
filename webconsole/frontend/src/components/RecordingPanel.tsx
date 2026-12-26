@@ -53,6 +53,12 @@ function scriptMessage(s: RecordScript, id: ScriptShapeId, notes: string[]): OpM
     : { kind: 'warn', text: `作ったスクリプトには注意があります。${text}先頭のコメントを確かめ、必要なら直してから登録してください。` }
 }
 
+/** 取消しのスタブを用意したときの説明。外部への作用は取り消せないことを知らせる。 */
+const ROLLBACK_MESSAGE: OpMessage = {
+  kind: 'warn',
+  text: '更新だけを取り消すスクリプトを入れました。決済やメールの送信のような、データベースの外への作用は取り消せないので、別に差し替えてください。「登録」を押すと効きます。',
+}
+
 /** 作ったスクリプトを入れる。選べる形が複数あれば、書き足した形、条件つき、いつも返す形の順に並べて、先頭を入れる。 */
 function applyScript(s: RecordScript, prepare: Props['onPrepareStub']) {
   const shapes: ScriptShape[] = []
@@ -88,6 +94,7 @@ function RecordItem({
         <span className="rec-meta">
           <span className={`badge ${isFailedStatus(r.status) ? 'ng' : 'ok'}`}>{r.status}</span>
           {isReplaced(r) && <span className="badge warn">スタブで差し替え</span>}
+          {r.rolledBack && <span className="badge warn">更新を取り消し</span>}
           <span className="muted">{formatStarted(r.startedAt)}</span>
           <span className="muted">呼出し {r.callCount} 件</span>
           <span className="muted mono">#{r.id}</span>
@@ -294,7 +301,7 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
               comparison={rec.comparison.comparison}
               script={script}
               onPrepare={(c, m) => onPrepareStub(c, m)}
-              onPrepareRollback={(c, m) => onPrepareStub(c, m, ROLLBACK_SCRIPT)}
+              onPrepareRollback={(c, m) => onPrepareStub(c, m, ROLLBACK_SCRIPT, ROLLBACK_MESSAGE)}
             />
           )}
         </div>

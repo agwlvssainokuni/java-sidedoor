@@ -54,7 +54,7 @@ final class RecordViews {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record RecordView(long id, String startedAt, String request, int status, @Nullable ThrownView exception,
             @Nullable Boolean truncated, int callCount, @Nullable Boolean stubbed, @Nullable Boolean replaced,
-            @Nullable FirstCallView firstCall, @Nullable List<CallView> calls) {
+            @Nullable Boolean rolledBack, @Nullable FirstCallView firstCall, @Nullable List<CallView> calls) {
 
         static RecordView summary(RequestRecord record) {
             return of(record, null);
@@ -70,6 +70,7 @@ final class RecordViews {
                     record.status(), ThrownView.of(record.exception()), trueOrNull(record.truncated()),
                     record.calls().size(), trueOrNull(stubbed),
                     stubbed ? record.calls().stream().anyMatch(CallRecord::replaced) : null,
+                    trueOrNull(record.calls().stream().anyMatch(CallRecord::rolledBack)),
                     record.calls().isEmpty() ? null : FirstCallView.of(record.calls().getFirst()), calls);
         }
     }
@@ -85,13 +86,14 @@ final class RecordViews {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record CallView(int index, int depth, String className, String method, List<String> arguments, Outcome outcome,
             @Nullable String result, @Nullable ThrownView exception, @Nullable String transaction,
-            @Nullable Boolean stubbed, @Nullable Boolean replaced) {
+            @Nullable Boolean stubbed, @Nullable Boolean replaced, @Nullable Boolean rolledBack) {
 
         static CallView of(CallRecord call) {
             return new CallView(call.index(), call.depth(), call.target().className(), call.target().method(),
                     call.arguments(), call.exception() == null ? Outcome.RETURNED : Outcome.THREW,
                     call.result() == null ? null : call.result().text(), ThrownView.of(call.exception()),
-                    call.transaction(), trueOrNull(call.stubbed()), call.stubbed() ? call.replaced() : null);
+                    call.transaction(), trueOrNull(call.stubbed()), call.stubbed() ? call.replaced() : null,
+                    trueOrNull(call.rolledBack()));
         }
     }
 

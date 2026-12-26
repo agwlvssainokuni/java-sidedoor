@@ -17,6 +17,8 @@
 package cherry.sidedoor.record;
 
 import org.jspecify.annotations.Nullable;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.ClassUtils;
 
@@ -33,5 +35,21 @@ final class CurrentTransaction {
     /** 名前。トランザクションがないか、名前がなければ null。 */
     static @Nullable String name() {
         return AVAILABLE ? TransactionSynchronizationManager.getCurrentTransactionName() : null;
+    }
+
+    /**
+     * {@code @Transactional} のメソッドの処理の中で、そのトランザクションが取消しになっているか。
+     *
+     * <p>参加した内側の処理が取消しにしたときも、取消しになっている。{@code SUPPORTS} のように、トランザクションを始めずに
+     * 名前だけが付くときは、取り消すものがないので、false とする。
+     *
+     * @throws RuntimeException {@code @Transactional} のメソッドの処理の外のとき
+     */
+    static boolean isRollbackOnly() {
+        if (!AVAILABLE) {
+            return false;
+        }
+        TransactionStatus status = TransactionAspectSupport.currentTransactionStatus();
+        return status.hasTransaction() && status.isRollbackOnly();
     }
 }

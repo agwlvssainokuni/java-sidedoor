@@ -132,6 +132,58 @@ test.describe('注文のシナリオ', () => {
     }
   })
 
+  test('取消しのスタブを当てた成功には、更新を取り消した印が付く。外部への作用は別に差し替える', async ({ page }) => {
+    await stack.clearStubs()
+    expect((await stack.demoFetch('/sidedoor/v1/records', { method: 'DELETE' })).status).toBe(200)
+    expect((await stack.demoFetch('/sidedoor/v1/recording', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    })).status).toBe(200)
+    expect(await order('G-001', 'P002')).toBe(201)
+    expect(await order('G-001', 'P002')).toBe(409)
+
+    await page.goto(stack.consoleUrl)
+    await page.getByRole('tab', { name: '記録' }).click()
+    const first = page.getByRole('region', { name: '記録の一覧' }).getByRole('listitem').first()
+    const candidate = page.getByRole('region', { name: 'スタブの候補' })
+    await expect(first).toContainText('409')
+    await page.getByRole('button', { name: '比べる' }).click()
+    await page.getByRole('button', { name: /^取消しのスタブを用意/ }).click()
+    // 登録する場面でも、外部への作用は取り消せないことが分かる。
+    await expect(page.getByText('更新だけを取り消すスクリプトを入れました。')).toBeInViewport({ ratio: 1 })
+    await expect(page.getByText('データベースの外への作用は取り消せないので、別に差し替えてください。「登録」を押すと効きます。')).toBeVisible()
+    await page.getByRole('button', { name: '登録' }).click()
+    await expect(page.getByText('登録しました。')).toBeVisible()
+
+    // 1回目は成功と返るが、注文は残らない。
+    expect(await order('G-002', 'P002')).toBe(201)
+    expect((await stack.demoFetch('/api/orders/G-002')).status).toBe(404)
+    await page.getByRole('tab', { name: '記録' }).click()
+    const placed = page.getByRole('region', { name: '記録の一覧' }).getByRole('listitem').filter({ hasText: '"G-002"' }).filter({ hasText: 'place(' })
+    await expect(placed.first()).toContainText('201')
+    await expect(placed.first()).toContainText('更新を取り消し')
+    await expect(placed.first()).not.toContainText('スタブで差し替え')
+
+    // 決済は取り消されないので、2回目は失敗する。候補のとおりに差し替えると、何度でも送れる。
+    expect(await order('G-002', 'P002')).toBe(409)
+    await expect(placed).toHaveCount(2)
+    await expect(placed.first()).toContainText('409')
+    await expect(placed.first()).not.toContainText('更新を取り消し')
+    await page.getByRole('button', { name: '比べる' }).click()
+    await expect(candidate).toContainText('PaymentGateway#charge(String,BigDecimal)')
+    await expect(candidate).toContainText('"G-002"')
+    await candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
+    await page.getByRole('button', { name: '登録' }).click()
+    await expect(page.getByText('登録しました。')).toBeVisible()
+    for (let i = 0; i < 2; i++) expect(await order('G-002', 'P002')).toBe(201)
+    await page.getByRole('tab', { name: '記録' }).click()
+    await expect(placed).toHaveCount(4)
+    await expect(placed.first()).toContainText('スタブで差し替え')
+    await expect(placed.first()).toContainText('更新を取り消し')
+    await stack.clearStubs()
+  })
+
   test('当てる場所を変えても、同じ注文を送り直せる', async () => {
     const put = async (dir: string) => {
       await stack.clearStubs()

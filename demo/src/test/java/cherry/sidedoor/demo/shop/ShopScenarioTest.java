@@ -536,6 +536,28 @@ class ShopScenarioTest {
         }
     }
 
+    @Test
+    void rollbackのスタブを当てた注文の記録には更新が残らない印が付き外した注文には付かない() throws IOException {
+        assertThat(load("rollback")).isEqualTo(3);
+        record(true);
+        assertThat(place().status()).isEqualTo(201);
+        JsonNode cancelled = records(1).get(0);
+        assertThat(cancelled.get("rolledBack").booleanValue()).isTrue();
+        assertThat(rolledBack(cancelled)).containsExactly("OrderService.place");
+
+        client.delete().uri("/sidedoor/v1/stubs").retrieve().toBodilessEntity();
+        assertThat(place().status()).isEqualTo(201);
+        JsonNode registered = records(2).get(0);
+        assertThat(registered.has("rolledBack")).isFalse();
+        assertThat(rolledBack(registered)).isEmpty();
+    }
+
+    /** 更新が残らない印の付いた呼出し。 */
+    private List<String> rolledBack(JsonNode record) {
+        return get("/sidedoor/v1/record?id={id}", record.get("id").asLong()).body().get("calls").valueStream()
+                .filter(call -> call.has("rolledBack")).map(ShopScenarioTest::name).toList();
+    }
+
     private Result placeWith(Map<String, Object> body) {
         return exchange(client.post().uri("/api/orders").contentType(MediaType.APPLICATION_JSON).body(body));
     }

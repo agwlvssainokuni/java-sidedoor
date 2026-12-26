@@ -47,6 +47,9 @@ public final class CallRecording {
     /** スタブが結果を差し替えたか。 */
     private boolean replaced;
 
+    /** 正常に戻ったが、始めたトランザクションが取消しになっていたか。 */
+    private boolean rolledBack;
+
     /** 終わった順。終わっていなければ -1。 */
     private int finishOrder = -1;
 
@@ -80,6 +83,7 @@ public final class CallRecording {
     /** 正常に戻った。 */
     public void returned(@Nullable Object value) {
         try {
+            rolledBack = startsTransaction && isRollbackOnly();
             if (returnsVoid) {
                 recording.finish(this, null, null, null);
             } else {
@@ -87,6 +91,15 @@ public final class CallRecording {
             }
         } catch (Throwable e) {
             // 記録に残らないだけで、元の処理は続ける。
+        }
+    }
+
+    /** 今のトランザクションが取消しになっているか。調べられなければ、ほかの項目は残せるよう、false とする。 */
+    private static boolean isRollbackOnly() {
+        try {
+            return CurrentTransaction.isRollbackOnly();
+        } catch (Throwable e) {
+            return false;
         }
     }
 
@@ -121,6 +134,6 @@ public final class CallRecording {
 
     CallRecord toRecord(int index) {
         return new CallRecord(index, depth, finishOrder, target, arguments, argumentValues, result, snapshot,
-                exception, transaction, startsTransaction, stubbed, replaced);
+                exception, transaction, startsTransaction, stubbed, replaced, rolledBack);
     }
 }

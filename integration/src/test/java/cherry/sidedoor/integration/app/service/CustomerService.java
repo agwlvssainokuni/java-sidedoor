@@ -20,7 +20,9 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 import cherry.sidedoor.integration.app.domain.Customer;
 import cherry.sidedoor.integration.app.domain.CustomerJdbcRepository;
@@ -51,5 +53,24 @@ public class CustomerService {
     /** 顧客を JDBC で登録する。同じ名前の顧客がいれば、トランザクションの確定を待たず、その場で失敗する。 */
     public int registerByJdbc(String name) {
         return customerJdbc.insert(name, LocalDate.now(ZoneId.systemDefault()));
+    }
+
+    /** 顧客を登録できるかを試す。更新は、自分で取り消す。 */
+    public Registration tryRegister(String name) {
+        Registration registration = register(name);
+        TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+        return registration;
+    }
+
+    /** {@link #tryRegister} を、呼出し元とは別のトランザクションで行う。 */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Registration tryRegisterSeparately(String name) {
+        return tryRegister(name);
+    }
+
+    /** {@link #tryRegister} を、トランザクションを始めずに行う。リポジトリが自身のトランザクションで確定するので、更新は残る。 */
+    @Transactional(propagation = Propagation.SUPPORTS)
+    public Registration tryRegisterWithoutTransaction(String name) {
+        return tryRegister(name);
     }
 }

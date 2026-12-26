@@ -101,6 +101,7 @@ export function RecordCalls({
               ) : (
                 c.stubbed && <span className="badge off">スタブから元の処理</span>
               )}
+              {c.rolledBack && <span className="badge warn">更新を取り消し</span>}
               <Button
                 className="small"
                 onClick={() => onPrepare(c.className, c.method)}

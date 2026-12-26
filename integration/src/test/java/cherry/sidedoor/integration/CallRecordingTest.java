@@ -35,6 +35,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.transaction.UnexpectedRollbackException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import cherry.sidedoor.integration.ApiClient.Response;
@@ -110,6 +111,28 @@ class CallRecordingTest {
                     .get("/sidedoor/v1/comparison?base=" + base + "&target=" + target.get("id").longValue());
             assertThat(response.status()).as(response.body()).isEqualTo(200);
             return response.json();
+        }
+
+        /** 要求を1つ送り、応答のステータスを確かめて、その記録の一覧の項目を返す。 */
+        JsonNode recorded(String path, int status) {
+            client.send("DELETE", "/sidedoor/v1/records", null);
+            assertThat(user.send("POST", path, null).status()).isEqualTo(status);
+            return records(1).getFirst();
+        }
+
+        /** 更新が残らない成功の印の付いた呼出しを、一覧の印と食い違わないことを確かめて返す。 */
+        List<String> rolledBack(JsonNode record) {
+            List<String> names = calls(record).valueStream().filter(call -> call.has("rolledBack")).map(call -> {
+                assertThat(call.get("rolledBack").booleanValue()).isTrue();
+                assertThat(call.get("outcome").stringValue()).isEqualTo("RETURNED");
+                return call.get("className").stringValue().replaceFirst(".*\\.", "") + "."
+                        + call.get("method").stringValue().replaceFirst("\\(.*", "");
+            }).toList();
+            assertThat(record.has("rolledBack")).as(record.toString()).isEqualTo(!names.isEmpty());
+            if (!names.isEmpty()) {
+                assertThat(record.get("rolledBack").booleanValue()).isTrue();
+            }
+            return names;
         }
 
         /** 記録した呼出しと同じ結果になるスクリプトを作る。登録はしない。 */
@@ -318,6 +341,78 @@ class CallRecordingTest {
             assertThat(exception.get("type").stringValue()).isEqualTo(DuplicateKeyException.class.getName());
         }
 
+        @Test
+        void 取消しのスタブを当てた成功には印を付け外した成功には付けない() {
+            client.putStub(CustomerService.class, "register", RollbackStubTest.ROLLBACK);
+            assertThat(rolledBack(recorded("/api/customers/bob", 200))).containsExactly("CustomerService.register");
+            assertThat(customers.findByName("bob")).isEmpty();
+
+            client.clearStubs();
+            assertThat(rolledBack(recorded("/api/customers/bob", 200))).isEmpty();
+            assertThat(customers.findByName("bob")).isPresent();
+        }
+
+        /** 取消しになっていても、例外で終わった呼出しには付けない。 */
+        @Test
+        void 失敗した呼出しには取消しの印を付けない() {
+            JsonNode thrown = recorded("/api/customers/alice/jdbc", 500);
+            assertThat(calls(thrown)).extracting(call -> call.get("outcome").stringValue())
+                    .containsExactly("THREW", "THREW");
+            assertThat(rolledBack(thrown)).isEmpty();
+
+            client.putStub(CustomerService.class, "register", RollbackStubTest.ROLLBACK
+                    + "throw new (Java.type('java.lang.IllegalStateException'))('x')");
+            JsonNode cancelled = recorded("/api/customers/bob", 500);
+            assertThat(calls(cancelled).get(0).get("outcome").stringValue()).isEqualTo("THREW");
+            assertThat(rolledBack(cancelled)).isEmpty();
+
+            // 確定時の失敗は、戻った時点では取消しになっていない。
+            client.clearStubs();
+            JsonNode uncommitted = recorded("/api/customers/alice", 500);
+            assertThat(calls(uncommitted).get(0).get("outcome").stringValue()).isEqualTo("RETURNED");
+            assertThat(rolledBack(uncommitted)).isEmpty();
+        }
+
+        @Test
+        void アプリ自身が取消しにした成功にも印を付ける() {
+            JsonNode record = recorded("/api/customers/bob/trial", 200);
+            assertThat(record.has("stubbed")).isFalse();
+            assertThat(rolledBack(record)).containsExactly("CustomerService.tryRegister");
+            assertThat(customers.findByName("bob")).isEmpty();
+        }
+
+        /** 外側のメソッドは正常に戻るが、その確定に失敗する。 */
+        @Test
+        void 参加した内側の処理が取消しにすればトランザクションを始めた外側の呼出しに印を付ける() {
+            JsonNode record = recorded("/api/customers/bob/enrollment/together", 500);
+            assertThat(record.at("/exception/type").stringValue())
+                    .isEqualTo(UnexpectedRollbackException.class.getName());
+            assertThat(rolledBack(record)).containsExactly("EnrollmentService.enrollTogether");
+
+            client.putStub(CustomerService.class, "register", RollbackStubTest.ROLLBACK_WITH_TEMPLATE);
+            assertThat(rolledBack(recorded("/api/customers/bob", 500))).as("TransactionTemplate で参加したとき")
+                    .containsExactly("CustomerService.register");
+            assertThat(customers.findByName("bob")).isEmpty();
+        }
+
+        @Test
+        void 内側の別のトランザクションだけが取り消されれば外側の呼出しには印を付けない() {
+            JsonNode record = recorded("/api/customers/bob/enrollment/separately", 200);
+            assertThat(rolledBack(record)).containsExactly("CustomerService.tryRegisterSeparately");
+            assertThat(calls(record)).extracting(call -> call.get("depth").intValue()).containsExactly(0, 1, 2, 1, 2);
+            assertThat(customers.findByName("bob")).isPresent();
+        }
+
+        /** {@code SUPPORTS} では、トランザクションがなくても、その名前が付く。 */
+        @Test
+        void 取り消すトランザクションがなければ印を付けない() {
+            JsonNode record = recorded("/api/customers/bob/trial/without-transaction", 200);
+            assertThat(calls(record).get(0).get("transaction").stringValue())
+                    .isEqualTo(CustomerService.class.getName() + ".tryRegisterWithoutTransaction");
+            assertThat(rolledBack(record)).isEmpty();
+            assertThat(customers.findByName("bob")).isPresent();
+        }
+
         /** 顧客の注文に触れない要求と、注文の顧客と商品に触れない要求の、結果と SQL の数。 */
         private String statisticsOf(Statistics statistics) {
             statistics.clear();
@@ -344,9 +439,16 @@ class CallRecordingTest {
             assertThat(kinds(comparison)).containsExactly("EXCEPTION");
             assertTarget(suggested(comparison), CustomerService.class, "register(java.lang.String)");
         }
+
+        @Test
+        void 更新を取り消しても始めたメソッドが分からないので印は付かない() {
+            client.putStub(CustomerService.class, "register", RollbackStubTest.ROLLBACK_WITH_TEMPLATE);
+            assertThat(rolledBack(recorded("/api/customers/bob", 200))).isEmpty();
+            assertThat(customers.findByName("bob")).isEmpty();
+        }
     }
 
-    /** トランザクションの名前は引数型を含まないので、オーバーロードしたメソッドでは同じになる。 */
+    /** トランザクションの名前は引数型を含まないので、オーバーロードしたメソッドでは同じになる。取消しになっているかは調べられない。 */
     @Test
     void 同じ名前のトランザクションの中の呼出しは始めたものとみなさない() {
         CallRecorder recorder = new CallRecorder();

@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import cherry.sidedoor.integration.app.service.CustomerService;
 import cherry.sidedoor.integration.app.service.CustomerService.Registration;
+import cherry.sidedoor.integration.app.service.EnrollmentService;
 
 @RestController
 @RequestMapping("/api/customers/{name}")
@@ -30,8 +31,11 @@ public class CustomerController {
 
     private final CustomerService customerService;
 
-    public CustomerController(CustomerService customerService) {
+    private final EnrollmentService enrollmentService;
+
+    public CustomerController(CustomerService customerService, EnrollmentService enrollmentService) {
         this.customerService = customerService;
+        this.enrollmentService = enrollmentService;
     }
 
     @PostMapping
@@ -42,5 +46,25 @@ public class CustomerController {
     @PostMapping("/jdbc")
     public int registerByJdbc(@PathVariable String name) {
         return customerService.registerByJdbc(name);
+    }
+
+    @PostMapping("/trial")
+    public Registration tryRegister(@PathVariable String name) {
+        return customerService.tryRegister(name);
+    }
+
+    @PostMapping("/trial/without-transaction")
+    public Registration tryRegisterWithoutTransaction(@PathVariable String name) {
+        return customerService.tryRegisterWithoutTransaction(name);
+    }
+
+    @PostMapping("/enrollment/together")
+    public Registration enrollTogether(@PathVariable String name) {
+        return enrollmentService.enrollTogether(name);
+    }
+
+    @PostMapping("/enrollment/separately")
+    public Registration enrollSeparately(@PathVariable String name) {
+        return enrollmentService.enrollSeparately(name);
     }
 }
