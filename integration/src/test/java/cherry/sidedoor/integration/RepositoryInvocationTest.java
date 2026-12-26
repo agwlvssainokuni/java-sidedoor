@@ -179,20 +179,20 @@ class RepositoryInvocationTest extends AppTest {
     }
 
     /**
-     * 一覧と正規の表記は消去した型のままなので、主キーもエンティティも Object になる。総称型の引数がある候補には、実際の型を
-     * {@code actualMethod} として添える。
+     * 一覧と正規の表記は消去した型のままなので、主キーもエンティティも Object になる。総称型の引数や戻り値がある候補には、
+     * 実際の型を {@code actualMethod} と {@code actualReturnType} として添える。
      */
     @ParameterizedTest
     @CsvSource(delimiter = '|', nullValues = "-", textBlock = """
-            findById   | findById(Object)   | java.util.Optional | findById(Long)
-            save       | save(Object)       | java.lang.Object   | save(Product)
-            saveAll    | saveAll(Iterable)  | java.util.List     | -
-            deleteById | deleteById(Object) | void               | deleteById(Long)
-            findByCode | findByCode(String) | java.util.Optional | -
-            require    | require(String)    | cherry.sidedoor.integration.app.domain.Product | -
+            findById   | findById(Object)   | java.util.Optional | findById(Long)   | Optional<Product>
+            save       | save(Object)       | java.lang.Object   | save(Product)    | Product
+            saveAll    | saveAll(Iterable)  | java.util.List     | -                | List<Product>
+            deleteById | deleteById(Object) | void               | deleteById(Long) | -
+            findByCode | findByCode(String) | java.util.Optional | -                | Optional<Product>
+            require    | require(String)    | cherry.sidedoor.integration.app.domain.Product | - | -
             """)
     void メソッドの候補に継承したものも含まれる(String name, String shortMethod, String returnType,
-            @Nullable String actualMethod) {
+            @Nullable String actualMethod, @Nullable String actualReturnType) {
         Response response = client.get(ApiClient.query("/sidedoor/v1/methods", "className",
                 ProductRepository.class.getName(), "methodName", name));
         assertThat(texts(response.json().get("methods"), "shortMethod")).containsExactly(shortMethod);
@@ -202,6 +202,11 @@ class RepositoryInvocationTest extends AppTest {
             assertThat(method.has("actualMethod")).isFalse();
         } else {
             assertThat(method.get("actualMethod").stringValue()).isEqualTo(actualMethod);
+        }
+        if (actualReturnType == null) {
+            assertThat(method.has("actualReturnType")).isFalse();
+        } else {
+            assertThat(method.get("actualReturnType").stringValue()).isEqualTo(actualReturnType);
         }
     }
 

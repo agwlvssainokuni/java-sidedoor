@@ -338,6 +338,18 @@ class SidedoorApiTest {
     }
 
     @Test
+    void 総称型の戻り値の実際の型を候補に添える() {
+        String repository = TargetService.ItemRepository.class.getName();
+        assertThat(client.get(query("/methods", "className", repository, "methodName", "all")).body())
+                .isEqualTo("{\"methods\":[{\"method\":\"all()\",\"shortMethod\":\"all()\","
+                        + "\"returnType\":\"java.util.List\",\"declaringClass\":\""
+                        + TargetService.GenericBase.class.getName() + "\",\"actualReturnType\":\"List<Item>\"}]}");
+        assertThat(client.get(query("/methods", "className", TargetService.GenericBase.class.getName())).json()
+                .get("methods")).isNotEmpty()
+                .allSatisfy(method -> assertThat(method.has("actualReturnType")).isFalse());
+    }
+
+    @Test
     void 型変数を解決できないときと総称型でないときは実際の型を添えない() {
         String generic = TargetService.GenericBase.class.getName();
         assertThat(client.get(query("/methods", "className", generic, "methodName", "find")).body())

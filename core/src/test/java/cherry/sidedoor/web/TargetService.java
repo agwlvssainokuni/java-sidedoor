@@ -117,6 +117,10 @@ public class TargetService {
         public void listed(List<T> items) {
         }
 
+        public List<T> all() {
+            return List.of();
+        }
+
         public void plain(String note) {
         }
     }
