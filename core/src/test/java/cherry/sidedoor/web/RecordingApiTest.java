@@ -707,6 +707,8 @@ class RecordingApiTest {
                 "{\"script\": \"throw new (Java.type('java.lang.IllegalStateException'))('x')\"}");
         app.get("/void");
         List<JsonNode> records = records(2);
+        // エラー画面の処理が終わると、その呼出しを加えて置き換わる。比べる途中で変わらないよう、待つ。
+        awaitCalls(records.getFirst(), 2);
         long target = records.getFirst().get("id").longValue();
         long base = records.getLast().get("id").longValue();
         assertThat(records.getFirst().get("suggestedBase").longValue()).isEqualTo(base);
