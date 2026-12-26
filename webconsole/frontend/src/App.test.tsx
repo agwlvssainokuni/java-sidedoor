@@ -290,6 +290,19 @@ describe('App', () => {
     expect(within(history).getByText('呼出しの履歴はありません。')).toBeInTheDocument()
   })
 
+  it('履歴の行に引数を添えるので、同じメソッドの呼出しを見分けて選べる', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem('sidedoor.history', JSON.stringify(['[5, 6]', '// 例\n[7,\n 8]', ''].map((script, i) => (
+      { className: SS, method: M2, beanName: '', script, at: 3 - i }
+    ))))
+    render(<App />)
+    const rows = within(screen.getByRole('region', { name: '履歴' })).getAllByRole('listitem')
+    expect(rows.map((r) => r.querySelector('.item-arg')!.textContent)).toEqual(['[5, 6]', '[7, 8]', '(引数なし)'])
+    // 選んで入るのは、省く前の元のスクリプト。
+    await user.click(within(rows[1]!).getByRole('button', { name: /\[7, 8\]/ }))
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '引数のスクリプト' })).toHaveTextContent('// 例'))
+  })
+
   it('履歴を選ぶと、クラス・Bean・メソッド・スクリプトに反映して呼出しのタブを開く', async () => {
     const user = userEvent.setup()
     localStorage.setItem('sidedoor.history', JSON.stringify([

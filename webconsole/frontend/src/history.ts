@@ -25,6 +25,24 @@ export const HISTORY_KEY = 'sidedoor.history'
 const KEY = HISTORY_KEY
 export const HISTORY_LIMIT = 20
 
+const PREVIEW_MAX = 120
+
+/**
+ * 一覧の行に添える、引数のスクリプトの1行表示。コメントだけの行は除き、空白と改行は1つの空白にまとめる。
+ * 残りの幅での省略は CSS に任せ、ここでは読み上げが長くなりすぎないところで切る。
+ */
+export function scriptPreview(script: string): string {
+  const code = script
+    .split(/\r\n|\r|\n/)
+    .filter((line) => !line.trimStart().startsWith('//'))
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (code === '') return '(引数なし)'
+  const chars = Array.from(code)
+  return chars.length <= PREVIEW_MAX ? code : `${chars.slice(0, PREVIEW_MAX).join('')}…`
+}
+
 function isEntry(v: unknown): v is HistoryEntry {
   if (typeof v !== 'object' || v === null) return false
   const e = v as Record<string, unknown>
