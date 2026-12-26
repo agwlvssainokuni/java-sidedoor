@@ -53,7 +53,7 @@
 | 404 | `BEAN_NOT_FOUND` | 条件に合う Bean がない |
 | 404 | `METHOD_NOT_FOUND` | 該当するメソッドがない |
 | 404 | `STUB_NOT_FOUND` | スタブが登録されていない |
-| 404 | `RECORD_NOT_FOUND` | 記録がない(古くなって消えたものを含む) |
+| 404 | `RECORD_NOT_FOUND` | 記録がない。新しい記録に押し出されて消えたものなら、`message` でその理由と、記録し直すことを示す |
 | 404 | `PATH_NOT_FOUND` | 定義されていないパス |
 | 405 | `HTTP_METHOD_NOT_ALLOWED` | パスに許可しない HTTP メソッド。許可するものを `Allow` ヘッダに示す |
 | 409 | `BEAN_AMBIGUOUS` | 型に合う Bean が複数あり、`@Primary` などでも1つに決まらない |

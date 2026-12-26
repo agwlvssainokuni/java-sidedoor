@@ -312,7 +312,10 @@ public class SidedoorServlet extends HttpServlet {
     private RequestRecord record(long id) {
         RequestRecord record = recorder.find(id);
         if (record == null) {
-            throw new SidedoorException(ErrorCode.RECORD_NOT_FOUND, "記録がありません: " + id);
+            throw new SidedoorException(ErrorCode.RECORD_NOT_FOUND, recorder.isPushedOut(id)
+                    ? "記録 %d は、新しい記録に押し出されて消えました(残るのは新しい%d件まで)。同じリクエストを送り直して、記録し直してください。"
+                            .formatted(id, CallRecorder.MAX_RECORDS)
+                    : "記録がありません: " + id);
         }
         return record;
     }
