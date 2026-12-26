@@ -24,10 +24,12 @@ import { useVisible } from './useVisible'
 /** スタブ一覧を自動で取り直す間隔(ミリ秒)。前の応答が終わってから数える。 */
 export const STUBS_REFRESH_MS = 5000
 
+const definition = ({ className, method, script }: StubInfo) => [className, method, script]
+
 /**
  * スタブ一覧の取得と、自動の取り直し。画面が見えている間、CLI などでの登録・解除を取り込む。
  * busyRef が立っている間(登録・解除の最中)と手動の取得の間は、自動の取得を飛ばす。
- * 自動か手動かによらず、取得で中身が変わったら onChange を呼ぶ(操作のあとの取得で、外からの変更が見つかることもある)。
+ * 自動か手動かによらず、取得で登録の内容が変わったら onChange を呼ぶ(操作のあとの取得で、外からの変更が見つかることもある)。
  */
 export function useStubs(busyRef: RefObject<boolean>, onChange: () => void) {
   const [stubs, setStubs] = useState<StubInfo[]>([])
@@ -45,10 +47,12 @@ export function useStubs(busyRef: RefObject<boolean>, onChange: () => void) {
   const show = useCallback((data: StubInfo[]) => {
     setFailure(null)
     setLoaded(true)
-    if (sameJson(stubsRef.current, data)) return
+    const prev = stubsRef.current
+    if (sameJson(prev, data)) return
     stubsRef.current = data
     setStubs(data)
-    onChangeRef.current()
+    // 動いた回数は、呼ばれるたびに変わる。それだけなら、登録状況は変わっていない。
+    if (!sameJson(prev.map(definition), data.map(definition))) onChangeRef.current()
   }, [])
   const fail = useCallback((f: Failure) => setFailure((p) => (p !== null && sameJson(p, f) ? p : f)), [])
 

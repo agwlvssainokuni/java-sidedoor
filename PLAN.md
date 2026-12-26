@@ -136,6 +136,7 @@
 - [x] Web コンソールで、行末の `;` がなく、次の行が続きとして読まれるときに知らせる
 - [x] Web コンソールの履歴で、失敗した呼出しに印を付ける
 - [x] Web コンソールのメソッドの候補で、戻り値を総称型の中まで示す(`Optional<Customer>` など)
+- [x] スタブが動いた回数を数え、Web コンソールのスタブ一覧に示す
 
 ## 検証の記録
 
@@ -143,10 +144,10 @@
 
 | 対象 | 件数 |
 | :--- | ---: |
-| core(JUnit) | 1250 |
-| demo(JUnit) | 57 |
+| core(JUnit) | 1252 |
+| demo(JUnit) | 58 |
 | cli(JUnit) | 39 |
 | webconsole サーバ(JUnit) | 39 |
-| webconsole 画面(Vitest) | 341 |
+| webconsole 画面(Vitest) | 342 |
 | integration(JUnit) | 94 |
-| e2e(Playwright、共有キーなし・あり) | 85 |
+| e2e(Playwright、共有キーなし・あり) | 86 |

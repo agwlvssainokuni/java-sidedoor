@@ -51,6 +51,8 @@ export interface StubInfo {
   className: string
   method: string
   script: string
+  /** 登録してから動いた回数。古い対象アプリでは付かない。 */
+  runs?: number
 }
 
 export interface InvokeReturned {
