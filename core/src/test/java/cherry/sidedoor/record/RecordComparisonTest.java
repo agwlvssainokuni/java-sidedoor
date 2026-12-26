@@ -269,16 +269,14 @@ class RecordComparisonTest {
                 record(409, throwing(REGISTER, shipped, returning(FIND, Instant.MAX)))))).isEqualTo(REGISTER);
     }
 
-    /** スタブの値は、わざと違えてあることが多い。もう差し替えたものを勧めても、先へ進まない。 */
+    /** 状態を直し忘れたスタブのように、スタブの値そのものが、失敗の原因になることがある。 */
     @Test
-    void 内側の違いがスタブの値だけなら例外を投げた呼出しを候補にする() {
+    void 内側の違いがスタブの値だけならそのスタブを候補にする() {
         RequestRecord base = record(200, returning(REGISTER, "OK", returning(FIND, new Dto(1, "a"))));
-        assertThat(suggested(RecordComparison.of(base, record(409,
-                throwing(REGISTER, new IllegalStateException(), stubbed(FIND, new Dto(9, "a"), true))))))
-                .isEqualTo(REGISTER);
-        // null や空にしたのなら、それが原因になりうる。
-        assertThat(suggested(RecordComparison.of(base, record(409,
-                throwing(REGISTER, new IllegalStateException(), stubbed(FIND, null, true)))))).isEqualTo(FIND);
+        for (Dto value : new Dto[] { new Dto(9, "a"), null }) {
+            assertThat(suggested(RecordComparison.of(base, record(409,
+                    throwing(REGISTER, new IllegalStateException(), stubbed(FIND, value, true)))))).isEqualTo(FIND);
+        }
     }
 
     private static final CallTarget LOGIN = new CallTarget("a.Accounts", "login()");

@@ -277,12 +277,8 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
         return (kind == Kind.EXCEPTION || found.stream()
                 .anyMatch(each -> each.step() instanceof Gap gap && gap.cut() && gap.isEnclosedBy(outer)))
                 && found.stream().anyMatch(each -> each.step() instanceof Matched inner
-                        && CallAlignment.encloses(outer.target(), inner.target()) && isCause(each.difference()));
-    }
-
-    /** 外側の結果を変えうる違いか。毎回変わりそうな値や、スタブがわざと違えた値だけの違いでは、変わらないことが多い。 */
-    private static boolean isCause(Difference difference) {
-        return !(difference.kind() == Kind.VALUE && returnsReplaced(difference)) && !differsOnlyInVolatile(difference);
+                        && CallAlignment.encloses(outer.target(), inner.target())
+                        && !differsOnlyInVolatile(each.difference()));
     }
 
     private static boolean differsOnlyInVolatile(Difference difference) {
