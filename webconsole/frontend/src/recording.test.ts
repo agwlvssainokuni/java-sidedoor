@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { firstCallLabel, foldMessage, isUnsupported, kindLabel, losesIdentifyingArguments, pairWarnings, recordsReset, ROLLBACK_SCRIPT, selectPair, startedTransaction, stubTarget, suggestPair } from './recording'
+import { firstCallLabel, foldMessage, isUnsupported, kindLabel, losesIdentifyingArguments, pairWarnings, recordsReset, ROLLBACK_INSIDE_SCRIPT, ROLLBACK_SCRIPT, selectPair, startedTransaction, stubTarget, suggestPair } from './recording'
 import type { Difference } from './types'
 
 describe('recording', () => {
@@ -53,6 +53,13 @@ describe('recording', () => {
     expect(lines).toHaveLength(5)
     expect(lines[0]).toMatch(/^const tx = /)
     expect(lines[1]).toBe('const result = proceed()')
+  })
+
+  it('中で始まるトランザクションの取消しのスクリプトは、外側に作ったトランザクションの中で元の処理を動かす', () => {
+    const lines = ROLLBACK_INSIDE_SCRIPT.split('\n').map((l) => l.replace(/\s*\/\/.*/, '').trim())
+    expect(lines.slice(2)).toEqual([
+      'new Template(manager).execute(tx => {', 'const result = proceed()', 'tx.flush()', 'tx.setRollbackOnly()', 'return result', '})',
+    ])
   })
 })
 

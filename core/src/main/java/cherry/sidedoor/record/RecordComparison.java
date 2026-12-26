@@ -33,10 +33,10 @@ import org.jspecify.annotations.Nullable;
  * @param differences 違い。終わった順
  * @param suggested スタブの候補として最も見込みのある違いの、{@code differences} での位置。違いがなければ null
  * @param outsideCalls 記録した呼出しの外で失敗した可能性があるか
- * @param rollbackPoints 基準の記録で、トランザクションを始めたメソッド
+ * @param rollbackPoints 基準の記録で、トランザクションを始めたか、中で始まったメソッド
  */
 public record RecordComparison(List<Difference> differences, @Nullable Integer suggested, boolean outsideCalls,
-        List<CallTarget> rollbackPoints) {
+        List<RollbackPoint> rollbackPoints) {
 
     /** 違いの種類。名前は API の契約の一部。 */
     public enum Kind {
@@ -63,14 +63,29 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
     public record Difference(Kind kind, @Nullable CallRecord base, @Nullable CallRecord target) {
     }
 
+    /**
+     * 更新を取り消すスタブを登録する場所。
+     *
+     * @param transactionInside トランザクションが、呼出しの中で始まるか。始まった後なら false
+     */
+    public record RollbackPoint(CallTarget target, boolean transactionInside) {
+    }
+
     /** 呼出しを、終わった順に突き合わせる。内側の呼出しが先に終わるので、最初の違いが原因に最も近い。 */
     public static RecordComparison of(RequestRecord base, RequestRecord target) {
         List<Difference> differences = differences(finished(base), finished(target));
         Set<Kind> kinds = differences.stream().map(Difference::kind).collect(Collectors.toSet());
         return new RecordComparison(differences, suggest(differences),
                 base.status() != target.status() && (kinds.isEmpty() || kinds.equals(Set.of(Kind.VALUE))),
-                base.calls().stream().filter(CallRecord::startsTransaction).map(CallRecord::target).distinct()
-                        .toList());
+                rollbackPoints(base.calls()));
+    }
+
+    private static List<RollbackPoint> rollbackPoints(List<CallRecord> calls) {
+        Set<CallTarget> starters = calls.stream().filter(CallRecord::startsTransaction).map(CallRecord::target)
+                .collect(Collectors.toSet());
+        return calls.stream().filter(call -> call.startsTransaction() || call.transactionInside())
+                .map(CallRecord::target).distinct()
+                .map(target -> new RollbackPoint(target, !starters.contains(target))).toList();
     }
 
     private static List<CallRecord> finished(RequestRecord record) {

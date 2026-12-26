@@ -45,4 +45,15 @@ public class PaymentGateway {
         }
         return new PaymentReceipt("PAY-" + orderNo, orderNo, amount, LocalDateTime.now(ZoneId.systemDefault()));
     }
+
+    /**
+     * 返金する。
+     *
+     * @throws AlreadyRefundedException 受け付けていない注文番号か、返金済みのとき
+     */
+    public void refund(String orderNo) {
+        if (!accepted.remove(orderNo)) {
+            throw new AlreadyRefundedException(orderNo);
+        }
+    }
 }

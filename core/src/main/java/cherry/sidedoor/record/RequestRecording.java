@@ -131,8 +131,12 @@ public final class RequestRecording {
         List<String> texts = Stream.of(arguments).map(argument -> ValueSummary.of(argument).text()).toList();
         List<ValueSnapshot> values = Stream.of(arguments)
                 .map(argument -> argumentValues.take(reader -> reader.readArgument(argument))).toList();
+        boolean transactionActive = CurrentTransaction.isActive();
+        if (transactionActive && !startsTransaction && innermost != null) {
+            innermost.enteredInTransaction();
+        }
         CallRecording call = new CallRecording(this, innermost, target, texts, values, returnsVoid, transaction,
-                startsTransaction, stubbed);
+                startsTransaction, transactionActive, stubbed);
         calls.add(call);
         innermost = call;
         return call;

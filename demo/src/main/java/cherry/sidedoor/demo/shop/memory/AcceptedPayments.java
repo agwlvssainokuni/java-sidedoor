@@ -32,6 +32,11 @@ public class AcceptedPayments {
         return orderNos.add(orderNo);
     }
 
+    /** 外す。受け付けていた番号なら true、そうでなければ false を返す。 */
+    public boolean remove(String orderNo) {
+        return orderNos.remove(orderNo);
+    }
+
     public void clear() {
         orderNos.clear();
     }

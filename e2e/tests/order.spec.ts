@@ -306,6 +306,50 @@ test.describe('注文のシナリオ', () => {
     await stack.clearStubs()
   })
 
+  test('TransactionTemplate で更新する処理でも、取消しのスタブを用意して何度でも送り直せる', async ({ page }) => {
+    const cancel = (orderNo: string) => post(`/api/orders/${orderNo}/cancellation`, undefined)
+    await stack.clearStubs()
+    for (const orderNo of ['N-001', 'N-002']) expect(await order(orderNo, 'P002')).toBe(201)
+    expect((await stack.demoFetch('/sidedoor/v1/records', { method: 'DELETE' })).status).toBe(200)
+    expect((await stack.demoFetch('/sidedoor/v1/recording', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    })).status).toBe(200)
+    expect(await cancel('N-001')).toBe(200)
+    expect(await cancel('N-001')).toBe(409)
+
+    await page.goto(stack.consoleUrl)
+    const items = page.getByRole('region', { name: '記録の一覧' }).getByRole('listitem')
+    const candidate = page.getByRole('region', { name: 'スタブの候補' })
+    const points = page.getByRole('region', { name: '更新を取り消す場所' })
+    const editor = page.getByRole('textbox', { name: '戻り値のスクリプト' })
+    await page.getByRole('tab', { name: '記録' }).click()
+    await page.getByRole('button', { name: '比べる' }).click()
+    await expect(candidate).toContainText('OrderRepository#findByOrderNo(String)')
+    await expect(points.getByRole('listitem')).toHaveCount(1)
+    await points.getByRole('button', { name: '取消しのスタブを用意: CancellationService#cancel(String)' }).click()
+    await expect(editor).toContainText('new Template(manager).execute(tx => {')
+    await expect(page.getByText('メソッドの中で始まるトランザクションを、外側の1つにまとめて取り消します。')).toBeInViewport()
+    await page.getByRole('button', { name: '登録' }).click()
+    await expect(page.getByText('登録しました。')).toBeVisible()
+
+    // 注文は取り消されないが、返金は外への作用なので、2回目は失敗する。
+    expect(await cancel('N-002')).toBe(200)
+    expect((await (await stack.demoFetch('/api/orders/N-002')).json()).status).toBe('ACCEPTED')
+    expect(await cancel('N-002')).toBe(409)
+    await page.getByRole('tab', { name: '記録' }).click()
+    await expect(items.first()).toContainText('409')
+    await expect(items.filter({ hasText: '更新を取り消し' })).toHaveCount(1)
+    await page.getByRole('button', { name: '比べる' }).click()
+    await expect(candidate).toContainText('PaymentGateway#refund(String)')
+    await candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
+    await page.getByRole('button', { name: '登録' }).click()
+    await expect(page.getByText('登録しました。')).toBeVisible()
+    for (let i = 0; i < 2; i++) expect(await cancel('N-002')).toBe(200)
+    expect((await (await stack.demoFetch('/api/orders/N-002')).json()).status).toBe('ACCEPTED')
+  })
+
   test('当てる場所を変えても、同じ注文を送り直せる', async () => {
     const put = async (dir: string) => {
       await stack.clearStubs()

@@ -15,7 +15,7 @@
  */
 
 import { kindLabel, shortName, stubTarget } from '../recording'
-import type { Comparison, Difference } from '../types'
+import type { Comparison, Difference, RollbackPoint } from '../types'
 import { Button } from './Button'
 import { SideView } from './RecordCalls'
 import { ScriptButton } from './ScriptButton'
@@ -25,7 +25,7 @@ interface Props {
   comparison: Comparison
   script: ScriptOps
   onPrepare: (className: string, method: string) => void
-  onPrepareRollback: (className: string, method: string) => void
+  onPrepareRollback: (point: RollbackPoint) => void
 }
 
 function PrepareButton({ diff, onPrepare }: { diff: Difference; onPrepare: Props['onPrepare'] }) {
@@ -156,7 +156,7 @@ export function ComparisonView({ comparison, script, onPrepare, onPrepareRollbac
                 <span className="mono wrap">{shortName(p.className, p.method)}</span>{' '}
                 <Button
                   className="small"
-                  onClick={() => onPrepareRollback(p.className, p.method)}
+                  onClick={() => onPrepareRollback(p)}
                   aria-label={`取消しのスタブを用意: ${shortName(p.className, p.method)}`}
                 >
                   取消しのスタブを用意

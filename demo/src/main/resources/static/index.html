@@ -21,7 +21,7 @@
       <li>Web コンソールで「比べる」を押し、「基準と同じ結果のスタブを用意」から登録する。</li>
       <li>もう一度「注文する」を押す。別の原因で失敗したら 3 に戻る。万年筆の注文では、3つ解消すると成功する。</li>
     </ol>
-    <p class="hint">出荷も、同じように試せます。</p>
+    <p class="hint">出荷と取消しも、同じように試せます。</p>
   </details>
 
   <section class="card operator" aria-labelledby="staff-label">
@@ -71,6 +71,19 @@
           </div>
           <div class="actions wide">
             <button type="submit" class="primary">出荷する</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="card" aria-labelledby="cancel-title">
+        <h2 id="cancel-title">注文の取消し</h2>
+        <form id="cancel-form" class="form" novalidate>
+          <div class="field wide">
+            <label for="cancel-order-no">注文番号</label>
+            <input id="cancel-order-no" name="orderNo" type="text" autocomplete="off" spellcheck="false" maxlength="40" required>
+          </div>
+          <div class="actions wide">
+            <button type="submit" class="primary">取り消す</button>
           </div>
         </form>
       </section>

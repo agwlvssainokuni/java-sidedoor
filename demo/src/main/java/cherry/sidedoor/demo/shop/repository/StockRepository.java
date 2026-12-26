@@ -49,4 +49,14 @@ public class StockRepository {
                 + " where product_code = :code and quantity >= :quantity").param("quantity", quantity)
                 .param("code", productCode).update();
     }
+
+    /**
+     * 在庫を戻す。
+     *
+     * @return 更新した件数
+     */
+    public int increase(String productCode, int quantity) {
+        return jdbc.sql("update stock set quantity = quantity + :quantity where product_code = :code")
+                .param("quantity", quantity).param("code", productCode).update();
+    }
 }

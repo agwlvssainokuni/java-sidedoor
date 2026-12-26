@@ -18,10 +18,14 @@ package cherry.sidedoor.record;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
@@ -30,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 
 /**
@@ -102,6 +107,96 @@ class RolledBackCallTest {
 
         outer.returned("result");
         assertThat(calls()).extracting(CallRecord::rolledBack).containsExactly(true, false, false, false);
+    }
+
+    /** 今のトランザクションが終わったときに知らせる先。知らせてから次を始める。 */
+    private Consumer<Boolean> completion() {
+        ArgumentCaptor<Consumer<Boolean>> listener = ArgumentCaptor.captor();
+        transaction.verify(() -> CurrentTransaction.onCompletion(listener.capture()), atLeastOnce());
+        return listener.getValue();
+    }
+
+    private void active(boolean active) {
+        transaction.when(CurrentTransaction::name).thenReturn(null);
+        transaction.when(CurrentTransaction::isActive).thenReturn(active);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void 中で始まったトランザクションが取り消されれば始まったメソッドに印を付ける(boolean cancelled) {
+        active(false);
+        CallRecording outer = start("a.Controller.post", false);
+        CallRecording inner = start(REGISTER, false);
+        active(true);
+        start("a.Repository.find", false).returned("result");
+        start("a.Repository.save", false).returned("result");
+        transaction.verify(() -> CurrentTransaction.onCompletion(any()), times(1));
+        completion().accept(cancelled);
+        active(false);
+        inner.returned("result");
+        outer.returned("result");
+        assertThat(calls()).extracting(CallRecord::transactionInside).containsExactly(false, true, false, false);
+        assertThat(calls()).extracting(CallRecord::startsTransaction).containsOnly(false);
+        assertThat(calls()).extracting(CallRecord::rolledBack).containsExactly(false, cancelled, false, false);
+        transaction.verify(CurrentTransaction::isRollbackOnly, never());
+    }
+
+    @Test
+    void 中で続けて始まったトランザクションのどれかが取り消されれば印を付ける() {
+        active(false);
+        CallRecording outer = start(REGISTER, false);
+        for (boolean cancelled : List.of(true, false)) {
+            active(true);
+            start("a.Repository.save", false).returned("result");
+            completion().accept(cancelled);
+            active(false);
+        }
+        transaction.verify(() -> CurrentTransaction.onCompletion(any()), times(2));
+        outer.returned("result");
+        assertThat(calls()).extracting(CallRecord::rolledBack).containsExactly(true, false, false);
+    }
+
+    /** 外側の呼出しの前から動いていたか、内側の呼出しが自分で始めた。 */
+    @Test
+    void 外側の呼出しの中で始まっていなければ中で始まったとみなさない() {
+        active(true);
+        CallRecording outer = start("a.Service.find", false);
+        start("a.Repository.find", false).returned("result");
+        outer.returned("result");
+
+        active(false);
+        CallRecording other = start("a.Service.enroll", false);
+        transaction.when(CurrentTransaction::name).thenReturn(REGISTER);
+        transaction.when(CurrentTransaction::isActive).thenReturn(true);
+        start(REGISTER, false).returned("result");
+        other.returned("result");
+        assertThat(calls()).extracting(CallRecord::transactionInside).containsOnly(false);
+        transaction.verify(() -> CurrentTransaction.onCompletion(any()), never());
+    }
+
+    @Test
+    void 中で始まったトランザクションが取り消されても例外で終わった呼出しには印を付けない() {
+        active(false);
+        CallRecording outer = start(REGISTER, false);
+        active(true);
+        start("a.Repository.save", false).returned("result");
+        completion().accept(true);
+        outer.threw(new IllegalStateException("x"));
+        assertThat(calls()).extracting(CallRecord::transactionInside).containsExactly(true, false);
+        assertThat(calls()).extracting(CallRecord::rolledBack).containsOnly(false);
+    }
+
+    @ParameterizedTest
+    @MethodSource("調べる処理の失敗")
+    void 終わりを知れなくても中で始まったことと呼出しは残す(Throwable failure) {
+        transaction.when(() -> CurrentTransaction.onCompletion(any())).thenThrow(failure);
+        active(false);
+        CallRecording outer = start(REGISTER, false);
+        active(true);
+        start("a.Repository.save", false).returned("result");
+        outer.returned("result");
+        assertThat(calls()).extracting(CallRecord::transactionInside).containsExactly(true, false);
+        assertThat(calls()).extracting(CallRecord::rolledBack).containsOnly(false);
     }
 
     static Stream<Throwable> 調べる処理の失敗() {

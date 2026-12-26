@@ -142,7 +142,7 @@
 - [x] 押し出された記録の案内に、同じ内容では成功しないときの記録し直し方を加える
 - [ ] 実際の業務アプリに組み込んで見つかった問題を直す
   - [x] 認証などの呼出しが先に動くアプリでも、同じリクエストの成功と失敗を選ぶ(demo に、操作する人の確認を加える)
-  - [ ] `TransactionTemplate` で始めたトランザクションでも、更新を取り消す場所を示す(demo に、この書き方の処理を加える)
+  - [x] `TransactionTemplate` で始めたトランザクションでも、更新を取り消す場所を示す(demo に、この書き方の処理を加える)
   - [ ] `byte[]` の引数をスタブの条件に使い、当てても効かない候補を出し続けない
 
 ## 検証の記録
@@ -151,10 +151,10 @@
 
 | 対象 | 件数 |
 | :--- | ---: |
-| core(JUnit) | 1265 |
-| demo(JUnit) | 62 |
+| core(JUnit) | 1274 |
+| demo(JUnit) | 67 |
 | cli(JUnit) | 39 |
 | webconsole サーバ(JUnit) | 39 |
-| webconsole 画面(Vitest) | 349 |
-| integration(JUnit) | 95 |
-| e2e(Playwright、共有キーなし・あり) | 89 |
+| webconsole 画面(Vitest) | 352 |
+| integration(JUnit) | 97 |
+| e2e(Playwright、共有キーなし・あり) | 90 |

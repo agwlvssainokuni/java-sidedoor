@@ -30,7 +30,9 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import cherry.sidedoor.demo.shop.external.AlreadyBookedException;
+import cherry.sidedoor.demo.shop.external.AlreadyRefundedException;
 import cherry.sidedoor.demo.shop.external.DuplicatePaymentException;
+import cherry.sidedoor.demo.shop.service.AlreadyCancelledException;
 import cherry.sidedoor.demo.shop.service.AlreadyShippedException;
 import cherry.sidedoor.demo.shop.service.NotFoundException;
 import cherry.sidedoor.demo.shop.service.OutOfStockException;
@@ -51,7 +53,7 @@ public class ShopExceptionHandler {
     }
 
     @ExceptionHandler({ OutOfStockException.class, DuplicatePaymentException.class, AlreadyShippedException.class,
-            AlreadyBookedException.class })
+            AlreadyBookedException.class, AlreadyCancelledException.class, AlreadyRefundedException.class })
     public ProblemDetail conflict(RuntimeException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
     }
