@@ -189,6 +189,9 @@ export function useTarget() {
 
   useEffect(() => () => clearTimeout(checkTimer.current), [])
 
+  /** 入力欄の内容が、確定済みのクラスと違う。 */
+  const dirty = classText.trim() !== committed
+
   return {
     classText,
     setClassText,
@@ -205,8 +208,9 @@ export function useTarget() {
     loading,
     checking,
     notFound,
-    /** 入力欄の内容が、確定済みのクラスと違う。 */
-    dirty: classText.trim() !== committed,
+    dirty,
+    /** 操作を受け付けるか。入力欄が確定済みのクラスと違う間は、前のクラスのメソッドを動かさないよう、受け付けない。 */
+    ready: committed !== '' && method !== '' && !dirty,
     commitClass,
     applyTarget,
     retry,
