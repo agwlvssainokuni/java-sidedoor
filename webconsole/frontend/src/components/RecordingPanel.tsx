@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { firstCallLabel, formatStarted, isFailedStatus, isReplaced, pairWarnings, ROLLBACK_SCRIPT } from '../recording'
+import { firstCallLabel, formatStarted, isFailedStatus, isReplaced, losesIdentifyingArguments, pairWarnings, ROLLBACK_SCRIPT } from '../recording'
 import type { OpMessage, ScriptShape, ScriptShapeId } from './OpStatus'
 import type { RecordScript, RecordSummary } from '../types'
 import { reveal } from '../reveal'
@@ -34,22 +34,32 @@ interface Props {
   onPrepareStub: (className: string, method: string, script?: string, message?: OpMessage, shapes?: ScriptShape[]) => void
 }
 
-/** 記録から作ったスクリプトを入れたあとに、スタブのタブへ示す文言。notes はスクリプトの先頭のコメントにもあるので、並べない。 */
-function scriptMessage(s: RecordScript, id: ScriptShapeId, notes: string[]): OpMessage {
+/**
+ * 記録から作ったスクリプトを入れたあとに、スタブのタブへ示す文言。notes はスクリプトの先頭のコメントにもあるので、並べない。
+ *
+ * widened は、別の処理と見分けるための引数が条件から外れているか。いつも返す形では、もともと引数を見ないので触れない。
+ */
+function scriptMessage(s: RecordScript, id: ScriptShapeId, notes: string[], widened: boolean): OpMessage {
   // 引数のないメソッドは、形を分ける意味がないので触れない。
   const always = id === 'unconditional' && s.conditional !== undefined && !s.method.endsWith('()')
   const replaces = id !== 'combined' && s.registered === true
+  const wide = widened && id !== 'unconditional'
   const shape =
     id === 'combined'
       ? '登録済みのスクリプトに、この引数の分を書き足しています。'
       : id === 'conditional'
-        ? '記録と同じ引数のときだけこの結果を返し、ほかの引数では元の処理を行います。'
+        ? wide
+          ? ''
+          : '記録と同じ引数のときだけこの結果を返し、ほかの引数では元の処理を行います。'
         : always
           ? '引数によらず、いつもこの結果を返すので、ほかの処理でも、元の処理を行わなくなります。'
           : ''
-  const text = shape + (replaces ? '登録すると、いまのスタブと置き換わります。' : '')
+  const text =
+    shape +
+    (wide ? '引数の違うリクエストと比べたので、値の違う引数を条件から外しています。残りの引数が同じなら、ほかの処理にもこの結果を返します。' : '') +
+    (replaces ? '登録すると、いまのスタブと置き換わります。' : '')
   return notes.length === 0
-    ? { kind: always || replaces ? 'warn' : 'ok', text: `記録と同じ結果になることを確かめたスクリプトを入れました。${text}「登録」を押すと効きます。` }
+    ? { kind: always || wide || replaces ? 'warn' : 'ok', text: `記録と同じ結果になることを確かめたスクリプトを入れました。${text}「登録」を押すと効きます。` }
     : { kind: 'warn', text: `作ったスクリプトには注意があります。${text}先頭のコメントを確かめ、必要なら直してから登録してください。` }
 }
 
@@ -60,10 +70,10 @@ const ROLLBACK_MESSAGE: OpMessage = {
 }
 
 /** 作ったスクリプトを入れる。選べる形が複数あれば、書き足した形、条件つき、いつも返す形の順に並べて、先頭を入れる。 */
-function applyScript(s: RecordScript, prepare: Props['onPrepareStub']) {
+function applyScript(s: RecordScript, widened: boolean, prepare: Props['onPrepareStub']) {
   const shapes: ScriptShape[] = []
   const add = (id: ScriptShapeId, f: { script: string; notes: string[] }) =>
-    shapes.push({ id, script: f.script, message: scriptMessage(s, id, f.notes) })
+    shapes.push({ id, script: f.script, message: scriptMessage(s, id, f.notes, widened) })
   if (s.combined) add('combined', s.combined)
   // 条件のない形(古い応答を含む)は、いつも返す形として扱う。
   add(s.conditional === true ? 'conditional' : 'unconditional', s)
@@ -155,7 +165,14 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
   }, [rec.detail])
   const script: ScriptOps = {
     state: rec.script,
-    run: (key, id, call, target) => void rec.makeScript(key, id, call, target, (s) => applyScript(s, onPrepareStub)),
+    run: (key, id, call, target) => {
+      // 待つ間に一覧が替わっても、押したときの組で決める。
+      const widened =
+        target !== undefined &&
+        rec.comparison.kind === 'done' &&
+        losesIdentifyingArguments(rec.comparison.comparison, records ?? [], call, target.call)
+      void rec.makeScript(key, id, call, target, (s) => applyScript(s, widened, onPrepareStub))
+    },
   }
 
   let body
