@@ -30,7 +30,8 @@ import org.jspecify.annotations.Nullable;
  */
 public class CallRecorder {
 
-    private static final int MAX_RECORDS = 100;
+    /** 保持する記録の件数の上限。 */
+    public static final int MAX_RECORDS = 100;
 
     /** すべての記録を合わせた、値の写しの大きさの上限。 */
     private static final long MAX_SNAPSHOTS = 500_000;
@@ -47,6 +48,9 @@ public class CallRecorder {
     private final TreeMap<Long, RequestRecord> records = new TreeMap<>();
 
     private long lastId;
+
+    /** 最後にすべて消した時点の {@link #lastId}。 */
+    private long clearedId;
 
     /** 記録しているか。 */
     public boolean isEnabled() {
@@ -158,7 +162,19 @@ public class CallRecorder {
         synchronized (records) {
             int count = records.size();
             records.clear();
+            clearedId = lastId;
             return count;
+        }
+    }
+
+    /**
+     * 新しい記録に押し出されて消えた記録か。
+     *
+     * <p>すべて消した時点までの番号は、消したものか押し出されたものかを区別できないので、false を返す。
+     */
+    public boolean isPushedOut(long id) {
+        synchronized (records) {
+            return clearedId < id && id <= lastId && !records.containsKey(id);
         }
     }
 }

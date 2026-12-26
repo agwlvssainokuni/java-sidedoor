@@ -74,6 +74,23 @@ class CallRecorderTest {
     }
 
     @Test
+    void 押し出されて消えた記録を消した記録やまだない記録と区別する() {
+        assertThat(recorder.isPushedOut(1)).isFalse();
+        for (int i = 1; i <= 102; i++) {
+            finished("GET /" + i);
+        }
+        assertThat(List.of(0L, 1L, 2L, 3L, 102L, 103L)).filteredOn(recorder::isPushedOut).containsExactly(1L, 2L);
+
+        recorder.clear();
+        assertThat(List.of(1L, 2L, 3L, 102L, 103L)).noneMatch(recorder::isPushedOut);
+
+        for (int i = 103; i <= 203; i++) {
+            finished("GET /" + i);
+        }
+        assertThat(List.of(1L, 102L, 103L, 104L, 203L, 204L)).filteredOn(recorder::isPushedOut).containsExactly(103L);
+    }
+
+    @Test
     void 呼出しが1つもなければ残さず番号も使わない() {
         recorder.finish(recorder.start("GET /none"), 200);
         assertThat(recorder.records()).isEmpty();
