@@ -502,7 +502,7 @@ sidedoor stub put stubs        # 登録する
 **別のリクエストの分も足す。** 同じメソッドに、別の注文なども対応させるときは、いまのスタブを解除せずに、次のようにします。
 
 1. 別のリクエストを2回送る。
-2. `sidedoor record stub stubs --force` で、ファイルを作り直す。登録済みのスクリプトに書き足した形(`form: combined`)になり、先に作った分も残る。
+2. `sidedoor record stub stubs --force` で、ファイルを作り直す。登録済みのスクリプトに書き足した形(`form: COMBINED`)になり、先に作った分も残る。
 3. `sidedoor stub put stubs` で登録する。
 
 元になるのは、ファイルではなく、登録済みのスクリプトです。ファイルを手で直していたら、2 の前に `stub put` で登録しておきます。登録していない分は失われます。
