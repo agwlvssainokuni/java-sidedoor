@@ -24,6 +24,8 @@ import type { ScriptOps } from './ScriptButton'
 
 interface Props {
   comparison: Comparison
+  /** いま選んでいる組の結果ではない。済んだ候補を続けて用意しないよう、主なボタンを目立たせない。 */
+  stale: boolean
   script: ScriptOps
   onPrepare: (className: string, method: string) => void
   onPrepareRollback: (point: RollbackPoint) => void
@@ -166,7 +168,7 @@ function BlindSpots({ uncompared = [], truncated, warn }: Pick<Comparison, 'unco
 }
 
 /** 比較の結果。候補を最初に示す。記録した呼出しの外で失敗したときは、候補より先に、取消しのスタブを示す。 */
-export function ComparisonView({ comparison, script, onPrepare, onPrepareRollback }: Props) {
+export function ComparisonView({ comparison, stale, script, onPrepare, onPrepareRollback }: Props) {
   const { differences, suggested, outsideCalls, rollbackPoints } = comparison
   const candidate = suggested !== undefined ? differences[suggested] : undefined
   const candidateSection = candidate && (
@@ -188,7 +190,7 @@ export function ComparisonView({ comparison, script, onPrepare, onPrepareRollbac
         baseId={comparison.base}
         targetId={comparison.target}
         scriptKey="candidate"
-        primary={!outsideCalls}
+        primary={!outsideCalls && !stale}
       />
       <p className="hint">
         {outsideCalls
@@ -196,7 +198,7 @@ export function ComparisonView({ comparison, script, onPrepare, onPrepareRollbac
           : '最も見込みのある違いです。原因と断定するものではありません。'}
       </p>
       <p className="hint">
-        「基準と同じ結果のスタブを用意」は、基準と同じ引数のときに、基準の結果を返すスクリプトを作ります。「スタブを用意」は、対象を選ぶだけで、スクリプトは変えません。
+        「基準と同じ結果のスタブを用意」は、基準と同じ引数のときに、基準の結果を返すスクリプトを作ります。「スタブを用意」は、対象を選ぶだけです。書きかけのスクリプトがあれば、残します。
       </p>
     </section>
   )

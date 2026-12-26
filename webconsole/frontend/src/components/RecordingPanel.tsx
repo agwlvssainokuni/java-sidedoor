@@ -140,6 +140,9 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
   const [confirming, setConfirming] = useState(false)
   const { status, records } = rec
   const baseReplaced = !!records?.find((r) => r.id === rec.baseId && isReplaced(r))
+  // 比べたあとに、新しい記録が増えるか選び直して、組が替わった。前の結果を、いまの組のものと見間違えやすい。
+  const compared = rec.comparison.kind === 'done' ? rec.comparison.comparison : null
+  const stale = compared !== null && (compared.base !== rec.baseId || compared.target !== rec.targetId)
   const msgEl = useRef<HTMLDivElement>(null)
   const comparisonEl = useRef<HTMLDivElement>(null)
   const detailEl = useRef<HTMLElement>(null)
@@ -302,10 +305,19 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
         <div ref={comparisonEl}>
           <div role="status" aria-live="polite">
             {rec.comparison.kind === 'failed' && <FailureView failure={rec.comparison.failure} />}
+            {compared && stale && (
+              <p className="notice warn">
+                この結果は、前に比べた {recordNo(compared.base)} と {recordNo(compared.target)} のものです。
+                {rec.canCompare
+                  ? `いま選んでいるのは ${recordNo(rec.baseId!)} と ${recordNo(rec.targetId!)} です。`
+                  : 'いまは、比べる2件を選んでいません。'}
+              </p>
+            )}
           </div>
-          {rec.comparison.kind === 'done' && (
+          {compared && (
             <ComparisonView
-              comparison={rec.comparison.comparison}
+              comparison={compared}
+              stale={stale}
               script={script}
               onPrepare={(c, m) => onPrepareStub(c, m)}
               onPrepareRollback={(p) =>

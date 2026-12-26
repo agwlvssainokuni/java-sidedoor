@@ -18,7 +18,7 @@ import { useState } from 'react'
 import { fetchStubArchive } from '../api'
 import { downloadBlob, stubArchiveFileName } from '../scriptFile'
 import type { Failure, StubInfo } from '../types'
-import { shortName, toShortMethod, withStubName } from '../targets'
+import { shortName, stubKey, toShortMethod, withStubName } from '../targets'
 import { Button } from './Button'
 import { ClassName, MethodName } from './ClassName'
 import { FailureView } from './FailureView'
@@ -108,7 +108,7 @@ export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onR
       {numbered && <p className="hint">番号は、同じメソッドのスタブが動く順です。</p>}
       <ul className="list">
         {stubs.map((s) => {
-          const isSel = selected?.className === s.className && selected.method === s.method && selected.name === (s.name ?? '')
+          const isSel = selected !== undefined && stubKey(selected.className, selected.method, selected.name) === stubKey(s.className, s.method, s.name)
           const same = siblings(s)
           return (
             <li key={listKey(s)} className={isSel ? 'selected' : undefined}>

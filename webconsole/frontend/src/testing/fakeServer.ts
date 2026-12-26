@@ -87,10 +87,6 @@ export function installFakeServer(): FakeServer {
         })),
       }),
       'GET /stubs': () => json(200, { stubs: server.stubs.map(stubView) }),
-      'GET /stub': (c) => {
-        const s = server.stubs.find((x) => sameStub(x, c.params.get('className'), c.params.get('method'), c.params.get('name')))
-        return s ? json(200, stubView(s)) : json(404, { code: 'STUB_NOT_FOUND', message: 'none' })
-      },
       'PUT /stub': (c) => {
         const cn = c.params.get('className')!
         const m = c.params.get('method')!

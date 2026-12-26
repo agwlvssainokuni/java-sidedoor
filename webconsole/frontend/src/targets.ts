@@ -71,6 +71,14 @@ export function withStubName(method: string, name = ''): string {
   return name === '' ? method : `${method}@${name}`
 }
 
+/**
+ * スタブを見分けるキー。
+ * 入れ子のクラスは `a.B.C` と打っても受け付けられるが、サーバは `a.B$C` と返すので、同じとみなす。
+ */
+export function stubKey(className: string, method: string, name = ''): string {
+  return withStubName(`${className.replaceAll('$', '.')}#${method}`, name)
+}
+
 /** 例: OrderService#place(String)。クラスは単純名、メソッドは引数の型の単純名。 */
 export function shortName(className: string, method: string): string {
   return `${simpleClassName(className)}#${toShortMethod(method)}`

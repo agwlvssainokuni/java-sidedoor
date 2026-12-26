@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { classCandidates, methodLabel, toShortMethod } from './targets'
+import { classCandidates, methodLabel, stubKey, toShortMethod } from './targets'
 
 describe('targets', () => {
   it('フレームワークのクラスを後ろに回し、重複を除く', () => {
@@ -29,6 +29,11 @@ describe('targets', () => {
 
   it('正規の表記を単純名にする', () => {
     expect(toShortMethod('f(java.lang.String[],a.b.Outer$Inner,int)')).toBe('f(String[],Inner,int)')
+  })
+
+  it('スタブのキーは、入れ子のクラスの書き方の違いを同じとみなし、名前の違いは区別する', () => {
+    expect(stubKey('a.B.C', 'f()')).toBe(stubKey('a.B$C', 'f()'))
+    expect(stubKey('a.B', 'f()', 'x')).not.toBe(stubKey('a.B', 'f()'))
   })
 
   it('選択肢には、実際の型があれば引数の後ろに添え、戻り値は実際の型で示す', () => {

@@ -145,10 +145,6 @@ export function fetchStubArchive() {
 }
 
 /** name は、同じメソッドのスタブを区別する名前。空文字なら、名前のないスタブ(クエリに付けない)。 */
-export function fetchStub(className: string, method: string, name: string, signal?: AbortSignal) {
-  return request<StubInfo>('/stub' + query({ className, method, name: name || undefined }), { signal })
-}
-
 export function putStub(className: string, method: string, name: string, script: string) {
   return request<StubInfo>('/stub' + query({ className, method, name: name || undefined }), { method: 'PUT', body: { script } })
 }

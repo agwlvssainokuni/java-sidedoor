@@ -25,50 +25,42 @@ import { useVisible } from './useVisible'
 /** スタブ一覧を自動で取り直す間隔(ミリ秒)。前の応答が終わってから数える。 */
 export const STUBS_REFRESH_MS = 5000
 
-const definition = ({ className, method, name, script }: StubInfo) => [className, method, name, script]
-
 /**
  * スタブ一覧の取得と、自動の取り直し。画面が見えている間、CLI などでの登録・解除を取り込む。
  * busyRef が立っている間(登録・解除の最中)と手動の取得の間は、自動の取得を飛ばす。
- * 自動か手動かによらず、取得で登録の内容が変わったら onChange を呼ぶ(操作のあとの取得で、外からの変更が見つかることもある)。
  */
-export function useStubs(busyRef: RefObject<boolean>, onChange: () => void) {
+export function useStubs(busyRef: RefObject<boolean>) {
   const [stubs, setStubs] = useState<StubInfo[]>([])
+  /** 一度でも取得できたか。失敗している間の stubs は、最後に取得できたときのもの。 */
   const [loaded, setLoaded] = useState(false)
   const [failure, setFailure] = useState<Failure | null>(null)
-  const stubsRef = useRef<StubInfo[]>([])
   const manualReq = useLatest()
   const autoReq = useLatest()
   // 直前に取得した直後は、すぐには取り直さない(最初の取得や、手動の取得と二重に要求しないため)。
   const fresh = useRef(true)
-  const onChangeRef = useRef(onChange)
-  onChangeRef.current = onChange
   const visible = useVisible()
 
   const show = useCallback((data: StubInfo[]) => {
     setFailure(null)
     setLoaded(true)
-    const prev = stubsRef.current
-    if (sameJson(prev, data)) return
-    stubsRef.current = data
-    setStubs(data)
-    // 動いた回数は、呼ばれるたびに変わる。それだけなら、登録状況は変わっていない。
-    if (!sameJson(prev.map(definition), data.map(definition))) onChangeRef.current()
+    setStubs((p) => (sameJson(p, data) ? p : data))
   }, [])
   const fail = useCallback((f: Failure) => setFailure((p) => (p !== null && sameJson(p, f) ? p : f)), [])
 
-  /** 手動の取得。自動の取得は捨てる。成功すれば、401 で止まっていた自動の取得も再開する。 */
+  /**
+   * 手動の取得。自動の取得は捨てる。成功すれば、401 で止まっていた自動の取得も再開する。
+   *
+   * @return 取得できたら true。失敗したか、後の取得に取って代わられたら false
+   */
   const reload = useCallback(async () => {
     autoReq.cancel()
     const r = await manualReq.run(api.fetchStubs)
-    if (!r) return
+    if (!r) return false
     if (r.ok) {
       show(r.data)
       fresh.current = true
-    } else {
-      fail(r.failure)
-      setLoaded(true)
-    }
+    } else fail(r.failure)
+    return r.ok
   }, [manualReq, autoReq, show, fail])
 
   /** 自動の取得。失敗しても前の一覧を残し、「読込み中…」に戻さない。 */
@@ -122,5 +114,5 @@ export function useStubs(busyRef: RefObject<boolean>, onChange: () => void) {
     }
   }, [autoOn, autoReq, autoRefresh, dropAuto])
 
-  return { stubs, loaded, failure, reload, dropAuto }
+  return { stubs, setStubs, loaded, failure, reload, dropAuto }
 }

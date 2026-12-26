@@ -16,6 +16,7 @@
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { undo } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
 import { App } from './App'
 import { type FakeServer, installFakeServer } from './testing/fakeServer'
@@ -113,15 +114,13 @@ beforeEach(() => {
   recordsResponse = null
   vi.mocked(reveal).mockClear()
   server = installFakeServer()
-  // 登録済みのスタブは server.stubs で渡す。登録しても保持せず、登録状況は常に「なし」(スタブの画面は別のファイルで確かめる)。
+  // 登録済みのスタブは server.stubs で渡す(スタブの画面は別のファイルで確かめる)。
   server.handlers['GET /beans'] = () => json(200, { beans: [{ beanName: 'svc', className: SVC }, { beanName: 'repo', className: REPO }] })
   server.handlers['GET /methods'] = ({ params }) => {
     const cn = params.get('className')
     const m = cn === SVC ? REGISTER : FIND
     return json(200, { methods: [{ method: m, shortMethod: m.replace('java.lang.', ''), returnType: 'void', declaringClass: cn }] })
   }
-  server.handlers['GET /stub'] = () => json(404, { code: 'STUB_NOT_FOUND', message: 'none' })
-  server.handlers['PUT /stub'] = ({ body }) => json(200, { className: 'x', method: 'y', script: body.script })
   server.handlers['GET /recording'] = () => (recordingStatus ? recordingStatus() : json(200, { enabled, masked: [] }))
   server.handlers['PUT /recording'] = ({ body }) => { enabled = body.enabled; return json(200, { enabled, masked: [] }) }
   server.handlers['GET /records'] = () => (recordsResponse ? recordsResponse() : json(200, { records, suggested }))
@@ -691,6 +690,41 @@ describe('記録のタブ: 比較の結果', () => {
     expect(inRec().getByRole('region', { name: '比較の結果' })).toHaveTextContent('を比べました。')
   })
 
+  describe('比べたあとに、比べる組が替わったとき', () => {
+    const NOTE = 'この結果は、前に比べた #12 と #13 のものです。'
+    const prepareButton = () => within(inRec().getByRole('region', { name: 'スタブの候補' })).getByRole('button', { name: /^基準と同じ結果のスタブを用意/ })
+
+    it('自動の選択が新しい組に替わったら、前の組の結果だと示し、主なボタンを目立たせない。比べ直すと戻る', async () => {
+      const user = await openList()
+      await user.click(compareButton())
+      await inRec().findByRole('region', { name: '比較の結果' })
+      expect(inRec().queryByText(/この結果は、前に比べた/)).toBeNull()
+      expect(prepareButton()).toHaveClass('primary')
+      // スタブを登録して送り直し、別の原因で失敗した。
+      records = [{ ...summary(14, 'POST /api/customers/bob', 500), suggestedBase: 12 }, ...RECORDS]
+      suggested = { base: 12, target: 14 }
+      await user.click(inRec().getByRole('button', { name: '再読込み' }))
+      expect(await inRec().findByText(`${NOTE}いま選んでいるのは #12 と #14 です。`)).toHaveClass('notice', 'warn')
+      expect(prepareButton()).not.toHaveClass('primary')
+      expect(prepareButton()).toHaveAttribute('aria-disabled', 'false')
+      expect(server.count('GET /comparison')).toBe(1) // 自動では比べ直さない
+      comparison = () => json(200, { ...COMPARISON, target: 14 })
+      await user.click(compareButton())
+      await waitFor(() => expect(inRec().queryByText(/この結果は、前に比べた/)).toBeNull())
+      expect(prepareButton()).toHaveClass('primary')
+    })
+
+    it('手で選び直したときも示し、元の組に戻せば消える', async () => {
+      const user = await openComparison()
+      await user.click(baseRadio(11)) // 勧められる相手がない
+      expect(inRec().getByText(`${NOTE}いまは、比べる2件を選んでいません。`)).toBeInTheDocument()
+      await user.click(targetRadio(13))
+      expect(inRec().getByText(`${NOTE}いま選んでいるのは #11 と #13 です。`)).toBeInTheDocument()
+      await user.click(baseRadio(12))
+      expect(inRec().queryByText(/この結果は、前に比べた/)).toBeNull()
+    })
+  })
+
   it('候補を最初に、どのメソッドの何が違うかを基準と比較先の値つきで示す', async () => {
     await openComparison()
     const cand = inRec().getByRole('region', { name: 'スタブの候補' })
@@ -905,7 +939,7 @@ describe('記録のタブ: 比較の結果', () => {
 })
 
 describe('記録のタブ: スタブへの橋渡し', () => {
-  it('「スタブを用意」は対象のクラスとメソッドを選んでスタブのタブを開き、スクリプトは書き換えない', async () => {
+  it('「スタブを用意」は対象のクラスとメソッドを選んでスタブのタブを開き、書きかけのスクリプトは書き換えない', async () => {
     const user = await openComparison()
     await user.click(screen.getByRole('tab', { name: 'スタブ' }))
     await user.click(screen.getByRole('textbox', { name: '戻り値のスクリプト' }))
@@ -918,6 +952,66 @@ describe('記録のタブ: スタブへの橋渡し', () => {
     expect(screen.getByLabelText('Bean')).toHaveValue('')
     expect(stubEditorText()).toBe('4242')
     expect(server.count('PUT /stub')).toBe(0)
+  })
+
+  describe('「スタブを用意」の前から入っているスクリプト', () => {
+    const editorView = () => EditorView.findFromDOM(screen.getByRole('textbox', { name: '戻り値のスクリプト' }))!
+    const SCRIPT = SCRIPT_OK.forms[0]!.script
+    /** 比較の候補(FIND)から、記録と同じ結果のスクリプトを入れる。 */
+    const insertRecorded = async () => {
+      const user = await openComparison()
+      await user.click(within(inRec().getByRole('region', { name: 'スタブの候補' })).getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }))
+      await waitFor(() => expect(stubEditorText()).toBe(SCRIPT))
+      return user
+    }
+    /** 記録の内容から、別のメソッド(REGISTER)の「スタブを用意」を押す。 */
+    const prepareOther = async (user: User) => {
+      await user.click(screen.getByRole('tab', { name: '記録' }))
+      await user.click(await inRec().findByRole('button', { name: /^内容: #13/ }))
+      await user.click(await within(inRec().getByRole('region', { name: '記録の内容' })).findByRole('button', { name: /^スタブを用意: CustomerService#/ }))
+      await waitFor(() => expect(screen.getByLabelText('メソッド')).toHaveValue(REGISTER))
+    }
+
+    it('記録から入れたまま手つかずなら、空にする。別のメソッドにそのまま登録できない。取り消し(undo)で戻せる', async () => {
+      const user = await insertRecorded()
+      await prepareOther(user)
+      expect(stubEditorText()).toBe('')
+      expect(screen.getByRole('button', { name: '登録' })).toHaveAttribute('aria-disabled', 'true')
+      act(() => { undo(editorView()) })
+      expect(stubEditorText()).toBe(SCRIPT)
+      await waitFor(() => expect(screen.getByRole('button', { name: '登録' })).toHaveAttribute('aria-disabled', 'false'))
+    })
+
+    it('一覧から読み込んだまま手つかずのときも、空にする', async () => {
+      server.stubs = [{ className: REPO, method: FIND, script: '1' }]
+      const user = await openList()
+      await user.click(within(screen.getByRole('region', { name: 'スタブ一覧' })).getByTitle(`${REPO}#${FIND}`))
+      expect(stubEditorText()).toBe('1')
+      await prepareOther(user)
+      expect(stubEditorText()).toBe('')
+    })
+
+    it('選んだ対象に、名前のないスタブが登録済みなら、その内容を入れる', async () => {
+      server.stubs = [
+        { className: SVC, method: REGISTER, name: 'x', script: '// x' },
+        { className: SVC, method: REGISTER, script: '// 名前なし' },
+      ]
+      const user = await insertRecorded()
+      await prepareOther(user)
+      expect(stubEditorText()).toBe('// 名前なし')
+      expect(screen.getByText('エディタの内容と同じです。')).toBeInTheDocument()
+    })
+
+    it('入れたスクリプトを直していれば、登録済みのスタブがあっても残す', async () => {
+      server.stubs = [{ className: SVC, method: REGISTER, script: '// 名前なし' }]
+      const user = await insertRecorded()
+      await user.click(screen.getByRole('textbox', { name: '戻り値のスクリプト' }))
+      await user.keyboard('// 直した ')
+      const edited = stubEditorText()
+      expect(edited).toContain('// 直した ')
+      await prepareOther(user)
+      expect(stubEditorText()).toBe(edited)
+    })
   })
 
   it('「スタブを用意」の後は、スタブのタブにフォーカスを移す', async () => {
@@ -1878,7 +1972,6 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   const nameBox = () => screen.getByRole('textbox', { name: 'スタブの名前(任意)' })
   const puts = () => server.calls.filter((c) => c.key === 'PUT /stub').map((c) => [c.params.get('name'), c.body.script])
-  const lookups = () => server.calls.filter((c) => c.key === 'GET /stub').map((c) => c.params.get('name'))
 
   it('勧める名前が入り、その名前で登録する。形を選び直すと、名前も替わる', async () => {
     recordScript = () => json(200, COND)
@@ -1890,8 +1983,6 @@ describe('記録のタブ: スクリプトの形の選択', () => {
     await user.click(radio(L_COND)!)
     await waitFor(() => expect(nameBox()).toHaveValue('bob'))
     expect(radio(L_COND)).toBeChecked()
-    // 打ったのではないので、どの名前も、待たずに確認する。
-    await waitFor(() => expect(lookups()).toEqual(['bob', null, 'bob']))
     await user.click(screen.getByRole('button', { name: '登録' }))
     expect(await screen.findByText('登録しました。')).toBeInTheDocument()
     expect(puts()).toEqual([['bob', formScript(COND, 'CONDITIONAL')]])
@@ -1908,6 +1999,27 @@ describe('記録のタブ: スクリプトの形の選択', () => {
     await user.click(screen.getByRole('button', { name: '登録' }))
     expect(await screen.findByText('登録しました。')).toBeInTheDocument()
     expect(puts()).toEqual([['bob2', '// c']])
+  })
+
+  it('名前を変えて元に戻しても、ラジオボタンは出さない', async () => {
+    recordScript = () => json(200, COND)
+    const user = await prepare()
+    await user.type(nameBox(), '2')
+    await waitFor(() => expect(group()).toBeNull())
+    await user.type(nameBox(), '{Backspace}')
+    expect(nameBox()).toHaveValue('bob')
+    await settle()
+    expect(group()).toBeNull()
+  })
+
+  it('置き換わると知らせたスタブを一覧から解除したら、その文言を消す。入れたスクリプトは残す', async () => {
+    server.stubs = [{ className: REPO, method: FIND, name: 'bob', script: '1' }]
+    recordScript = () => json(200, { ...COND, forms: [proposed('CONDITIONAL', '// c', { name: 'bob', warnings: [WARN_REPLACE] }), COND.forms[1]!] })
+    const user = await prepare()
+    expect(msgOf()).toHaveTextContent(REPLACE_TEXT)
+    await user.click(screen.getByRole('button', { name: /^解除: .*@bob$/ }))
+    await waitFor(() => expect(msgOf()).not.toHaveTextContent(REPLACE_TEXT))
+    expect(stubEditorText()).toBe('// c')
   })
 
   it('対象を選ぶだけのときは、名前を空にする', async () => {
@@ -2085,7 +2197,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   it('比べるの案内は、同じ引数のときに結果を返すと説明する', async () => {
     await openComparison()
-    expect(candidate().getByText(/基準と同じ引数のときに、基準の結果を返すスクリプトを作ります。「スタブを用意」は、対象を選ぶだけで、スクリプトは変えません。/)).toBeInTheDocument()
+    expect(candidate().getByText(/基準と同じ引数のときに、基準の結果を返すスクリプトを作ります。「スタブを用意」は、対象を選ぶだけです。書きかけのスクリプトがあれば、残します。/)).toBeInTheDocument()
   })
 })
 

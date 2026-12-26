@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useRef } from 'react'
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
+import { defaultKeymap, history, historyKeymap, isolateHistory } from '@codemirror/commands'
 import { javascript } from '@codemirror/lang-javascript'
 import { bracketMatching, HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { Annotation, EditorState } from '@codemirror/state'
@@ -128,7 +128,8 @@ export function Editor({ label, doc, onChange, onRun, placeholder }: Props) {
     if (v && v.state.doc.toString() !== doc.text) {
       v.dispatch({
         changes: { from: 0, to: v.state.doc.length, insert: doc.text },
-        annotations: external.of(true),
+        // 直前の入力とまとめて取り消されると、置き換える前の内容に戻れない。
+        annotations: [external.of(true), isolateHistory.of('full')],
       })
     }
     // text には依存させない(ScriptDoc の説明を参照)。
