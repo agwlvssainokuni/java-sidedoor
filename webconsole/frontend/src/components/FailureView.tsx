@@ -17,8 +17,23 @@
 import type { Failure } from '../types'
 import { ExceptionView } from './ExceptionView'
 
+/** sidedoor が返したものではない 404 か。sidedoor の API なら、知らないパスでも code を付けて返す。 */
+const isApiMissing = (failure: Failure) =>
+  (failure.type === 'not-json' && failure.status === 404) ||
+  (failure.type === 'http' && failure.status === 404 && failure.error.code === 'UNKNOWN')
+
 /** 通信・HTTP のエラーを種類ごとに表示する。 */
 export function FailureView({ failure }: { failure: Failure }) {
+  if (isApiMissing(failure)) {
+    return (
+      <div className="notice error">
+        <strong>対象アプリに sidedoor の API が見つかりません(HTTP 404)</strong>
+        <p>
+          Web コンソールに設定した対象アプリの URL(コンテキストパスを含む)と、対象アプリに core を組み込んで起動しているかを確かめてください。
+        </p>
+      </div>
+    )
+  }
   switch (failure.type) {
     case 'aborted':
       return null
@@ -75,6 +90,7 @@ export function FailureView({ failure }: { failure: Failure }) {
 
 /** CLASS_NOT_FOUND など、入力欄の近くに出す短い文言。 */
 export function failureSummary(failure: Failure): string {
+  if (isApiMissing(failure)) return '対象アプリに sidedoor の API が見つかりません(HTTP 404)'
   switch (failure.type) {
     case 'http':
       return `${failure.error.code}: ${failure.error.message}`

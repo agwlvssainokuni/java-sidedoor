@@ -19,6 +19,7 @@ import { isReplaced, shortName, startedTransaction } from '../recording'
 import { toShortMethod } from '../targets'
 import type { DifferenceSide, RecordCall, RecordDetail } from '../types'
 import { Button } from './Button'
+import { ClassName } from './ClassName'
 import { ExceptionMessage } from './ExceptionMessage'
 import { ScriptButton } from './ScriptButton'
 import type { ScriptOps } from './ScriptButton'
@@ -120,7 +121,7 @@ export function RecordCalls({
                 name={shortName(c.className, c.method)}
               />
             </div>
-            <div className="mono call-class">{c.className}</div>
+            <div className="mono call-class"><ClassName name={c.className} /></div>
             <CallValues call={c} />
             {c.transaction && !startedTransaction(c) && (
               <div className="call-tx muted">トランザクション: <span className="mono">{c.transaction}</span></div>

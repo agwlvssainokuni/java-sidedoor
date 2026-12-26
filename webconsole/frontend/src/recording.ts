@@ -176,13 +176,10 @@ export function kindLabel(kind: string): string {
 
 /**
  * 記録に対応していない古い対象アプリの応答か。
- * 経路がない 404(PATH_NOT_FOUND、code のない JSON、JSON でない応答)がそれにあたる。
- * RECORD_NOT_FOUND など、code のある 404 は対象アプリが理解している応答なので含めない。
+ * RECORD_NOT_FOUND などは、対象アプリが理解している応答なので含めない。code のない 404 は、API そのものがない(FailureView で示す)。
  */
 export function isUnsupported(failure: Failure): boolean {
-  if (failure.type === 'not-json') return failure.status === 404
-  if (failure.type !== 'http' || failure.status !== 404) return false
-  return failure.error.code === 'PATH_NOT_FOUND' || failure.error.code === 'UNKNOWN'
+  return failure.type === 'http' && failure.status === 404 && failure.error.code === 'PATH_NOT_FOUND'
 }
 
 /** 開始時刻。読めなければそのまま返す。 */

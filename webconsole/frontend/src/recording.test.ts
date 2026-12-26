@@ -18,11 +18,11 @@ import { firstCallLabel, foldMessage, inputDistance, isUnsupported, kindLabel, l
 import type { Difference } from './types'
 
 describe('recording', () => {
-  it('経路がない 404 だけを、記録に対応していない応答とみなす', () => {
+  it('API が知らないパスだけを、記録に対応していない応答とみなす', () => {
     const http = (status: number, code: string) => ({ type: 'http' as const, status, error: { code, message: 'm' } })
     expect(isUnsupported(http(404, 'PATH_NOT_FOUND'))).toBe(true)
-    expect(isUnsupported(http(404, 'UNKNOWN'))).toBe(true)
-    expect(isUnsupported({ type: 'not-json', status: 404, snippet: '' })).toBe(true)
+    expect(isUnsupported(http(404, 'UNKNOWN'))).toBe(false)
+    expect(isUnsupported({ type: 'not-json', status: 404, snippet: '' })).toBe(false)
     expect(isUnsupported(http(404, 'RECORD_NOT_FOUND'))).toBe(false)
     expect(isUnsupported(http(502, 'BACKEND_UNAVAILABLE'))).toBe(false)
     expect(isUnsupported({ type: 'network', message: 'x' })).toBe(false)
