@@ -99,6 +99,8 @@ export interface RecordSummary {
   stubbed?: boolean
   /** どれかの呼出しでスタブが結果を差し替えた。古い対象アプリでは付かない(そのときは stubbed で代える)。 */
   replaced?: boolean
+  /** トランザクションを始めたメソッドが正常に戻ったが、そのトランザクションが取消しで、更新が残らない。true のときだけ付く。古い対象アプリでは付かない。 */
+  rolledBack?: boolean
   /** 最初の呼出し。本文の違うリクエストを見分ける手がかり。古い対象アプリでは付かない。 */
   firstCall?: RecordFirstCall
 }
@@ -122,6 +124,8 @@ export interface RecordCall {
   stubbed?: boolean
   /** スタブが結果を差し替えたか。stubbed のときだけ付く。古い対象アプリでは付かない。 */
   replaced?: boolean
+  /** 正常に戻ったが、そのトランザクションが取消しで、更新が残らない。true のときだけ付く。古い対象アプリでは付かない。 */
+  rolledBack?: boolean
 }
 
 export interface RecordDetail extends RecordSummary {

@@ -1147,7 +1147,8 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
     await user.click(screen.getByRole('tab', { name: '記録' }))
     await user.click(inRec().getByRole('button', { name: /^取消しのスタブを用意/ }))
     expect(stubEditorText()).toContain('setRollbackOnly')
-    expect(msgOf()).toBeEmptyDOMElement()
+    expect(msgOf()).not.toHaveTextContent('確かめたスクリプト')
+    expect(msgOf()).toHaveTextContent('更新だけを取り消すスクリプトを入れました。')
   })
 
   it('outsideCalls の候補では目立たせない。CALL と知らない種類、基準のない違いには出さない', async () => {
@@ -2091,5 +2092,106 @@ describe('記録のタブ: 長い例外のメッセージの畳み', () => {
     const after = within(view()).getAllByRole('button', { name: '例外の全文を表示' })
     expect(after.length).toBeGreaterThan(0)
     for (const b of after) expect(b).toHaveAttribute('aria-expanded', 'false')
+  })
+})
+
+describe('記録のタブ: 更新を取り消した印', () => {
+  const ORDER = 'a.b.OrderService'
+  const PLACE = 'place(java.lang.String, java.lang.String, int)'
+  const first = (a: string) => ({ className: ORDER, method: PLACE, arguments: [`"${a}"`, '"C001"', '1'] })
+  const rec = (id: number, status: number, extra: Partial<RecordSummary> = {}): RecordSummary => ({
+    ...summary(id, 'POST /api/orders', status),
+    firstCall: first('A-001'),
+    ...extra,
+  })
+  const itemOf = (id: number) =>
+    inRec().getAllByRole('listitem').find((li) => within(li).queryByRole('radio', { name: new RegExp(`^基準にする: #${id} `) }))!
+  const note = () => inRec().getByText(/を比べます。/)
+  const msgOf = () => document.querySelector<HTMLElement>('#op-panel-stub .op-status')!
+  const revealedEl = (n: number) => vi.mocked(reveal).mock.calls[n]![0] as HTMLElement
+  const NOTE_TEXT = '更新だけを取り消すスクリプトを入れました。決済やメールの送信のような、データベースの外への作用は取り消せないので、別に差し替えてください。「登録」を押すと効きます。'
+
+  async function open(user: User) {
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+  }
+
+  it('一覧では、rolledBack が true の行にだけ印を付ける', async () => {
+    records = [rec(3, 201, { rolledBack: true }), rec(2, 201)]
+    const user = userEvent.setup()
+    await open(user)
+    await waitFor(() => expect(within(itemOf(3)).getByText('更新を取り消し')).toHaveClass('badge', 'warn'))
+    expect(within(itemOf(2)).queryByText('更新を取り消し')).not.toBeInTheDocument()
+  })
+
+  it('差し替えの印と両方付くときは、ステータス、差し替え、取消しの順に並べる', async () => {
+    records = [rec(3, 201, { stubbed: true, replaced: true, rolledBack: true }), rec(2, 201)]
+    const user = userEvent.setup()
+    await open(user)
+    const meta = await waitFor(() => within(itemOf(3)).getByText('更新を取り消し').parentElement!)
+    const badges = Array.from(meta.querySelectorAll('.badge')).map((b) => b.textContent)
+    expect(badges).toEqual(['201', 'スタブで差し替え', '更新を取り消し'])
+  })
+
+  it('rolledBack があっても、基準と比較先の自動の選択と注意は変わらない', async () => {
+    records = [rec(20, 500), rec(19, 201, { rolledBack: true }), rec(18, 201)]
+    const user = userEvent.setup()
+    await open(user)
+    await waitFor(() => expect(baseRadio(19)).toBeChecked())
+    expect(targetRadio(20)).toBeChecked()
+    expect(note()).toHaveTextContent(/^基準 #19 と比較先 #20 を比べます。$/)
+  })
+
+  it('記録の内容では、rolledBack が true の呼出しにだけ印を付ける', async () => {
+    const [c0, c1] = detail13.calls
+    details[13] = { ...detail13, calls: [{ ...c0, outcome: 'RETURNED', result: 'ok', rolledBack: true }, c1] }
+    const user = userEvent.setup()
+    await open(user)
+    await user.click(inRec().getByRole('button', { name: /^内容: #13 / }))
+    const view = await inRec().findByRole('region', { name: '記録の内容' })
+    const rows = await within(view).findAllByRole('listitem')
+    expect(within(rows[0]!).getByText('更新を取り消し')).toHaveClass('badge', 'warn')
+    expect(within(rows[1]!).queryByText('更新を取り消し')).not.toBeInTheDocument()
+  })
+
+  describe('取消しのスタブの説明', () => {
+    const prepareRollback = async (user: User) => {
+      await open(user)
+      await compare(user)
+      await user.click(inRec().getByRole('button', { name: /^取消しのスタブを用意/ }))
+      await waitFor(() => expect(stubEditorText()).toContain('setRollbackOnly'))
+    }
+
+    it('用意すると警告の説明が出て、ラジオボタンは出さず、見える位置へ寄せる', async () => {
+      const user = userEvent.setup()
+      await prepareRollback(user)
+      await waitFor(() => expect(msgOf()).toHaveTextContent(NOTE_TEXT))
+      expect(msgOf().querySelector('.notice')).toHaveClass('warn')
+      expect(screen.queryByRole('group', { name: 'スクリプトの形' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('radio', { name: /いつも返す/ })).not.toBeInTheDocument()
+      // 比較の結果を見せた1回のあと、スタブの操作の場所を見せる。
+      await waitFor(() => expect(reveal).toHaveBeenCalledTimes(2))
+      expect(revealedEl(1)).toContainElement(msgOf())
+    })
+
+    it('エディタを直しても説明は残る(記録から作ったスクリプトと同じ。外への作用の注意は、直しても変わらない)', async () => {
+      const user = userEvent.setup()
+      await prepareRollback(user)
+      await waitFor(() => expect(msgOf()).toHaveTextContent(NOTE_TEXT))
+      await user.click(screen.getByRole('textbox', { name: '戻り値のスクリプト' }))
+      await user.keyboard('edited')
+      await waitFor(() => expect(stubEditorText()).toContain('edited'))
+      expect(msgOf()).toHaveTextContent(NOTE_TEXT)
+    })
+
+    it('登録すると、登録の文言に替わる', async () => {
+      const user = userEvent.setup()
+      await prepareRollback(user)
+      await waitFor(() => expect(msgOf()).toHaveTextContent(NOTE_TEXT))
+      await user.click(screen.getByRole('button', { name: '登録' }))
+      expect(await screen.findByText('登録しました。')).toBeInTheDocument()
+      expect(msgOf()).not.toHaveTextContent('取り消すスクリプト')
+    })
   })
 })
