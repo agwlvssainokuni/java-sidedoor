@@ -16,7 +16,7 @@
 
 import { isReplaced, kindLabel, stubTarget } from '../recording'
 import { shortName } from '../targets'
-import type { Comparison, Difference, DifferenceKind, RollbackPoint } from '../types'
+import type { Comparison, Difference, DifferenceKind, DifferencePlace, RollbackPoint } from '../types'
 import { Button } from './Button'
 import { SideView } from './RecordCalls'
 import { ScriptButton } from './ScriptButton'
@@ -41,6 +41,40 @@ function PrepareButton({ diff, onPrepare }: { diff: Difference; onPrepare: Props
 
 /** 基準と同じ結果にそろえれば解決しうる違い。呼び出したメソッド自体が違う CALL は含めない。 */
 const ALIGNABLE = new Set<DifferenceKind>(['EXCEPTION', 'PRESENCE', 'TYPE', 'VALUE'])
+
+function PlaceValue({ value }: { value?: string }) {
+  return value === undefined ? <span className="muted">なし</span> : <span className="mono wrap">{value}</span>
+}
+
+function PlaceItem({ place }: { place: DifferencePlace }) {
+  return (
+    <li>
+      {place.path === '' ? <span className="muted">戻り値</span> : <span className="mono wrap">{place.path}</span>}
+      <span>: </span>
+      <span className="sr-only">基準 </span>
+      <PlaceValue value={place.base} />
+      <span aria-hidden="true"> → </span>
+      <span className="sr-only">比較先 </span>
+      <PlaceValue value={place.target} />
+    </li>
+  )
+}
+
+/** 戻り値の中で、どこの値が違うか。要約の文字列では見分けがつかない違いを補う。 */
+function DiffPlaces({ places, more }: { places?: DifferencePlace[]; more?: number }) {
+  if (!places || places.length === 0) return null
+  return (
+    <div className="diff-places">
+      <div className="side-title">違うところ</div>
+      <ul className="plain" aria-label="違うところ">
+        {places.map((p, i) => (
+          <PlaceItem key={i} place={p} />
+        ))}
+      </ul>
+      {more ? <p className="hint">ほか {more} か所</p> : null}
+    </div>
+  )
+}
 
 function DiffBody({
   diff,
@@ -69,6 +103,7 @@ function DiffBody({
         <SideView title="基準(1回目)" side={diff.base} />
         <SideView title="比較先(2回目)" side={diff.target} />
       </div>
+      <DiffPlaces places={diff.places} more={diff.morePlaces} />
       <div className="actions bar">
         {base && (
           <ScriptButton

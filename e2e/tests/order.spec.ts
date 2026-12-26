@@ -349,6 +349,7 @@ test.describe('注文のシナリオ', () => {
     await expect(candidate).toContainText('OrderRepository#findByOrderNo(String)')
     await expect(candidate).toContainText('スタブで差し替え')
     await expect(candidate).toContainText('比較先の結果は、スタブの値です。')
+    await expect(candidate.getByRole('list', { name: '違うところ' })).toContainText(/status: .*ACCEPTED.*SHIPPED/)
     await stack.clearStubs()
   })
 
