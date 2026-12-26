@@ -17,6 +17,7 @@
 package cherry.sidedoor.record;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.IOException;
 import java.time.Instant;
@@ -36,6 +37,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import cherry.sidedoor.record.RecordComparison.Difference;
 import cherry.sidedoor.record.RecordComparison.Kind;
+import cherry.sidedoor.record.RecordComparison.Place;
 import cherry.sidedoor.record.RecordComparison.RollbackPoint;
 
 /** 2つの記録の比較。 */
@@ -143,6 +145,32 @@ class RecordComparisonTest {
         assertThat(comparison.differences()).extracting(Difference::kind)
                 .containsExactlyElementsOf(expected == null ? List.of() : List.of(expected));
         assertThat(comparison.suggested()).isEqualTo(expected == null ? null : 0);
+    }
+
+    private record Order(String no, List<Dto> lines) {
+    }
+
+    /** 要約では、項目の中のオブジェクトや並びは、型の名前か件数だけになる。 */
+    @Test
+    void 要約が同じでも写しが違えば違いとし違う場所を示す() {
+        RequestRecord base = record(200, returning(FIND, new Order("A-1", List.of(new Dto(1, "a")))), returning(SAVE, 1));
+        RequestRecord target = record(500, returning(FIND, new Order("A-1", List.of(new Dto(1, "b")))), returning(SAVE, 1));
+        assertThat(base.calls().getFirst().result()).isEqualTo(target.calls().getFirst().result());
+        RecordComparison comparison = RecordComparison.of(base, target);
+        assertThat(comparison.differences()).extracting(Difference::kind, Difference::places)
+                .containsExactly(tuple(Kind.VALUE, List.of(new Place("lines[0].name", "\"a\"", "\"b\""))));
+        assertThat(comparison.suggested()).isZero();
+        // 写しを消した古い記録では、要約だけで比べる。
+        assertThat(RecordComparison.of(base, target.withoutSnapshots()).differences()).isEmpty();
+    }
+
+    @Test
+    void 要約を見比べれば分かる戻り値そのものの違いには場所を示さない() {
+        assertThat(RecordComparison.of(record(200, returning(FIND, 1), returning(SAVE, new Dto(1, "a"))),
+                record(200, returning(FIND, 2), returning(SAVE, new Dto(2, "a")))).differences())
+                .extracting(Difference::places).containsExactly(List.of(), List.of(new Place("id", "1", "2")));
+        assertThat(RecordComparison.of(record(200, returning(FIND, 1)), record(500, throwing(FIND, new IOException())))
+                .differences()).extracting(Difference::places).containsExactly(List.of());
     }
 
     @Test
@@ -334,7 +362,7 @@ class RecordComparisonTest {
     @ParameterizedTest
     @MethodSource("毎回変わりそうな値")
     void 毎回変わりそうな値だけの違いは後にする(Object base, Object target, boolean last) {
-        assertThat(VolatileValues.areOnlyDifferences(ValueSnapshot.of(base), ValueSnapshot.of(target))).isEqualTo(last);
+        assertThat(ValueDifferences.of(ValueSnapshot.of(base), ValueSnapshot.of(target)).isOnlyVolatile()).isEqualTo(last);
         RecordComparison comparison = RecordComparison.of(record(200, returning(FIND, base), returning(SAVE, 1)),
                 record(409, returning(FIND, target), returning(SAVE, 2)));
         assertThat(comparison.suggested()).isEqualTo(last ? 1 : 0);

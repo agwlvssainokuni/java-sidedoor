@@ -67,6 +67,23 @@ final class SummaryWriter {
         return value.length() <= length ? value : cut(value, length) + ELLIPSIS;
     }
 
+    /** 引用符で囲む。切ることはしない。 */
+    static String quote(String value) {
+        SummaryWriter writer = new SummaryWriter(SecretMask.NONE);
+        writer.text.append('"');
+        writer.appendEscaped(value);
+        return writer.text.append('"').toString();
+    }
+
+    /** 途中から切り出す。前や後ろを切ったことが分かるようにする。 */
+    static String excerpt(String value, int start, int length) {
+        if (start == 0) {
+            return limit(value, length);
+        }
+        int from = Character.isLowSurrogate(value.charAt(start)) ? start - 1 : start;
+        return ELLIPSIS + limit(value.substring(from), length);
+    }
+
     private String finish() {
         if (text.length() <= MAX_LENGTH && !stopped) {
             return text.toString();
@@ -267,7 +284,7 @@ final class SummaryWriter {
         return value.getClass().isArray() ? count(name, Array.getLength(value)) : name;
     }
 
-    private static String count(String type, int size) {
+    static String count(String type, int size) {
         return "%s(%d件)".formatted(type, size);
     }
 

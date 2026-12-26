@@ -51,7 +51,7 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
         /** 戻り値のクラスが違う。失敗を例外にせず、結果の型で返すときなど。 */
         TYPE,
 
-        /** 戻り値の要約が違う。 */
+        /** 戻り値の内容が違う。 */
         VALUE,
 
         /** 呼び出したメソッドが違う。 */
@@ -63,8 +63,19 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
      *
      * @param base 基準の記録の呼出し。先に終わっていれば null
      * @param target 比べる記録の呼出し。先に終わっていれば null
+     * @param places 戻り値の中の、違う場所。要約だけでは分からないことがあるので示す。写しからは分からなければ空
      */
-    public record Difference(Kind kind, @Nullable CallRecord base, @Nullable CallRecord target) {
+    public record Difference(Kind kind, @Nullable CallRecord base, @Nullable CallRecord target, List<Place> places) {
+    }
+
+    /**
+     * 戻り値の中の、違う場所。
+     *
+     * @param path {@code customer.address.city} や {@code [11].stock} の形。戻り値そのものなら空
+     * @param base 基準の値を短い文字列にしたもの。比べる側にしかなければ null
+     * @param target 比べる値を短い文字列にしたもの。基準の側にしかなければ null
+     */
+    public record Place(String path, @Nullable String base, @Nullable String target) {
     }
 
     /**
@@ -119,12 +130,12 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
             CallRecord left = i < base.size() ? base.get(i) : null;
             CallRecord right = i < target.size() ? target.get(i) : null;
             if (left == null || right == null || !left.target().equals(right.target())) {
-                differences.add(new Difference(Kind.CALL, left, right));
+                differences.add(new Difference(Kind.CALL, left, right, List.of()));
                 break;
             }
             Kind kind = compare(left, right);
             if (kind != null) {
-                differences.add(new Difference(kind, left, right));
+                differences.add(new Difference(kind, left, right, places(left, right)));
             }
         }
         return differences;
@@ -137,7 +148,8 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
             return Kind.EXCEPTION;
         }
         // 例外を投げた呼出しと、戻り値のないメソッドには、結果がない。
-        if (base.result() == null || target.result() == null || base.result().equals(target.result())) {
+        if (base.result() == null || target.result() == null || (base.result().equals(target.result())
+                && !ValueDifferences.of(base.snapshot(), target.snapshot()).isCertain())) {
             return null;
         }
         if (base.result().absent() != target.result().absent()) {
@@ -146,6 +158,16 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
         Class<?> type = typeOf(base.snapshot());
         Class<?> other = typeOf(target.snapshot());
         return type == null || other == null || type == other ? Kind.VALUE : Kind.TYPE;
+    }
+
+    /** 要約を見比べれば分かる、戻り値そのものの違いは除く。 */
+    private static List<Place> places(CallRecord base, CallRecord target) {
+        if (base.result() == null || target.result() == null) {
+            return List.of();
+        }
+        boolean visible = !base.result().equals(target.result());
+        return ValueDifferences.of(base.snapshot(), target.snapshot()).places().stream()
+                .filter(place -> !(visible && place.path().isEmpty())).toList();
     }
 
     /** アプリのクラスのオブジェクトなら、そのクラス。{@code Optional} なら、中のもの。 */
@@ -173,8 +195,8 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
     private static boolean differsOnlyInVolatile(Difference difference) {
         CallRecord base = difference.base();
         CallRecord target = difference.target();
-        return difference.kind() == Kind.VALUE && base != null && target != null && base.snapshot() != null
-                && target.snapshot() != null && VolatileValues.areOnlyDifferences(base.snapshot(), target.snapshot());
+        return difference.kind() == Kind.VALUE && base != null && target != null
+                && ValueDifferences.of(base.snapshot(), target.snapshot()).isOnlyVolatile();
     }
 
     /** 比べる記録で、スタブの値を返したか。スタブが例外を投げたときは、それが失敗の原因になるので、含めない。 */

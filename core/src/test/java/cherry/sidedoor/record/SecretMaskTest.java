@@ -377,8 +377,8 @@ class SecretMaskTest {
         ValueSnapshot base = Objects.requireNonNull(calls.get(0).snapshot());
         ValueSnapshot target = Objects.requireNonNull(calls.get(1).snapshot());
         assertThat(calls.get(0).result()).isNotEqualTo(calls.get(1).result());
-        assertThat(VolatileValues.areOnlyDifferences(base, target)).isTrue();
-        assertThat(VolatileValues.areOnlyDifferences(new Omitted("写せません"), new Omitted("Stream"))).isFalse();
+        assertThat(ValueDifferences.of(base, target).isOnlyVolatile()).isTrue();
+        assertThat(ValueDifferences.of(new Omitted("写せません"), new Omitted("Stream")).isOnlyVolatile()).isFalse();
     }
 
     @Test

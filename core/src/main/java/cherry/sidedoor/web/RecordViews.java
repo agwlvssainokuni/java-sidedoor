@@ -139,14 +139,32 @@ final class RecordViews {
         }
     }
 
+    /**
+     * @param places 戻り値の中の、違う場所。なければ null
+     * @param morePlaces {@code places} に収まらなかった数。なければ null
+     */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record DifferenceView(RecordComparison.Kind kind, @Nullable CallView base, @Nullable CallView target) {
+    record DifferenceView(RecordComparison.Kind kind, @Nullable CallView base, @Nullable CallView target,
+            @Nullable List<PlaceView> places, @Nullable Integer morePlaces) {
+
+        private static final int MAX_PLACES = 10;
 
         static DifferenceView of(RecordComparison.Difference difference) {
             CallRecord base = difference.base();
             CallRecord target = difference.target();
+            List<RecordComparison.Place> places = difference.places();
             return new DifferenceView(difference.kind(), base == null ? null : CallView.of(base),
-                    target == null ? null : CallView.of(target));
+                    target == null ? null : CallView.of(target),
+                    places.isEmpty() ? null : places.stream().limit(MAX_PLACES).map(PlaceView::of).toList(),
+                    places.size() > MAX_PLACES ? places.size() - MAX_PLACES : null);
+        }
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record PlaceView(String path, @Nullable String base, @Nullable String target) {
+
+        static PlaceView of(RecordComparison.Place place) {
+            return new PlaceView(place.path(), place.base(), place.target());
         }
     }
 
