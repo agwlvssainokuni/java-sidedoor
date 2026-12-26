@@ -249,7 +249,9 @@ test.describe('注文のシナリオ', () => {
     }
     await expect(items.nth(0).getByRole('radio', { name: /^比較先にする/ })).toBeChecked()
     await expect(items.nth(2).getByRole('radio', { name: /^基準にする/ })).toBeChecked()
-    await expect(page.getByText('引数の値が違います。')).toHaveCount(0)
+    await page.getByRole('button', { name: '比べる' }).click()
+    await expect(page.getByText(/^基準 #\d+ と比較先 #\d+ を比べました。$/)).toBeVisible()
+    await expect(page.getByText('引数の値が違うリクエストどうしです。')).toHaveCount(0)
     // 先に動いた呼出しも、記録には残る。
     await items.nth(0).getByRole('button', { name: /^内容/ }).click()
     await expect(page.getByRole('region', { name: '記録の内容' }).getByText(`${SHOP}.service.StaffService`)).toBeVisible()

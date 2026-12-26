@@ -192,22 +192,26 @@ curl -OJ -H "X-Sidedoor-Api-Key: $SIDEDOOR_API_KEY" http://localhost:8080/sidedo
 `GET /records`: 終わったリクエストを、新しい順に返す。新しいものから100件だけを残す。記録した呼出しが1つもないリクエストは残さない。クライアントが応答を受け取った直後には、まだ現れないことがある。
 
 ```json
-{ "records": [ { "id": 13, "startedAt": "2026-12-24T10:00:05.123+09:00",
+{ "records": [ { "id": 179828753400013, "startedAt": "2026-12-24T10:00:05.123+09:00",
                  "request": "POST /api/customers/bob", "status": 500, "callCount": 2,
                  "firstCall": { "className": "a.b.CustomerService", "method": "register(java.lang.String)",
                                 "arguments": ["\"bob\""] },
-  "inputs": { "values": ["5a1f03c2:9bd61e7f"], "changing": [] } } ] }
+                 "suggestedBase": 179828753400012 } ],
+  "suggested": { "base": 179828753400012, "target": 179828753400013 } }
 ```
+
+- `id` は、対象アプリが起動した時刻に、起動してからの番号を続けたもの。下5桁が番号で、メッセージとスクリプトのコメントには、これだけを `#13` のように示す。起動し直すと番号は1に戻るが、`id` は重ならず、後の記録ほど大きい。
+- `suggested` は、[比べる](#比べる2つの記録の選び方)のに勧める2つの記録。なければ省略する。
+
 
 `DELETE /records`: `{"removed": <件数>}` を返す。
 
-`GET /record?id=`: 一覧の項目に、呼出しの一覧 `calls` を加えて返す。該当なしは `RECORD_NOT_FOUND`。
+`GET /record?id=`: 一覧の項目に、呼出しの一覧 `calls` を加えて返す(`suggestedBase` と `suggestedTarget` は付かない)。該当なしは `RECORD_NOT_FOUND`。
 
 ```json
-{ "id": 13, "startedAt": "2026-12-24T10:00:05.123+09:00", "request": "POST /api/customers/bob",
+{ "id": 179828753400013, "startedAt": "2026-12-24T10:00:05.123+09:00", "request": "POST /api/customers/bob",
   "status": 500, "callCount": 2,
   "firstCall": { "className": "a.b.CustomerService", "method": "register(java.lang.String)", "arguments": ["\"bob\""] },
-  "inputs": { "values": ["5a1f03c2:9bd61e7f"], "changing": [] },
   "calls": [
     { "index": 0, "depth": 0, "className": "a.b.CustomerService", "method": "register(java.lang.String)",
       "arguments": ["\"bob\""], "outcome": "THREW",
@@ -224,7 +228,8 @@ curl -OJ -H "X-Sidedoor-Api-Key: $SIDEDOOR_API_KEY" http://localhost:8080/sidedo
 | `status` | 応答の HTTP ステータス。例外がコンテナまで届いたときは、エラー画面が別のステータスを返しても 500 とし、記録の `exception` に型とメッセージを入れる(`ServletException` に包まれていれば、中の例外のもの) |
 | `truncated` | 呼出しが多すぎて途中から記録しなかったとき `true`(それ以外は省略)。1つのリクエストで1000件まで残す |
 | `firstCall` | リクエストを代表する呼出しの、クラス名、メソッド、引数の要約。`request` が同じでも本文の違うリクエストを、人が見分ける手がかりになる。コントローラから直に呼んだ処理のうち、内側の呼出しが最も多いもの(同じなら、引数のあるもの、先のもの)とする。フィルタなどが行う認証の呼出しは除く。コントローラの中の呼出しがなければ、全体の中から同じように選ぶ |
-| `inputs` | コントローラから直に呼んだ処理の、引数の値ごとの目印。内容の近いリクエストを探すためのもので、`場所:値` の形(どちらも短いハッシュ値)をしている。値そのものは含まない。`changing` は、同じ内容でも毎回変わりそうな値(日時、オブジェクトの中の UUID や乱数のような文字列)と、中身の一部しか分からない値(コレクションなど)のもの、`values` はそのほかのもの。それぞれ200個まで |
+| `suggestedBase` | その記録を比較先(`target`)にするときに勧める、基準(`base`)の `id`。一覧だけに付き、なければ省略 |
+| `suggestedTarget` | その記録を基準にするときに勧める、比較先の `id`。一覧だけに付き、なければ省略 |
 | `calls` | 呼び出した順。`depth` は入れ子の深さ |
 | `className`、`method` | そのままスタブの対象に指定できるクラス名と、正規の表記 |
 | `arguments`、`result` | 値の要約。戻り値のない(`void`)メソッドと、例外を投げた呼出しでは、`result` を省略する |
@@ -235,10 +240,10 @@ curl -OJ -H "X-Sidedoor-Api-Key: $SIDEDOOR_API_KEY" http://localhost:8080/sidedo
 | `replaced` | スタブが結果を差し替えたか。スクリプトが `proceed()` の結果(例外を含む)をそのまま返したときは `false`。`stubbed` が付くときだけ付く。リクエストに付くときは、どれかの呼出しで差し替えたことを表す |
 | `rolledBack` | トランザクションを始めたか、中で始まった(`transactionInside`)メソッドが正常に戻ったが、そのトランザクションが取消しになっていて、更新が残らないとき `true`(それ以外は省略)。例外で終わった呼出しには付かない。リクエストに付くときは、どれかの呼出しに付いたことを表す |
 
-`GET /comparison?base=&target=`: 2つの記録(`id`)の呼出しを、終わった順に突き合わせる。`base` には成功した1回目、`target` には失敗した2回目を指定することを想定する。
+`GET /comparison[?base=][&target=]`: 2つの記録(`id`)の呼出しを、終わった順に突き合わせる。`base` には成功した1回目、`target` には失敗した2回目を指定することを想定する。片方を省けば、もう片方に合う記録を選ぶ。両方を省けば、一覧の `suggested` の2つを比べる。相手が見つからなければ `RECORD_NOT_FOUND`。
 
 ```json
-{ "base": 12, "target": 13,
+{ "base": 179828753400012, "target": 179828753400013,
   "differences": [
     { "kind": "PRESENCE",
       "base":   { "index": 1, "className": "a.b.CustomerRepository", "result": "Optional.empty" },
@@ -253,6 +258,7 @@ curl -OJ -H "X-Sidedoor-Api-Key: $SIDEDOOR_API_KEY" http://localhost:8080/sidedo
 
 | 項目 | 内容 |
 | :--- | :--- |
+| `argumentsDiffer` | 引数の値の違うリクエストどうしのとき `true`(それ以外は省略)。毎回変わりそうな値(日時など)の違いは数えない |
 | `differences` | 結果の違い。終わった順。`base`・`target` は `calls` の要素と同じ形(上の例では一部を略した) |
 | `places` | `differences` の要素の中で、戻り値の違う場所。`path` は場所(`customer.address.city`、`[11].stock`、`["key"]`。集合の要素は、位置に意味がないので `[]`)、`base` と `target` はそこの値を短い文字列にしたもの。戻り値そのものが違うときは、`path` を空にし、要約を見比べれば分かるときは含めない。片方にしかなければ、ない側を省略する。10件までとし、残りの数を `morePlaces` に示す。分からなければ省略 |
 | `suggested` | スタブの候補として最も見込みのある違いの、`differences` での位置。最初の `EXCEPTION` か `PRESENCE` か `TYPE`、なければ最初の `VALUE`、それもなければ `CALL`。同じ順位の中では、`target` がスタブの値を返したもの(`replaced` が `true` で、例外でない)と、毎回変わりそうな値(日時、UUID、乱数のような長い文字列)だけが違うものを後にする。違いがなければ省略 |
@@ -266,6 +272,15 @@ curl -OJ -H "X-Sidedoor-Api-Key: $SIDEDOOR_API_KEY" http://localhost:8080/sidedo
 | `TYPE` | 戻り値のクラスが違う(アプリのクラスのオブジェクトのとき。`Optional` なら中のもの)。失敗を例外にせず、結果の型で返すときなど |
 | `VALUE` | 戻り値の内容が違う(採番や時刻のように、原因ではない違いも含む)。要約(`result`)が同じでも、内側の値が違えば含める |
 | `CALL` | 呼び出したメソッドが違う。ここから後は比べない。片方の呼出しが先に終わっていれば、その側を省略する |
+
+#### 比べる2つの記録の選び方
+
+同じリクエスト(`request` が同じ)の、成功したものを基準、失敗したものを比較先にする。ステータスが400以上を失敗とする。
+
+- 比較先に合う基準は、それより前の成功から選ぶ。引数の値の違いが少ないもの、スタブで結果を差し替えていないもの、新しいものの順に優先する。
+- 基準に合う比較先は、失敗から選ぶ。引数の値の違いが少ないもの、新しいものの順に優先する。基準より前のものでもよい。
+- どちらも決めていなければ、基準の見つかる失敗のうち、最も新しいものを比較先にする。
+- 引数の値は、コントローラから直に呼んだ処理のものを、どちらの記録にもある場所だけで比べる。毎回変わりそうな値(日時、オブジェクトの中の UUID や乱数のような文字列)と、中身の一部しか分からない値(コレクションなど)は、ほかの値の違いが同じ数のときだけ見る。
 
 `GET /record-script?id=&call=[&target=&targetCall=]`: 記録(`id`)の中の呼出し(`calls` の `index`)と同じ結果になる、スタブのスクリプトを作る。登録はしない。対象アプリのクラスのオブジェクトを試しに組み立てて、記録と同じになるかを確かめる。
 
@@ -291,6 +306,7 @@ curl -OJ -H "X-Sidedoor-Api-Key: $SIDEDOOR_API_KEY" http://localhost:8080/sidedo
 | `unconditional` | 引数によらず、いつも結果を返す形の `script` と `notes`。`conditional` が `true` のときだけ付く |
 | `registered` | 同じクラス名とメソッドのスタブが、いま登録されているか。`script` を登録すると置き換わる |
 | `combined` | 登録済みのスクリプトに、`script` の条件を書き足した形の `script` と `notes`。`conditional` が `true` で、登録済みのスクリプトが、記録から作った条件付きの形のときだけ付く |
+| `widened` | 引数の値の違うリクエストと比べたために、見分けに要る引数が条件から外れたとき `true`(それ以外は省略)。残りの引数が同じなら、ほかの処理にも効く |
 
 比べるのは、戻り値か、投げた例外(型、メッセージ、原因の型、独自の項目)である。メソッドが引数のオブジェクトを書き換えることなど、ほかの作用は含まない。
 

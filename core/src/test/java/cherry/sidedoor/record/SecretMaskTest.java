@@ -359,11 +359,13 @@ class SecretMaskTest {
     void 隠した値もリクエストを見分ける手がかりにする() {
         String[] names = { "command" };
         call(LOGIN, names, new Login("a@example.com", PLAIN));
-        List<String> base = finish().inputs().values();
+        RequestInputs base = finish().inputs();
         call(LOGIN, names, new Login("a@example.com", PLAIN));
-        assertThat(finish().inputs()).isEqualTo(new RequestInputs(base, List.of()));
+        assertThat(finish().inputs()).isEqualTo(base);
         call(LOGIN, names, new Login("a@example.com", PLAIN + "x"));
-        assertThat(finish().inputs().values()).hasSize(2).startsWith(base.getFirst()).doesNotContain(base.getLast());
+        assertThat(finish().inputs().distanceFrom(base)).isEqualTo(new RequestInputs.Distance(1, 0));
+        assertThat(base.values()).hasSize(2);
+        assertThat(base.changing()).isEmpty();
         call(LOGIN, new String[] { "password" }, PLAIN);
         assertThat(finish().inputs().values()).hasSize(1);
     }

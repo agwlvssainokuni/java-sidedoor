@@ -201,7 +201,7 @@ export class Stack {
     await this.demo.stop()
   }
 
-  /** demo を同じポートで起動し直す。スタブと記録は消え、記録の番号は1から振り直される。 */
+  /** demo を同じポートで起動し直す。スタブと記録は消え、記録の番号は1から振り直される(id は重ならない)。 */
   async restartDemo() {
     await this.demo.stop()
     this.demo = await startDemo(this)
