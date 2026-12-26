@@ -21,6 +21,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Arrays;
+import java.util.List;
+import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
@@ -43,7 +45,11 @@ class StubNamesTest {
     }
 
     private static String name(@Nullable Object... values) {
-        return StubNames.of(Arrays.stream(values).map(ValueSnapshot::of).toList());
+        return names(Arrays.asList(values));
+    }
+
+    private static String names(List<?>... sets) {
+        return StubNames.of(Stream.of(sets).map(values -> values.stream().map(ValueSnapshot::of).toList()).toList());
     }
 
     @Test
@@ -65,12 +71,21 @@ class StubNamesTest {
         assertThat(name("😀".repeat(41))).startsWith("😀".repeat(40) + "~");
     }
 
+    @Test
+    void 引数の組が2つ以上あればすべてをつなぎ長ければ切って印を付ける() {
+        assertThat(names(List.of("P1", 1), List.of("P2", 3))).isEqualTo("P1,1;P2,3");
+        String many = names(List.of("A".repeat(30)), List.of("B".repeat(30)));
+        assertThat(many).matches("A{30};B{9}~[0-9a-f]{6}")
+                .isNotEqualTo(names(List.of("A".repeat(30)), List.of("B".repeat(31))));
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = { "", " ", ".", "..", "a.", "\u3000", "a\nb", "\u2028", "\\/:*?\"<>|", "https://example.com/?a=1", "😀" })
+    @ValueSource(strings = { "", " ", ".", "..", "a.", "\u3000", "a\nb", "\u2028", "\uFFFD", "\\/:*?\"<>|", "https://example.com/?a=1", "😀" })
     void どの値でもスタブの名前に使える(String value) {
         StubRegistry registry = new StubRegistry(new ClassResolver(getClass().getClassLoader()),
                 new ScriptEvaluator(new StaticApplicationContext(), getClass().getClassLoader()));
-        for (String name : new String[] { name(value), name(value, value), name(value + "x".repeat(200)) }) {
+        for (String name : new String[] { name(value), name(value, value), name(value + "x".repeat(200)),
+                names(List.of(value), List.of(value)) }) {
             assertThat(name).isNotEmpty();
             assertThat(registry.register(Target.class.getName(), "run", name, "1").name()).isEqualTo(name);
         }

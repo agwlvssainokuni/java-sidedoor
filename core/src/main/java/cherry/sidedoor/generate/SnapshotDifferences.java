@@ -66,7 +66,7 @@ final class SnapshotDifferences {
             case Omitted omitted when !omitted.isCircular() -> note(path, omission(omitted));
             case OptionalValue(var _, var content) when content != null -> noteOmissions(path, content);
             case Items(var _, var items) -> items.forEach(item -> noteOmissions(path + "[]", item));
-            case Entries(var entries) -> entries.forEach(entry -> noteOmissions(path + "[]", entry.value()));
+            case Entries entries -> entries.entries().forEach(entry -> noteOmissions(path + "[]", entry.value()));
             case Fields(var _, var values) -> values.forEach(
                     (name, item) -> noteOmissions(path.isEmpty() ? name : path + "." + name, item));
             default -> {
@@ -88,7 +88,7 @@ final class SnapshotDifferences {
             case Omitted omitted -> !omitted.isCircular();
             case OptionalValue(var _, var content) -> content != null && hasUnknown(content);
             case Items(var _, var items) -> items.stream().anyMatch(SnapshotDifferences::hasUnknown);
-            case Entries(var entries) -> entries.stream().anyMatch(entry -> hasUnknown(entry.value()));
+            case Entries entries -> entries.entries().stream().anyMatch(entry -> hasUnknown(entry.value()));
             case Fields(var _, var values) -> values.values().stream().anyMatch(SnapshotDifferences::hasUnknown);
             default -> false;
         };
@@ -113,8 +113,12 @@ final class SnapshotDifferences {
             case Items(var kind, var items) when made instanceof Items other && kind.equals("Collection")
                     && other.kind().equals("List") ->
                 compareItems(path, items, other.items());
-            case Entries(var entries) when made instanceof Entries other ->
-                compareEntries(path, entries, other.entries());
+            case Entries entries when made instanceof Entries other -> {
+                if (entries.caseInsensitive() && !other.caseInsensitive()) {
+                    note(path, "は、キーの大文字と小文字を区別する Map になります(記録では区別しません)");
+                }
+                compareEntries(path, entries.entries(), other.entries());
+            }
             case Fields fields when made instanceof Fields other -> compareFields(path, fields, other);
             default -> {
                 note(path, "の型が違います(%s → %s)".formatted(recorded.kind(), made.kind()));

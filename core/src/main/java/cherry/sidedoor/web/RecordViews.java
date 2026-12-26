@@ -127,17 +127,36 @@ final class RecordViews {
         }
     }
 
-    /** @param argumentsDiffer 引数の値の違うリクエストどうしか。そうでなければ null */
+    /**
+     * @param argumentsDiffer 引数の値の違うリクエストどうしか。そうでなければ null
+     * @param uncompared 結果の中身を比べられなかった呼出し。なければ null
+     */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record ComparisonView(long base, long target, @Nullable Boolean argumentsDiffer, List<DifferenceView> differences, @Nullable Integer suggested,
-            @Nullable Boolean outsideCalls, List<RollbackPointView> rollbackPoints) {
+            @Nullable Boolean outsideCalls, @Nullable List<UncomparedView> uncompared, @Nullable Boolean truncated,
+            List<RollbackPointView> rollbackPoints) {
+
+        private static final int MAX_UNCOMPARED = 10;
 
         static ComparisonView of(RequestRecord base, RequestRecord target) {
             RecordComparison comparison = RecordComparison.of(base, target);
+            List<UncomparedView> uncompared = comparison.uncompared().stream().limit(MAX_UNCOMPARED)
+                    .map(UncomparedView::of).toList();
             return new ComparisonView(base.id(), target.id(), trueOrNull(target.differsInArguments(base)),
                     comparison.differences().stream().map(DifferenceView::of).toList(), comparison.suggested(),
-                    trueOrNull(comparison.outsideCalls()),
+                    trueOrNull(comparison.outsideCalls()), uncompared.isEmpty() ? null : uncompared,
+                    trueOrNull(comparison.truncated()),
                     comparison.rollbackPoints().stream().map(RollbackPointView::of).toList());
+        }
+    }
+
+    /** @param index 基準の記録の中の、呼び出した順 */
+    record UncomparedView(int index, String className, String method, String reason) {
+
+        static UncomparedView of(RecordComparison.Uncompared uncompared) {
+            CallRecord call = uncompared.call();
+            return new UncomparedView(call.index(), call.target().className(), call.target().method(),
+                    uncompared.reason());
         }
     }
 

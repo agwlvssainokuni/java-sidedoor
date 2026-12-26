@@ -40,11 +40,16 @@ import cherry.sidedoor.value.ValueSnapshot;
  *
  * @param differences 違い。終わった順
  * @param suggested スタブの候補として最も見込みのある違いの、{@code differences} での位置。違いがなければ null
- * @param outsideCalls 記録した呼出しの外で失敗した可能性があるか
+ * @param outsideCalls 記録した呼出しの外で失敗した可能性があるか。比べられなかった呼出しがあれば、言えないので false
+ * @param uncompared 違いは見つからなかったが、結果の中身に、比べられない部分のある呼出し。終わった順
+ * @param truncated どちらかの記録で、呼出しが多すぎて、途中から記録しなかったか
  * @param rollbackPoints 基準の記録で、更新のトランザクションを始めたか、中で始まったメソッド。候補の呼出しを囲むものを先にする
  */
 public record RecordComparison(List<Difference> differences, @Nullable Integer suggested, boolean outsideCalls,
-        List<RollbackPoint> rollbackPoints) {
+        List<Uncompared> uncompared, boolean truncated, List<RollbackPoint> rollbackPoints) {
+
+    /** 候補の順位のうち、ほかに違いがないときだけ選ぶものに足す数。 */
+    private static final int LAST = 4;
 
     /** 違いの種類。名前は API の契約の一部。 */
     public enum Kind {
@@ -97,19 +102,37 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
     public record RollbackPoint(CallTarget target, boolean transactionInside) {
     }
 
-    /** 見つかった違いと、その場所。 */
-    private record Found(Step step, Difference difference) {
+    /**
+     * 結果の中身を比べられなかった呼出し。
+     *
+     * @param call 基準の記録の呼出し
+     * @param reason 比べられない部分の、場所と理由
+     */
+    public record Uncompared(CallRecord call, String reason) {
+    }
+
+    /**
+     * 見つかった違いと、その場所。
+     *
+     * @param aside 失敗の原因とは考えにくく、ほかに違いがないときだけ候補にするか
+     */
+    private record Found(Step step, Difference difference, boolean aside) {
     }
 
     /** 呼出しを、終わった順に突き合わせる。内側の呼出しが先に終わるので、最初の違いが原因に最も近い。 */
     public static RecordComparison of(RequestRecord base, RequestRecord target) {
-        List<Found> found = find(CallAlignment.of(base, target));
+        List<Step> steps = CallAlignment.of(base, target);
+        List<Found> found = find(steps, base, target);
+        List<Uncompared> uncompared = uncompared(steps, base, target);
+        boolean truncated = base.truncated() || target.truncated();
         List<Difference> differences = found.stream().map(Found::difference).toList();
         Integer suggested = suggest(found);
         // 余分なだけの呼出しと、値だけの違いでは、ステータスの違いを説明できない。
         boolean explained = found.stream().anyMatch(each -> each.step() instanceof Gap gap ? gap.cut()
                 : each.difference().kind() != Kind.VALUE);
-        return new RecordComparison(differences, suggested, base.status() != target.status() && !explained,
+        // 比べられなかったところに、手がかりがあるかもしれない。
+        boolean outsideCalls = base.status() != target.status() && !explained && uncompared.isEmpty() && !truncated;
+        return new RecordComparison(differences, suggested, outsideCalls, uncompared, truncated,
                 rollbackPoints(base, suggested == null ? null : differences.get(suggested).base()));
     }
 
@@ -137,20 +160,55 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
         return targets;
     }
 
-    private static List<Found> find(List<Step> steps) {
+    private static List<Found> find(List<Step> steps, RequestRecord base, RequestRecord target) {
         List<Found> found = new ArrayList<>();
         for (Step step : steps) {
             switch (step) {
-                case Gap gap -> found.add(new Found(gap, Difference.of(gap)));
+                case Gap gap -> found.add(new Found(gap, Difference.of(gap), isBeforeHandler(gap, base, target)));
                 case Matched matched -> {
                     Kind kind = compare(matched.base(), matched.target());
                     if (kind != null) {
-                        found.add(new Found(matched, Difference.of(kind, matched)));
+                        found.add(new Found(matched, Difference.of(kind, matched),
+                                isBeforeHandler(matched, base, target) || isCovered(matched, steps)));
                     }
                 }
             }
         }
         return found;
+    }
+
+    /**
+     * どちらの記録でも、コントローラに入る前の呼出しか。認証で読む利用者のログインの回数のように、いつも変わるものがあるが、その先へ
+     * 進んだので、失敗の原因とは考えにくい。
+     */
+    private static boolean isBeforeHandler(Step step, RequestRecord base, RequestRecord target) {
+        return switch (step) {
+            case Gap gap -> gap.base().stream().allMatch(call -> call.index() < base.handlerIndex())
+                    && gap.target().stream().allMatch(call -> call.index() < target.handlerIndex());
+            case Matched matched -> matched.base().index() < base.handlerIndex()
+                    && matched.target().index() < target.handlerIndex();
+        };
+    }
+
+    /** 外側の呼出しの結果をスタブが差し替えていて、違いがその先に届かないか。 */
+    private static boolean isCovered(Matched inner, List<Step> steps) {
+        return steps.stream().anyMatch(each -> each instanceof Matched outer && returnsReplaced(outer.target())
+                && CallAlignment.encloses(outer.target(), inner.target()));
+    }
+
+    /** 違いが見つからなかった呼出しのうち、同じだとは言えないもの。認証などは、手がかりになりにくいので除く。 */
+    private static List<Uncompared> uncompared(List<Step> steps, RequestRecord base, RequestRecord target) {
+        List<Uncompared> uncompared = new ArrayList<>();
+        for (Step step : steps) {
+            if (step instanceof Matched(var left, var right) && left.result() != null && right.result() != null
+                    && compare(left, right) == null && !isBeforeHandler(step, base, target)) {
+                String reason = ValueDifferences.unknown(left.snapshot(), right.snapshot());
+                if (reason != null) {
+                    uncompared.add(new Uncompared(left, reason));
+                }
+            }
+        }
+        return uncompared;
     }
 
     /** 同じメソッドの呼出しの結果を比べる。違いがなければ null。 */
@@ -204,23 +262,27 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
 
     /** 候補の順位。小さいほど優先する。 */
     private static int rank(Found each, List<Found> found) {
-        if (!(each.step() instanceof Matched matched)) {
-            return 3;
-        }
-        if (isConsequence(matched, found)) {
-            return 2;
-        }
-        return each.difference().kind() == Kind.VALUE ? 1 : 0;
+        int rank = switch (each.step()) {
+            case Gap _ -> 3;
+            case Matched matched when isConsequence(matched, each.difference().kind(), found) -> 2;
+            case Matched _ -> each.difference().kind() == Kind.VALUE ? 1 : 0;
+        };
+        return each.aside() ? rank + LAST : rank;
     }
 
     /**
-     * 内側の違いのために、途中で終わったか、別の道をたどった呼出しか。読み込んだ状態を見て例外を投げるサービスなどで、原因は内側にある。
+     * 内側の違いのために、例外で終わったか、別の道をたどった呼出しか。読み込んだ状態を見て例外を投げるサービスなどで、原因は内側にある。
      */
-    private static boolean isConsequence(Matched outer, List<Found> found) {
-        return found.stream().anyMatch(each -> each.step() instanceof Gap gap && gap.cut() && gap.isEnclosedBy(outer))
+    private static boolean isConsequence(Matched outer, Kind kind, List<Found> found) {
+        return (kind == Kind.EXCEPTION || found.stream()
+                .anyMatch(each -> each.step() instanceof Gap gap && gap.cut() && gap.isEnclosedBy(outer)))
                 && found.stream().anyMatch(each -> each.step() instanceof Matched inner
-                        && CallAlignment.encloses(outer.target(), inner.target())
-                        && !differsOnlyInVolatile(each.difference()));
+                        && CallAlignment.encloses(outer.target(), inner.target()) && isCause(each.difference()));
+    }
+
+    /** 外側の結果を変えうる違いか。毎回変わりそうな値や、スタブがわざと違えた値だけの違いでは、変わらないことが多い。 */
+    private static boolean isCause(Difference difference) {
+        return !(difference.kind() == Kind.VALUE && returnsReplaced(difference)) && !differsOnlyInVolatile(difference);
     }
 
     private static boolean differsOnlyInVolatile(Difference difference) {
@@ -232,7 +294,10 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
 
     /** 比べる記録で、スタブの値を返したか。スタブが例外を投げたときは、それが失敗の原因になるので、含めない。 */
     private static boolean returnsReplaced(Difference difference) {
-        CallRecord target = difference.target();
-        return target != null && target.replaced() && target.exception() == null;
+        return difference.target() != null && returnsReplaced(difference.target());
+    }
+
+    private static boolean returnsReplaced(CallRecord call) {
+        return call.replaced() && call.exception() == null;
     }
 }

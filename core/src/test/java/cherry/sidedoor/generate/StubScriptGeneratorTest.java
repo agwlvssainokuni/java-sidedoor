@@ -71,6 +71,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
 import org.springframework.context.ApplicationContext;
+import org.springframework.util.LinkedCaseInsensitiveMap;
 import org.springframework.util.ReflectionUtils;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
@@ -460,6 +461,30 @@ public class StubScriptGeneratorTest {
         }
     }
 
+    /** 登録すると、番号が付く。 */
+    public static class Registration {
+
+        private @Nullable Long id;
+
+        private final String orderNo;
+
+        private @Nullable Email contact;
+
+        private @Nullable Object lines;
+
+        public Registration(String orderNo) {
+            this.orderNo = orderNo;
+        }
+
+        public @Nullable Long getId() {
+            return id;
+        }
+
+        public String getOrderNo() {
+            return orderNo;
+        }
+    }
+
     public record Mark(char value) {
     }
 
@@ -822,6 +847,8 @@ public class StubScriptGeneratorTest {
 
         String lookup(@Nullable Object key, String other) { return "元の処理: " + key; }
 
+        Map<String, Object> row() { return original(); }
+
         String lookupLong(long key) { return "元の処理: " + key; }
 
         String describe(@Nullable Object value) { return "元の処理: " + value; }
@@ -929,7 +956,8 @@ public class StubScriptGeneratorTest {
     /** 写しが消えた、古い記録のもの。 */
     private static CallRecord erased(CallRecord call) {
         return new CallRecord(call.index(), call.depth(), call.finishOrder(), call.target(), call.arguments(),
-                Collections.nCopies(call.arguments().size(), new Omitted("古い記録")), call.result(),
+                Collections.nCopies(call.arguments().size(), new Omitted("古い記録")), call.inputs(),
+                call.argumentChanges(), call.result(),
                 new Omitted("古い記録"), null, null, false, false, false, false, false, false);
     }
 
@@ -2202,5 +2230,137 @@ public class StubScriptGeneratorTest {
         call.returned(Optional.of(bob()));
         assertThat(generate(0).notes()).isEmpty();
         assertThat(finder.find("a").map(Customer::getName)).contains("bob");
+    }
+
+    /** {@code JdbcTemplate} の結果の列名は大文字のことが多く、アプリは小文字で引くことがある。 */
+    @Test
+    void 大文字と小文字を区別しないMapは区別するものになることを示す() {
+        LinkedCaseInsensitiveMap<Object> row = new LinkedCaseInsensitiveMap<>();
+        row.put("ORDER_NO", "A-1");
+        StubScript script = generate("row", row);
+        assertThat(body(script)).isEqualTo("({ORDER_NO: \"A-1\"})");
+        assertThat(script.notes()).containsExactly("戻り値 は、キーの大文字と小文字を区別する Map になります(記録では区別しません)");
+        assertThat(generate("row", Map.of("ORDER_NO", "A-1")).notes()).isEmpty();
+    }
+
+    /** 採番した番号を引数のオブジェクトに入れる処理では、スタブにすると、番号が null のまま進む。 */
+    @Test
+    void 元の処理が書き換える引数の項目をどちらの形でも示す() {
+        Registration registration = new Registration("A-1");
+        CallRecording call = start("describe", registration);
+        registration.id = 5L;
+        call.returned("1");
+        StubScript script = generate(0);
+        assertThat(script.notes()).containsExactly("arg0 の id は、元の処理が書き換えますが、このスタブでは書き換えません");
+        assertThat(script.script()).contains("\n// 注意: arg0 の id は、元の処理が書き換えますが");
+        assertThat(script.unconditional()).isNotNull();
+        assertThat(script.unconditional().notes()).isEqualTo(script.notes());
+
+        // 同じメソッドの、どの呼出しで変わったものも示す。
+        Registration left = new Registration("A-1");
+        Registration right = new Registration("A-2");
+        start("link", left, 1).returned("1");
+        call = start("link", left, right);
+        left.id = 1L;
+        left.contact = new Email("a@example.com");
+        right.contact = new Email("b@example.com");
+        call.returned("1");
+        assertThat(generate(0).notes()).containsExactly("arg0 の id、contact は、元の処理が書き換えますが、このスタブでは書き換えません",
+                "arg1 の contact は、元の処理が書き換えますが、このスタブでは書き換えません");
+    }
+
+    @Test
+    void 変わっていない引数と例外で終わった呼出しの引数は示さない() {
+        Registration registration = new Registration("A-1");
+        registration.lines = new ArrayList<>(List.of(1));
+        start("describe", registration).returned("1");
+        assertThat(generate(0).notes()).isEmpty();
+        CallRecording call = start("describe", registration);
+        registration.id = 5L;
+        call.threw(new IllegalStateException("だめ"));
+        assertThat(generate(0).notes()).isEmpty();
+        // 引数がなくても、オブジェクトでなくてもよい。
+        start("lookup", null, "x").returned("1");
+        assertThat(generate(0).notes()).isEmpty();
+    }
+
+    /** 同じ日に2回送ると同じ値なので、比べても分からない。翌日から効かなくなる。 */
+    @Test
+    void リクエストの内容にない日付や日時は条件に含めない() {
+        LocalDate today = LocalDate.of(2026, 1, 2);
+        start("describe", "C1").returned("最初");
+        start("lookup", today, "C1").returned("1");
+        StubScript script = generate(1);
+        assertThat(script.notes()).isEmpty();
+        assertThat(comments(script)).containsExactly("// arg0 は、日付や日時で、リクエストの内容に同じ値がないので、条件に含めていません");
+        assertThat(body(script)).contains("if (arg1 === \"C1\") return \"1\"");
+        assertThat(script.name()).isEqualTo("C1");
+        assertThat(invoke("lookup", today.plusDays(1), "C1")).isEqualTo("1");
+        assertThat(invoke("lookup", today, "C2")).isEqualTo("元の処理: 2026-01-02");
+
+        // オブジェクトの項目も同じ。
+        start("lookup", 9, "").returned("最初");
+        start("describe", bob()).returned("1");
+        assertThat(comments(generate(1))).containsExactly("// arg0 は、Customer であることと、id、name、status で見分けています");
+
+        // 1つも残らなければ、条件にできる引数がないのと同じ。
+        start("lookup", 9, "").returned("最初");
+        start("describe", LocalDateTime.of(2026, 1, 2, 3, 4)).returned("1");
+        script = generate(1);
+        assertThat(script.conditional()).isFalse();
+        assertThat(comments(script)).containsExactly("// arg0 は、日付や日時で、リクエストの内容に同じ値がないので、条件に含めていません",
+                "// 条件にできる引数がないので、引数によらず、いつもこの結果を返します");
+    }
+
+    /** 配達日など。文字列で受け取って、日付に変えて渡すことや、要求の内側にあることもある。 */
+    @Test
+    void リクエストの内容にある日付は条件に残す() {
+        LocalDate delivery = LocalDate.of(2026, 1, 2);
+        for (Object request : List.of(delivery, "2026-01-02", new Holder(delivery),
+                new Holder(new Holder(List.of(new Tags(Set.of("a")), delivery))))) {
+            start("describe", request).returned("最初");
+            start("lookup", delivery, "C1").returned("1");
+            StubScript script = generate(1);
+            assertThat(comments(script)).as("%s", request).isEmpty();
+            assertThat(body(script)).contains("String(arg0) === \"2026-01-02\" && arg1 === \"C1\"");
+        }
+        // 最初の処理自身の引数は、リクエストの内容とみなす。
+        start("describe", delivery).returned("1");
+        assertThat(comments(generate(0))).isEmpty();
+    }
+
+    /** 外すと、違う日の結果を区別できなくなる。 */
+    @Test
+    void 日付だけで結果が分かれていれば条件に残して注意を示す() {
+        LocalDate day = LocalDate.of(2026, 1, 2);
+        start("describe", "C1").returned("最初");
+        start("lookup", day, "C1").returned("1");
+        start("lookup", day.plusDays(1), "C1").returned("2");
+        StubScript script = generate(1);
+        assertThat(script.notes()).containsExactly(
+                "arg0 は、日付や日時で、リクエストの内容に同じ値がないので、日が変わると、このスタブが効かなくなることがあります");
+        assertThat(invoke("lookup", day, "C1")).isEqualTo("1");
+        assertThat(invoke("lookup", day.plusDays(1), "C1")).isEqualTo("2");
+        // 結果が同じなら、外しても困らない。
+        start("describe", "C1").returned("最初");
+        start("lookup", day, "C1").returned("1");
+        start("lookup", day.plusDays(1), "C1").returned("1");
+        assertThat(comments(generate(1))).containsExactly("// arg0 は、日付や日時で、リクエストの内容に同じ値がないので、条件に含めていません");
+    }
+
+    /** [P1,P2] の注文と [P1,P3] の注文の分が、同じ名前で置き換わらないようにする。 */
+    @Test
+    void 引数の組が2つ以上あれば名前にすべてを使いどの呼出しから作っても同じにする() {
+        start("describe", "P1").returned("1");
+        start("describe", "P2").returned("2");
+        start("describe", "P1").returned("1");
+        RequestRecord record = finish();
+        assertThat(record.calls()).extracting(call -> generator.generate(record, call, null).name())
+                .containsOnly("P1;P2");
+        start("describe", "P1").returned("1");
+        start("describe", "P3").returned("2");
+        assertThat(generate(0).name()).isEqualTo("P1;P3");
+        start("lookup", "P1", "x").returned("1");
+        assertThat(generate(0).name()).isEqualTo("P1,x");
     }
 }

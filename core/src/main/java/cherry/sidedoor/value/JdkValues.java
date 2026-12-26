@@ -117,6 +117,9 @@ final class JdkValues {
             new LinkedHashMap<>().keySet(), new LinkedHashMap<>().values(), ConcurrentHashMap.newKeySet())
             .<Class<?>>map(Object::getClass).collect(Collectors.toUnmodifiableSet());
 
+    /** {@code JdbcTemplate} が返す行。JDK のクラスではないが、要素を自身で持つ。 */
+    private static final String CASE_INSENSITIVE_MAP = "org.springframework.util.LinkedCaseInsensitiveMap";
+
     private static final Set<Class<?>> NUMBERS = Set.of(Byte.class, Short.class, Integer.class, Long.class,
             Float.class, Double.class, AtomicInteger.class, AtomicLong.class);
 
@@ -137,7 +140,12 @@ final class JdkValues {
 
     /** 中身を調べてよいマップか。 */
     static boolean isMap(Object value) {
-        return value instanceof Map && isContainer(value.getClass());
+        return value instanceof Map && (isContainer(value.getClass()) || isCaseInsensitive(value));
+    }
+
+    /** キーの大文字と小文字を区別しないマップか。 */
+    static boolean isCaseInsensitive(Object value) {
+        return value.getClass().getName().equals(CASE_INSENSITIVE_MAP);
     }
 
     private static boolean isContainer(Class<?> type) {
@@ -233,6 +241,20 @@ final class JdkValues {
             default -> null;
         };
         return text == null ? null : new Scalar(value.getClass(), text);
+    }
+
+    /**
+     * 1つの値を表すもののうち、{@link #scalar} では表せないものの、値を正確に表す文字列。
+     *
+     * @return 当てはまらなければ null
+     */
+    static @Nullable String exactText(Object value) {
+        return switch (value) {
+            case StringBuilder builder -> builder.toString();
+            // 桁が多いので、文字列にしない。
+            case BigDecimal _, BigInteger _ -> null;
+            default -> text(value);
+        };
     }
 
     /** {@code java.sql} の日付と時刻は、時点に変換できない。日付に時刻が付いているときなどは、ミリ秒で表す。 */

@@ -23,12 +23,16 @@ import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
@@ -168,8 +172,10 @@ class RecordComparisonTest {
         assertThat(comparison.differences()).extracting(Difference::kind, Difference::places)
                 .containsExactly(tuple(Kind.VALUE, List.of(new Place("lines[0].name", "\"a\"", "\"b\""))));
         assertThat(comparison.suggested()).isZero();
-        // 写しを消した古い記録では、要約だけで比べる。
-        assertThat(RecordComparison.of(base, target.withoutSnapshots()).differences()).isEmpty();
+        // 写しを消した古い記録でも、違うことは分かる。
+        assertThat(RecordComparison.of(base, target.withoutSnapshots()).differences()).extracting(Difference::kind)
+                .containsExactly(Kind.VALUE);
+        assertThat(RecordComparison.of(base.withoutSnapshots(), base).differences()).isEmpty();
     }
 
     @Test
@@ -253,9 +259,157 @@ class RecordComparisonTest {
         assertThat(suggested(RecordComparison.of(
                 record(200, returning(REGISTER, "OK", returning(FIND, Instant.EPOCH), returning(SAVE, 1))),
                 record(409, throwing(REGISTER, shipped, returning(FIND, Instant.MAX)))))).isEqualTo(REGISTER);
-        // 同じ道をたどったなら、これまでどおり、例外の違いを先にする。
+        // 読み込んで確かめるだけで、ほかに何も呼び出さないサービスでも、原因は内側にある。
         assertThat(suggested(RecordComparison.of(record(200, returning(REGISTER, "OK", returning(LOAD, 1), accepted)),
-                record(409, throwing(REGISTER, shipped, changed))))).isEqualTo(REGISTER);
+                record(409, throwing(REGISTER, shipped, changed))))).isEqualTo(FIND);
+        assertThat(suggested(RecordComparison.of(record(200, returning(REGISTER, "OK", accepted)),
+                record(409, throwing(REGISTER, shipped, changed))))).isEqualTo(FIND);
+        assertThat(suggested(RecordComparison.of(
+                record(200, returning(REGISTER, "OK", returning(FIND, Instant.EPOCH))),
+                record(409, throwing(REGISTER, shipped, returning(FIND, Instant.MAX)))))).isEqualTo(REGISTER);
+    }
+
+    /** スタブの値は、わざと違えてあることが多い。もう差し替えたものを勧めても、先へ進まない。 */
+    @Test
+    void 内側の違いがスタブの値だけなら例外を投げた呼出しを候補にする() {
+        RequestRecord base = record(200, returning(REGISTER, "OK", returning(FIND, new Dto(1, "a"))));
+        assertThat(suggested(RecordComparison.of(base, record(409,
+                throwing(REGISTER, new IllegalStateException(), stubbed(FIND, new Dto(9, "a"), true))))))
+                .isEqualTo(REGISTER);
+        // null や空にしたのなら、それが原因になりうる。
+        assertThat(suggested(RecordComparison.of(base, record(409,
+                throwing(REGISTER, new IllegalStateException(), stubbed(FIND, null, true)))))).isEqualTo(FIND);
+    }
+
+    private static final CallTarget LOGIN = new CallTarget("a.Accounts", "login()");
+
+    /** ここから、コントローラに入る。 */
+    private static final Call HANDLER = RequestRecording::enterHandler;
+
+    /** 認証のたびに、ログインの回数が変わる。 */
+    @Test
+    void コントローラに入る前の違いはほかに違いがないときだけ候補にする() {
+        Call first = returning(LOGIN, new Dto(1, "bob"));
+        Call second = returning(LOGIN, new Dto(2, "bob"));
+        RequestRecord base = record(200, first, HANDLER, returning(REGISTER, "OK", returning(FIND, new Dto(1, "a")),
+                returning(SAVE, 1)));
+        assertThat(suggested(RecordComparison.of(base, record(200, second, HANDLER,
+                returning(REGISTER, "OK", returning(FIND, new Dto(2, "a")), returning(SAVE, 1)))))).isEqualTo(FIND);
+        assertThat(suggested(RecordComparison.of(base, record(200, second, HANDLER,
+                returning(REGISTER, "OK", returning(FIND, new Dto(1, "a"))))))).isEqualTo(SAVE);
+        assertThat(suggested(RecordComparison.of(base, record(500, second, HANDLER, returning(REGISTER, "OK",
+                returning(FIND, new Dto(1, "a")), returning(SAVE, 1)))))).isEqualTo(LOGIN);
+        // 認証で断られたのなら、コントローラに入っていないので、それが原因になる。
+        assertThat(suggested(RecordComparison.of(base, record(401, returning(LOGIN, null))))).isEqualTo(LOGIN);
+    }
+
+    /** 認証で読む利用者は、権限を、中身を調べられない集合に持つことが多い。 */
+    @Test
+    void 認証の呼出しの中身が分からなくても比べられなかった呼出しに数えない() {
+        Supplier<Call> user = () -> returning(LOGIN, new Row(1, 1, Collections.unmodifiableList(new ArrayList<>())));
+        RecordComparison comparison = RecordComparison.of(record(200, user.get(), HANDLER, returning(FIND, 1)),
+                record(500, user.get(), HANDLER, returning(FIND, 1)));
+        assertThat(comparison.uncompared()).isEmpty();
+        assertThat(comparison.outsideCalls()).isTrue();
+        // コントローラに入る前に断られたのなら、手がかりになりうる。
+        assertThat(RecordComparison.of(record(200, user.get(), HANDLER, returning(FIND, 1)), record(401, user.get()))
+                .uncompared()).singleElement().satisfies(each -> {
+                    assertThat(each.call().target()).isEqualTo(LOGIN);
+                    assertThat(each.reason()).isEqualTo("others: UnmodifiableRandomAccessList");
+                });
+    }
+
+    private static Call stubbed(CallTarget target, @Nullable Object value, boolean replaced, Call... inner) {
+        return recording -> {
+            CallRecording call = recording.start(target, "a.Own.tx", false, true, null, new Object[0]);
+            assertThat(call).isNotNull();
+            Stream.of(inner).forEach(each -> each.addTo(recording));
+            if (!replaced) {
+                call.passedThrough();
+            }
+            call.returned(value);
+        };
+    }
+
+    /** スタブを当てた後の比較で、消えた内側の呼出しが並ばないようにする。 */
+    @Test
+    void スタブが結果を差し替えた呼出しの内側がなくても違いにしない() {
+        Call[] inner = { returning(FIND, 1), returning(SAVE, 1) };
+        RequestRecord base = record(200, returning(LOAD, 1), returning(REGISTER, "OK", inner), returning(NOTIFY, 1));
+        RecordComparison replaced = RecordComparison.of(base,
+                record(500, returning(LOAD, 1), stubbed(REGISTER, "OK", true), returning(NOTIFY, 1)));
+        assertThat(replaced.differences()).isEmpty();
+        assertThat(replaced.outsideCalls()).isTrue();
+        // 外側にあるものは、これまでどおり違いにする。
+        RecordComparison skipped = RecordComparison.of(base,
+                record(500, stubbed(REGISTER, "OK", true), returning(NOTIFY, 1)));
+        assertThat(skipped.differences()).extracting(RecordComparisonTest::describe)
+                .containsExactly("CALL 0:load()=1 / -");
+        // スタブが動いても、元の処理へ進んだときは比べる。
+        RecordComparison passed = RecordComparison.of(base,
+                record(500, returning(LOAD, 1), stubbed(REGISTER, "OK", false, returning(FIND, 1)),
+                        returning(NOTIFY, 1)));
+        assertThat(passed.differences()).extracting(RecordComparisonTest::describe)
+                .containsExactly("CALL 3:save(java.lang.Object)=1 / -");
+        assertThat(passed.outsideCalls()).isFalse();
+    }
+
+    /** 元の処理が失敗したときに、代わりの値を返すスタブ。 */
+    @Test
+    void スタブが結果を差し替えた呼出しの内側の違いは後にする() {
+        RequestRecord base = record(200, returning(REGISTER, "OK", returning(FIND, 1), returning(SAVE, 1)),
+                returning(CHARGE, new Dto(1, "a")));
+        assertThat(suggested(RecordComparison.of(base, record(409, stubbed(REGISTER, "OK", true, returning(FIND, 0)),
+                returning(CHARGE, new Dto(2, "a")))))).isEqualTo(CHARGE);
+        assertThat(suggested(RecordComparison.of(base, record(409, stubbed(REGISTER, "OK", true, returning(FIND, 0)),
+                returning(CHARGE, new Dto(1, "a")))))).isEqualTo(FIND);
+    }
+
+    private static List<Integer> numbers(int count, int last) {
+        return IntStream.range(0, count).mapToObj(i -> i == count - 1 ? last : i).toList();
+    }
+
+    /** 写しは捨てても、中身が同じかどうかは分かる。 */
+    @Test
+    void 大きすぎて写しを残せない値も中身の違いは分かる() {
+        RequestRecord base = record(200, returning(FIND, numbers(1_500, 1)),
+                returning(LOAD, new Order("A-1", List.of(new Dto(1, "あ".repeat(20_000))))));
+        RequestRecord same = record(500, returning(FIND, numbers(1_500, 1)),
+                returning(LOAD, new Order("A-1", List.of(new Dto(1, "あ".repeat(20_000))))));
+        RecordComparison comparison = RecordComparison.of(base, same);
+        assertThat(comparison.differences()).isEmpty();
+        assertThat(comparison.outsideCalls()).isTrue();
+
+        RecordComparison changed = RecordComparison.of(base, record(500, returning(FIND, numbers(1_500, 2)),
+                returning(LOAD, new Order("A-1", List.of(new Dto(1, "あ".repeat(19_999) + "い"))))));
+        assertThat(changed.differences()).extracting(Difference::kind).containsExactly(Kind.VALUE, Kind.VALUE);
+        assertThat(changed.differences().getFirst().places()).singleElement().satisfies(place -> {
+            assertThat(place.path()).isEmpty();
+            assertThat(place.base()).matches("List\\(1500件\\)\\([0-9a-f]{6}\\)").isNotEqualTo(place.target());
+        });
+        assertThat(changed.differences().getLast().places()).extracting(Place::path).containsExactly("lines[0].name");
+    }
+
+    /** 1つのリクエストで残す写しの量にも上限がある。それまでに写した量が違えば、片方だけを写せないことがある。 */
+    @Test
+    void 片方だけ写しを残せなくても中身の違いは分かる() {
+        Call[] filling = Stream.generate(() -> returning(LOAD, numbers(999, 1))).limit(21).toArray(Call[]::new);
+        Function<Dto, Call> last = dto -> returning(FIND, new Order("A-1", List.of(dto)));
+        RequestRecord full = record(200, Stream.concat(Stream.of(filling), Stream.of(last.apply(new Dto(1, "a"))))
+                .toArray(Call[]::new));
+        assertThat(full.calls().getLast().snapshot()).isInstanceOf(ValueSnapshot.Omitted.class);
+        assertThat(RecordComparison.of(full, record(500, last.apply(new Dto(1, "a")))).differences())
+                .extracting(Difference::kind).containsExactly(Kind.CALL);
+        assertThat(RecordComparison.of(full, record(500, last.apply(new Dto(1, "b")))).differences())
+                .extracting(Difference::kind).containsExactly(Kind.CALL, Kind.VALUE);
+    }
+
+    @Test
+    void 大きすぎる値でも毎回変わりそうな値だけの違いは後にする() {
+        Function<Instant, Call> find = at -> returning(FIND, IntStream.range(0, 1_500)
+                .mapToObj(i -> new Row(i, at, List.of())).toList());
+        assertThat(suggested(RecordComparison.of(record(200, find.apply(Instant.EPOCH), returning(SAVE, 1)),
+                record(409, find.apply(Instant.MAX), returning(SAVE, 2))))).isEqualTo(SAVE);
     }
 
     private static Call calling(CallTarget target, Object argument, Object value) {
@@ -374,7 +528,8 @@ class RecordComparisonTest {
 
     /** 値が index で決まり、比べる側では違う呼出し。 */
     private static CallRecord valued(int index, CallTarget target, Object value, boolean replaced) {
-        return new CallRecord(index, 0, index, target, List.of(), List.of(), new ValueCapture(SecretMask.NONE).result("", "", value).summary(), null,
+        return new CallRecord(index, 0, index, target, List.of(), List.of(), RequestInputs.NONE, List.of(),
+                new ValueCapture(SecretMask.NONE).result("", "", value).summary(), null,
                 value instanceof Exception e ? ThrownException.of(e) : null, null, false, false, false, replaced,
                 replaced, false);
     }
@@ -410,7 +565,8 @@ class RecordComparisonTest {
 
     private static CallRecord call(int index, int depth, CallTarget target, boolean startsTransaction,
             boolean transactionInside, boolean updatable) {
-        return new CallRecord(index, depth, index, target, List.of(), List.of(), null, null, null, "tx",
+        return new CallRecord(index, depth, index, target, List.of(), List.of(), RequestInputs.NONE, List.of(), null,
+                null, null, "tx",
                 startsTransaction, transactionInside, updatable, false, false, false);
     }
 
@@ -430,11 +586,14 @@ class RecordComparisonTest {
         CallTarget store = new CallTarget("a.Store", "insert()");
         // 終わる順は、audit、store、register。
         RequestRecord base = recordOf(200,
-                new CallRecord(0, 0, 0, audit, List.of(), List.of(), new ValueCapture(SecretMask.NONE).result("", "", 1).summary(), null, null, null, true, false,
+                new CallRecord(0, 0, 0, audit, List.of(), List.of(), RequestInputs.NONE, List.of(),
+                        new ValueCapture(SecretMask.NONE).result("", "", 1).summary(), null, null, null, true, false,
                         true, false, false, false),
-                new CallRecord(1, 0, 2, REGISTER, List.of(), List.of(), new ValueCapture(SecretMask.NONE).result("", "", 1).summary(), null, null, null, false,
+                new CallRecord(1, 0, 2, REGISTER, List.of(), List.of(), RequestInputs.NONE, List.of(),
+                        new ValueCapture(SecretMask.NONE).result("", "", 1).summary(), null, null, null, false,
                         true, true, false, false, false),
-                new CallRecord(2, 1, 1, store, List.of(), List.of(), new ValueCapture(SecretMask.NONE).result("", "", 1).summary(), null, null, null, false, false,
+                new CallRecord(2, 1, 1, store, List.of(), List.of(), RequestInputs.NONE, List.of(),
+                        new ValueCapture(SecretMask.NONE).result("", "", 1).summary(), null, null, null, false, false,
                         false, false, false, false));
         RequestRecord target = recordOf(409, valued(0, audit, 1, false), valued(1, store, 0, false));
         RecordComparison comparison = RecordComparison.of(base, target);

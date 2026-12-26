@@ -34,11 +34,11 @@ import org.springframework.core.GenericTypeResolver;
 import org.springframework.util.ClassUtils;
 
 import cherry.sidedoor.record.CallRecord;
-import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.value.ValueSnapshot;
 import cherry.sidedoor.value.ValueSnapshot.Fields;
 import cherry.sidedoor.value.ValueSnapshot.Omitted;
 import cherry.sidedoor.value.ValueSnapshot.Scalar;
+import cherry.sidedoor.value.VolatileValues;
 
 /** 同じメソッドの呼出しを引数で見分けるために、スクリプトの条件に使う値。引数そのものと、オブジェクトの引数の項目がある。 */
 final class ArgumentKeys {
@@ -48,6 +48,8 @@ final class ArgumentKeys {
 
     /** 違う意味の値がたまたま同じになることの少ない型。番号や真偽値は、よく同じになる。 */
     private static final Set<Class<?>> IDENTIFYING = Set.of(String.class, UUID.class, byte[].class);
+
+    private static final String MOMENTARY = "日付や日時で、リクエストの内容に同じ値がないので";
 
     /**
      * 見分けに使う値。
@@ -89,39 +91,42 @@ final class ArgumentKeys {
     /** リクエストの内容を表すのに、スクリプトから読めず、条件に使えない項目。 */
     private final List<String> lost = new ArrayList<>();
 
-    /** リクエストの内容を表す、コントローラから直に呼んだ処理の引数の値。 */
-    private final Set<ValueSnapshot> request;
+    private final RequestValues request;
+
+    /** どの呼出しも同じ結果か。 */
+    private final boolean uniform;
 
     /**
      * 使う値を選ぶ。
      *
      * @param declared 引数の宣言の型。総称型は、対象のクラスで解決したもの
+     * @param request リクエストの内容を表す値
      * @param counterpart 比べた相手の呼出し。値の違うものは使わない
      * @param uniform どの呼出しも同じ結果か
      */
-    ArgumentKeys(List<Class<?>> declared, RequestRecord record, List<CallRecord> calls,
+    ArgumentKeys(List<Class<?>> declared, RequestValues request, List<CallRecord> calls,
             @Nullable CallRecord counterpart, boolean uniform) {
         this.calls = calls;
-        List<CallRecord> preceding = preceding(record, calls);
-        this.request = (preceding.isEmpty() ? record.outermostCalls().subList(0, 1) : preceding).stream()
-                .flatMap(call -> call.argumentValues().stream())
-                .flatMap(argument -> argument instanceof Fields(var _, var values)
-                        ? values.values().stream().map(ValueSnapshot::unwrapped) : Stream.of(argument))
-                .filter(Scalar.class::isInstance).collect(Collectors.toSet());
+        this.request = request;
+        this.uniform = uniform;
         for (int i = 0; i < calls.getFirst().argumentValues().size(); i++) {
             List<Key> readable = readable(i);
             List<Key> same = readable.stream().filter(key -> counterpart == null || isSame(key, counterpart)).toList();
             if (same.isEmpty() && !readable.isEmpty()) {
                 unused.add("arg%d は、比べた呼出しと値が違うので、条件に含めていません".formatted(i));
             }
-            same.stream().filter(key -> types(values(key)).size() > 1).forEach(key -> doubts
+            List<Key> lasting = same.stream().filter(key -> !isMomentary(key)).toList();
+            if (lasting.isEmpty() && !same.isEmpty()) {
+                unused.add("arg%d は、%s、条件に含めていません".formatted(i, MOMENTARY));
+            }
+            lasting.stream().filter(key -> types(values(key)).size() > 1).forEach(key -> doubts
                     .add(key.label() + " の型が呼出しによって違うので、正しく分けられないことがあります"));
-            keys.addAll(same);
+            keys.addAll(lasting);
         }
         List<Key> items = keys.stream().filter(key -> key.item() != null).toList();
         // 結果が違うときは、呼出しを分けられるよう、すべて使う。
         // 最初の呼出し自身なら、どの項目もリクエストの内容になる。
-        if (!preceding.isEmpty()) {
+        if (!request.isOwn()) {
             findLost(counterpart);
         }
         if (uniform) {
@@ -132,10 +137,23 @@ final class ArgumentKeys {
                 .forEach(position -> describeItems(position, declared.get(position)));
     }
 
-    /** コントローラから直に呼んだ処理のうち、先に始まったもの。後のものの引数には、処理の途中で決まる値が入りうる。 */
-    private static List<CallRecord> preceding(RequestRecord record, List<CallRecord> calls) {
-        int index = calls.stream().mapToInt(CallRecord::index).min().orElseThrow();
-        return record.outermostCalls().stream().filter(call -> call.index() < index).toList();
+    /**
+     * 処理した日や時刻で、条件にすると、翌日には効かなくなりそうな値か。同じ日の呼出しどうしを比べても、値は同じなので分からない。
+     *
+     * <p>配達日のように、リクエストの内容にあるものは除く。呼出しによって違い、結果も違うときは、見分けるのに要るので残し、そのことを
+     * 知らせる。
+     */
+    private boolean isMomentary(Key key) {
+        List<ValueSnapshot> values = values(key);
+        if (values.stream().noneMatch(value -> value instanceof Scalar scalar && VolatileValues.isPointInTime(scalar)
+                && !request.mentions(scalar))) {
+            return false;
+        }
+        if (uniform || Set.copyOf(values).size() == 1) {
+            return true;
+        }
+        doubts.add("%s は、%s、日が変わると、このスタブが効かなくなることがあります".formatted(key.label(), MOMENTARY));
+        return false;
     }
 
     /** その引数から、スクリプトで読めて、どの呼出しにもある値。なければ理由を残す。 */
@@ -206,7 +224,7 @@ final class ArgumentKeys {
     }
 
     /**
-     * リクエストの内容を表す値({@link #request})と同じ値の項目に絞る。金額や状態のように処理の途中で決まる値を条件にすると、
+     * リクエストの内容を表す値と同じ値の項目に絞る。金額や状態のように処理の途中で決まる値を条件にすると、
      * ほかのスタブを替えただけで、スタブが効かなくなるためである。
      */
     private List<Key> narrow(List<Key> items) {

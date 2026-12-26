@@ -20,6 +20,8 @@ import java.util.List;
 
 import org.jspecify.annotations.Nullable;
 
+import cherry.sidedoor.value.ArgumentChange;
+import cherry.sidedoor.value.CapturedArguments;
 import cherry.sidedoor.value.ThrownException;
 import cherry.sidedoor.value.ValueCapture.Captured;
 import cherry.sidedoor.value.ValueSnapshot;
@@ -40,6 +42,13 @@ public final class CallRecording {
     private final List<String> arguments;
 
     private final List<ValueSnapshot> argumentValues;
+
+    private final RequestInputs inputs;
+
+    /** 元の引数。呼出しが終わったら手放す。 */
+    private @Nullable CapturedArguments captured;
+
+    private List<ArgumentChange> argumentChanges = List.of();
 
     private final boolean returnsVoid;
 
@@ -77,15 +86,16 @@ public final class CallRecording {
     private @Nullable ThrownException exception;
 
     CallRecording(RequestRecording recording, @Nullable CallRecording parent, CallTarget target,
-            List<String> arguments, List<ValueSnapshot> argumentValues, boolean returnsVoid,
-            @Nullable String transaction, boolean startsTransaction, boolean transactionActive, boolean readOnly,
-            boolean stubbed) {
+            CapturedArguments captured, RequestInputs inputs, boolean returnsVoid, @Nullable String transaction,
+            boolean startsTransaction, boolean transactionActive, boolean readOnly, boolean stubbed) {
         this.recording = recording;
         this.parent = parent;
         this.depth = parent == null ? 0 : parent.depth + 1;
         this.target = target;
-        this.arguments = arguments;
-        this.argumentValues = argumentValues;
+        this.captured = captured;
+        this.arguments = captured.summaries();
+        this.argumentValues = captured.snapshots();
+        this.inputs = inputs;
         this.returnsVoid = returnsVoid;
         this.transaction = transaction;
         this.startsTransaction = startsTransaction;
@@ -125,6 +135,7 @@ public final class CallRecording {
     public void returned(@Nullable Object value) {
         try {
             rolledBack |= startsTransaction && isRollbackOnly();
+            argumentChanges = argumentChanges();
             if (returnsVoid) {
                 recording.finish(this, null, null, null);
             } else {
@@ -133,6 +144,15 @@ public final class CallRecording {
             }
         } catch (Throwable e) {
             // 記録に残らないだけで、元の処理は続ける。
+        }
+    }
+
+    /** 元の処理が書き換えた引数の項目。調べられなければ、ほかの項目は残せるよう、ないものとする。 */
+    private List<ArgumentChange> argumentChanges() {
+        try {
+            return captured == null ? List.of() : captured.changes();
+        } catch (Throwable e) {
+            return List.of();
         }
     }
 
@@ -158,6 +178,7 @@ public final class CallRecording {
     void finish(int finishOrder, @Nullable ValueSummary result, @Nullable ValueSnapshot snapshot,
             @Nullable ThrownException exception) {
         this.finishOrder = finishOrder;
+        this.captured = null;
         this.result = result;
         this.snapshot = snapshot;
         this.exception = exception;
@@ -176,7 +197,8 @@ public final class CallRecording {
     }
 
     CallRecord toRecord(int index) {
-        return new CallRecord(index, depth, finishOrder, target, arguments, argumentValues, result, snapshot,
-                exception, transaction, startsTransaction, transactionInside, updatable, stubbed, replaced, rolledBack);
+        return new CallRecord(index, depth, finishOrder, target, arguments, argumentValues, inputs, argumentChanges,
+                result, snapshot, exception, transaction, startsTransaction, transactionInside, updatable, stubbed,
+                replaced, rolledBack);
     }
 }

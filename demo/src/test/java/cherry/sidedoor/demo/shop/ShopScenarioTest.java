@@ -395,6 +395,40 @@ class ShopScenarioTest {
         assertThat(place(otherNo, "C001", otherCode).status()).isEqualTo(409);
     }
 
+    /** 在庫を減らす処理は注文番号を受け取らないので、同じ商品の別の注文でも、減らさずに成功したことになる。 */
+    @Test
+    void 注文番号を受け取らない呼出しのスクリプトは別の注文にも効くことを知らせる() {
+        record(true);
+        assertThat(place().status()).isEqualTo(201);
+        JsonNode record = records(1).get(0);
+        assertThat(form(recordScript(record, "StockRepository.decrease"), "CONDITIONAL").get("warnings").valueStream()
+                .map(JsonNode::stringValue)).containsExactly("引数に orderNo(%s)、customerId(C001)が見当たらないので、"
+                        .formatted(orderNo) + "引数の同じ呼出しなら、ほかのリクエストにもこの結果を返します");
+        // 注文番号で見分けられれば、顧客や商品がなくても知らせない。
+        for (String name : List.of("PaymentGateway.charge", "OrderRepository.insert", "MailClient.send")) {
+            assertThat(form(recordScript(record, name), "CONDITIONAL").get("warnings")).as(name).isEmpty();
+        }
+
+        register(record, "StockRepository.decrease");
+        assertThat(place(orderNo + "-2", "C001", productCode).status()).as("在庫は1つ").isEqualTo(201);
+    }
+
+    /** 途中のサービスを差し替えた後も、次の原因だけが見える。 */
+    @Test
+    void サービスを差し替えると中の呼出しがなくなったことは違いに並ばない() {
+        record(true);
+        assertThat(place().status()).isEqualTo(201);
+        register(records(1).get(0), "StockService.reserve");
+        assertThat(place().status()).isEqualTo(409);
+        JsonNode comparison = compare(records(2));
+        assertThat(suggested(comparison)).isEqualTo("PaymentGateway.charge");
+        assertThat(comparison.get("differences").valueStream()
+                .map(each -> name(each.get(each.has("base") ? "base" : "target"))))
+                .containsExactly("PaymentGateway.charge", "PaymentService.pay", "OrderRepository.insert",
+                        "OrderService.place");
+        assertThat(comparison.has("uncompared")).isFalse();
+    }
+
     private void addStock(String code, int quantity) {
         jdbc.sql("insert into stock (product_code, name, unit_price, quantity) values (:code, 'ほかの商品', 200.00, :quantity)")
                 .param("code", code).param("quantity", quantity).update();

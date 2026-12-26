@@ -19,16 +19,22 @@ package cherry.sidedoor.web;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Supplier;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 
 import cherry.sidedoor.generate.RollbackScript;
 import cherry.sidedoor.record.CallRecord;
 import cherry.sidedoor.record.CallRecorder;
+import cherry.sidedoor.record.CallRecording;
 import cherry.sidedoor.record.CallTarget;
+import cherry.sidedoor.record.RequestInputs;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.record.RequestRecording;
 import cherry.sidedoor.web.RecordViews.CallView;
@@ -49,7 +55,8 @@ class RecordViewsTest {
     /** 外側の呼出しでは、スタブが動いている。 */
     private static CallRecord call(int index, boolean rolledBack) {
         return new CallRecord(index, index, 1 - index, new CallTarget("a.B", "c" + index + "()"), List.of(), List.of(),
-                null, null, null, "a.B.c0", index == 0, false, index == 0, index == 0, false, rolledBack);
+                RequestInputs.NONE, List.of(), null, null, null, "a.B.c0", index == 0, false, index == 0, index == 0,
+                false, rolledBack);
     }
 
     private static RequestRecord record(boolean... rolledBack) {
@@ -87,7 +94,8 @@ class RecordViewsTest {
 
     @Test
     void トランザクションが中で始まった呼出しと取消しの場所にtransactionInsideを付ける() {
-        CallRecord call = new CallRecord(0, 0, 0, new CallTarget("a.B", "c()"), List.of(), List.of(), null, null, null,
+        CallRecord call = new CallRecord(0, 0, 0, new CallTarget("a.B", "c()"), List.of(), List.of(),
+                RequestInputs.NONE, List.of(), null, null, null,
                 null, false, true, true, false, false, false);
         assertThat(json.format(CallView.of(call))).isEqualTo("{\"index\":0,\"depth\":0,\"className\":\"a.B\","
                 + "\"method\":\"c()\",\"arguments\":[],\"outcome\":\"RETURNED\",\"transactionInside\":true}");
@@ -136,5 +144,60 @@ class RecordViewsTest {
         assertThat(json.format(ComparisonView.of(record(true, true), record(false, false)))).isEqualTo(
                 "{\"base\":1,\"target\":1,\"differences\":[],\"rollbackPoints\":[{\"className\":\"a.B\",\"method\":\"c0()\",\"script\":"
                         + json.format(RollbackScript.of(false)) + "}]}");
+    }
+
+    /** 指定した値を順に返したリクエスト。 */
+    private static RequestRecord returning(int status, Object... values) {
+        CallRecorder recorder = new CallRecorder();
+        RequestRecording recording = recorder.start("POST /");
+        for (int i = 0; i < values.length; i++) {
+            CallRecording call = recording.start(new CallTarget("a.B", "c" + i + "()"), "", false, false, null,
+                    new Object[0]);
+            if (call != null) {
+                call.returned(values[i]);
+            }
+        }
+        recorder.finish(recording, status);
+        return recorder.records().getFirst();
+    }
+
+    /** 見られなかったことを、違いがないことと区別する。 */
+    @Test
+    void 中身を比べられなかった呼出しを示し記録の外で失敗したとは言わない() {
+        Supplier<Object[]> values = () -> new Object[] { Stream.of(1), "a",
+                new Cart("A-1", Collections.unmodifiableList(new ArrayList<>(List.of(1)))) };
+        String compared = json.format(ComparisonView.of(returning(200, values.get()), returning(500, values.get())));
+        assertThat(compared).contains("\"differences\":[],\"uncompared\":["
+                + "{\"index\":0,\"className\":\"a.B\",\"method\":\"c0()\",\"reason\":\"Head\"},"
+                + "{\"index\":2,\"className\":\"a.B\",\"method\":\"c2()\","
+                + "\"reason\":\"lines: UnmodifiableRandomAccessList\"}],"
+                + "\"rollbackPoints\"").doesNotContain("outsideCalls", "truncated");
+
+        // 比べられたものと、違いとして挙げたものは示さない。
+        assertThat(json.format(ComparisonView.of(returning(200, "a"), returning(500, "a"))))
+                .contains("\"outsideCalls\":true").doesNotContain("uncompared");
+        assertThat(json.format(ComparisonView.of(returning(200, Stream.of(1)), returning(500, "a"))))
+                .contains("\"kind\":\"VALUE\"").doesNotContain("uncompared");
+    }
+
+    private record Cart(String no, List<Integer> lines) {
+    }
+
+    @Test
+    void 比べられなかった呼出しは10件まで示す() {
+        Object[] values = Stream.generate(() -> Stream.of(1)).limit(12).toArray();
+        assertThat(json.format(ComparisonView.of(returning(200, values), returning(200, values))))
+                .contains("\"method\":\"c9()\"").doesNotContain("\"method\":\"c10()\"");
+    }
+
+    @Test
+    void 途中から記録していなければtruncatedを付け記録の外で失敗したとは言わない() {
+        RequestRecord cut = returning(200, Stream.generate(() -> 1).limit(1_001).toArray());
+        assertThat(cut.truncated()).isTrue();
+        RequestRecord whole = returning(500, Stream.generate(() -> 1).limit(1_000).toArray());
+        for (ComparisonView each : List.of(ComparisonView.of(cut, whole), ComparisonView.of(whole, cut))) {
+            assertThat(json.format(each)).contains("\"truncated\":true").doesNotContain("outsideCalls");
+        }
+        assertThat(json.format(ComparisonView.of(returning(200, 1), whole))).doesNotContain("truncated");
     }
 }

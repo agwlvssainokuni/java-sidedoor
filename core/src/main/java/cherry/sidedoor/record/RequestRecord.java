@@ -35,23 +35,15 @@ import cherry.sidedoor.value.ThrownException;
  * @param calls 呼び出した順の呼出し
  * @param snapshotSize 呼出しに付けた、値の写しの大きさ
  * @param handlerIndex コントローラに入ってから最初の呼出しの位置。なければ 0
- * @param inputs リクエストの内容を見分けるための目印。写しを消しても残す
  */
 public record RequestRecord(long id, OffsetDateTime startedAt, String request, int status,
         @Nullable ThrownException exception, boolean truncated, List<CallRecord> calls, int snapshotSize,
-        int handlerIndex, RequestInputs inputs) {
+        int handlerIndex) {
 
     /** {@link #id} のうち、番号に使う桁。 */
     static final long NUMBERS = 100_000;
 
     private static final int BAD_REQUEST = 400;
-
-    public RequestRecord(long id, OffsetDateTime startedAt, String request, int status,
-            @Nullable ThrownException exception, boolean truncated, List<CallRecord> calls, int snapshotSize,
-            int handlerIndex) {
-        this(id, startedAt, request, status, exception, truncated, calls, snapshotSize, handlerIndex,
-                RequestInputs.of(outermost(calls, handlerIndex)));
-    }
 
     /** 人に見せる番号。対象アプリが起動するたびに、1から始まる。 */
     public long number() {
@@ -73,19 +65,25 @@ public record RequestRecord(long id, OffsetDateTime startedAt, String request, i
         return calls.stream().anyMatch(CallRecord::replaced);
     }
 
+    /** リクエストの内容を見分けるための目印。写しを消した後も得られる。 */
+    RequestInputs inputs() {
+        return RequestInputs.merge(outermostCalls());
+    }
+
     /**
      * 引数の値の違うリクエストか。毎回変わりそうな値の違いは見ない。
      *
      * <p>片方に引数がなければ、違うとは言えない。引数のない処理でも、失敗したときだけ、エラー応答の処理に引数があることが多い。
      */
     public boolean differsInArguments(RequestRecord other) {
-        return !other.inputs.values().isEmpty() && inputs.distanceFrom(other.inputs).values() > 0;
+        RequestInputs others = other.inputs();
+        return !others.values().isEmpty() && inputs().distanceFrom(others).values() > 0;
     }
 
     /** 値の写しを消したもの。 */
     RequestRecord withoutSnapshots() {
         return new RequestRecord(id, startedAt, request, status, exception, truncated,
-                calls.stream().map(CallRecord::withoutSnapshots).toList(), 0, handlerIndex, inputs);
+                calls.stream().map(CallRecord::withoutSnapshots).toList(), 0, handlerIndex);
     }
 
     /**
@@ -94,10 +92,6 @@ public record RequestRecord(long id, OffsetDateTime startedAt, String request, i
      * <p>フィルタなどで行う認証は、違うリクエストでも同じ呼出しになるので、あれば、コントローラに入ってからのものとする。
      */
     public List<CallRecord> outermostCalls() {
-        return outermost(calls, handlerIndex);
-    }
-
-    private static List<CallRecord> outermost(List<CallRecord> calls, int handlerIndex) {
         return calls.isEmpty() ? List.of() : calls.stream().skip(handlerIndex)
                 .filter(call -> call.depth() == calls.get(handlerIndex).depth()).toList();
     }

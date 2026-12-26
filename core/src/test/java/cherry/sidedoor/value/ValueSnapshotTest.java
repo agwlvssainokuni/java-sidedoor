@@ -42,12 +42,15 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.util.LinkedCaseInsensitiveMap;
 
 import cherry.sidedoor.record.CallRecord;
 import cherry.sidedoor.record.CallRecorder;
 import cherry.sidedoor.record.CallRecording;
 import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.record.RequestRecording;
+import cherry.sidedoor.value.ValueSnapshot.Entries;
+import cherry.sidedoor.value.ValueSnapshot.Entry;
 import cherry.sidedoor.value.ValueSnapshot.Fields;
 import cherry.sidedoor.value.ValueSnapshot.Items;
 import cherry.sidedoor.value.ValueSnapshot.Null;
@@ -132,6 +135,20 @@ class ValueSnapshotTest {
         bytes[0] = 9;
         assertThat(snapshot).isEqualTo(new Scalar(byte[].class, "Af4=")).isNotEqualTo(ValueSnapshot.of(bytes));
         assertThat(ValueSnapshot.of(new byte[7_500])).isInstanceOf(Scalar.class);
+    }
+
+    /** {@code JdbcTemplate#queryForMap} などが返す。 */
+    @Test
+    void 大文字と小文字を区別しないMapも標準のMapと同じように読む() {
+        LinkedCaseInsensitiveMap<Object> row = new LinkedCaseInsensitiveMap<>();
+        row.put("ORDER_NO", "A-1");
+        assertThat(ValueSnapshot.of(row)).isInstanceOfSatisfying(Entries.class,
+                entries -> assertThat(entries.entries()).containsExactly(
+                        new Entry(new Scalar(String.class, "ORDER_NO"), new Scalar(String.class, "A-1"))));
+        assertThat(ValueSummary.of(row, SecretMask.NONE, SecretMask.Scope.SHAPE))
+                .isEqualTo(new ValueSummary("{\"ORDER_NO\"=\"A-1\"}", false));
+        assertThat(ValueSummary.of(new LinkedCaseInsensitiveMap<>(), SecretMask.NONE, SecretMask.Scope.SHAPE).absent())
+                .isTrue();
     }
 
     static Stream<Arguments> unreadable() {
@@ -254,7 +271,11 @@ class ValueSnapshotTest {
         recorder.finish(recording, 200);
         List<CallRecord> calls = recorder.records().getFirst().calls();
         assertThat(calls.get(19).snapshot()).isInstanceOf(Items.class);
-        assertThat(calls.get(20).snapshot()).isEqualTo(new Omitted("大きすぎます"));
+        // 写しがなくても、中身が同じかどうかは比べられる。
+        assertThat(calls.get(20).snapshot()).isInstanceOfSatisfying(Omitted.class, omitted -> {
+            assertThat(omitted.reason()).isEqualTo("大きすぎます");
+            assertThat(omitted.digest()).isEqualTo(ValueDigest.of(ValueSnapshot.of(1)));
+        });
         assertThat(calls.get(20).result()).isEqualTo(new ValueSummary("1", false));
     }
 

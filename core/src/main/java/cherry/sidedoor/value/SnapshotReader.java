@@ -66,6 +66,9 @@ final class SnapshotReader {
     /** 1つの項目の大きさの上限。ロガーのように、多くのものにつながる項目のために、全体を写せなくならないようにする。 */
     private static final int MAX_FIELD = 1_000;
 
+    /** 目印のために読むときの、入れ子の深さの上限。 */
+    private static final int MAX_DIGEST_DEPTH = 50;
+
     /** 上限の何倍まで調べるか。写さないことにした項目を調べる手間も、これで抑える。 */
     private static final int MAX_EFFORT = 10;
 
@@ -73,6 +76,11 @@ final class SnapshotReader {
     private static final int CHARACTERS_PER_VALUE = 32;
 
     private final SecretMask mask;
+
+    private final Limits limits;
+
+    /** 写せない値の、目印の作り方。目印が要らなければ null。 */
+    private final @Nullable Digests digests;
 
     private int limit;
 
@@ -84,11 +92,56 @@ final class SnapshotReader {
     /** 写している途中の、外側の値。循環を見つけるために使う。 */
     private final Set<Object> ancestors = Collections.newSetFromMap(new IdentityHashMap<>());
 
+    /**
+     * 1つの文字列、並び、項目の、大きさの上限と、入れ子の深さの上限。
+     *
+     * @param digesting 写しは残さず、目印だけを作るか
+     */
+    private record Limits(boolean digesting, int string, int bytes, int items, int field, int depth) {
+
+        private static final Limits SNAPSHOT = new Limits(false, MAX_STRING, MAX_BYTES, MAX_ITEMS, MAX_FIELD, MAX_DEPTH);
+
+        /** 中身を残さないので、全体の上限に収まる限り読む。 */
+        static Limits digest(int limit) {
+            int string = limit * CHARACTERS_PER_VALUE;
+            return new Limits(true, string, string / 4 * 3, limit, limit, MAX_DIGEST_DEPTH);
+        }
+    }
+
+    /** 写しを残さない値の、目印を作るもの。 */
+    interface Digests {
+
+        /**
+         * 目印を作る。
+         *
+         * @param ancestors 値を含む、外側の値
+         * @return 中身を見られなければ null
+         */
+        @Nullable ValueDigest of(Object value, Scope scope, Set<Object> ancestors);
+    }
+
     /** @param limit 含む値の数の上限。長い文字列は、長さに応じて数える */
     SnapshotReader(SecretMask mask, int limit) {
+        this(mask, limit, null);
+    }
+
+    SnapshotReader(SecretMask mask, int limit, @Nullable Digests digests) {
+        this(mask, limit, (long) limit * MAX_EFFORT, Limits.SNAPSHOT, digests);
+    }
+
+    private SnapshotReader(SecretMask mask, int limit, long effort, Limits limits, @Nullable Digests digests) {
         this.mask = mask;
         this.limit = limit;
-        this.effort = (long) limit * MAX_EFFORT;
+        this.effort = effort;
+        this.limits = limits;
+        this.digests = digests;
+    }
+
+    /** 写しは残さず、目印を作るために読むもの。大きな値でも時間がかからないよう、上限までしか調べない。 */
+    static SnapshotReader forDigest(SecretMask mask, int limit, Set<Object> ancestors) {
+        SnapshotReader reader = new SnapshotReader(mask, limit, limit, Limits.digest(limit), (_, _, _) -> null);
+        reader.ancestors.addAll(ancestors);
+        return reader;
     }
 
     /** 写せない値に当たった。最も近い項目か、なければ全体を、写せないものとする。 */
@@ -149,9 +202,20 @@ final class SnapshotReader {
         return size;
     }
 
+    /** あと、いくつの値を調べられたか。 */
+    long effort() {
+        return Math.max(effort, 0);
+    }
+
     /** 値を写す。例外を投げない。 */
     ValueSnapshot read(@Nullable Object value, Scope scope) {
-        return guard(value, () -> value(value, scope));
+        return digested(guard(value, () -> value(value, scope)), value, scope);
+    }
+
+    /** 写せなかった値に、中身が同じかどうかを比べるための目印を付ける。 */
+    private ValueSnapshot digested(ValueSnapshot snapshot, @Nullable Object value, Scope scope) {
+        return digests != null && value != null && snapshot instanceof Omitted omitted && omitted.isUnknown()
+                ? new Omitted(omitted.reason(), null, digests.of(value, scope, ancestors)) : snapshot;
     }
 
     /**
@@ -252,7 +316,7 @@ final class SnapshotReader {
             return scalar;
         }
         spend(1);
-        if (ancestors.size() >= MAX_DEPTH) {
+        if (ancestors.size() >= limits.depth()) {
             throw new UnreadableException("入れ子が深すぎます");
         }
         if (!ancestors.add(value)) {
@@ -290,10 +354,10 @@ final class SnapshotReader {
     }
 
     private @Nullable Scalar scalar(Object value) {
-        if (value instanceof String string && string.length() > MAX_STRING) {
+        if (value instanceof String string && string.length() > limits.string()) {
             throw new UnreadableException("String(%d文字)".formatted(string.length()));
         }
-        checkBytes(value, MAX_BYTES);
+        checkBytes(value, limits.bytes());
         Scalar scalar = JdkValues.scalar(value);
         if (scalar != null) {
             spend(1 + scalar.text().length() / CHARACTERS_PER_VALUE);
@@ -327,7 +391,7 @@ final class SnapshotReader {
                 case Set<?> _ -> "Set";
                 default -> "Collection";
             };
-            checkCount(kind, collection.size());
+            checkCount(kind, collection.size(), limits.items());
             List<ValueSnapshot> items = new ArrayList<>(collection.size());
             for (Object item : collection) {
                 items.add(element(item, scope));
@@ -336,17 +400,17 @@ final class SnapshotReader {
         }
         if (JdkValues.isMap(value)) {
             Map<?, ?> map = (Map<?, ?>) value;
-            checkCount("Map", map.size());
+            checkCount("Map", map.size(), limits.items());
             List<Entry> entries = new ArrayList<>(map.size());
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 entries.add(new Entry(element(entry.getKey(), Scope.SHAPE),
                         element(entry.getValue(), mask.entryScope(entry.getKey(), scope))));
             }
-            return new Entries(entries);
+            return new Entries(entries, JdkValues.isCaseInsensitive(value));
         }
         if (type.isArray()) {
             int length = Array.getLength(value);
-            checkCount(TypeNames.of(type), length);
+            checkCount(TypeNames.of(type), length, limits.items());
             List<ValueSnapshot> items = new ArrayList<>(length);
             for (int i = 0; i < length; i++) {
                 items.add(element(Array.get(value, i), scope));
@@ -354,23 +418,33 @@ final class SnapshotReader {
             return new Items(TypeNames.of(type), items);
         }
         if (!ObjectFields.isObject(value)) {
-            throw new UnreadableException(TypeNames.of(type));
+            return opaque(value);
         }
         return fields(value, scope, this::value);
     }
 
-    /** 並びの要素を隠すときは、並びの全体を写さない。隠した値の印は、並びの全体を表さないので残さない。 */
+    /** 同じ値を組み立て直せないので、写さない。目印だけを作るときは、文字列で比べられればよい。 */
+    private Scalar opaque(Object value) {
+        String text = limits.digesting() ? JdkValues.exactText(value) : null;
+        if (text == null || text.length() > limits.string()) {
+            throw new UnreadableException(TypeNames.of(value.getClass()));
+        }
+        return new Scalar(value.getClass(), text);
+    }
+
+    /**
+     * 並びの要素を隠すときは、並びの全体を写さない。隠した値の印は、並びの全体を表さないので残さない。写しを残さず、目印だけを作るとき
+     * は、印を中身とみなす。
+     */
     private ValueSnapshot element(@Nullable Object value, Scope scope) throws IllegalAccessException {
         try {
             return value(value, scope);
         } catch (SecretException e) {
+            if (limits.digesting()) {
+                return e.omitted();
+            }
             throw new UnreadableException(Omitted.SECRET);
         }
-    }
-
-    /** 大きな並びは、読み始める前に断る。 */
-    private static void checkCount(String kind, int count) {
-        checkCount(kind, count, MAX_ITEMS);
     }
 
     private static void checkBytes(Object value, int limit) {
@@ -379,6 +453,7 @@ final class SnapshotReader {
         }
     }
 
+    /** 大きな並びは、読み始める前に断る。 */
     private static void checkCount(String kind, int count, int limit) {
         if (count > limit) {
             throw new UnreadableException("%s(%d件)".formatted(kind, count));
@@ -393,7 +468,8 @@ final class SnapshotReader {
             ValueSnapshot hidden = values.put(field.getName(),
                     field(value, objectFields, field, scopes.next(), reading));
             if (hidden != null) {
-                values.put(Fields.HIDDEN + field.getName(), new Omitted("同じ名前の項目があります"));
+                values.put(Fields.HIDDEN + field.getName(), new Omitted("同じ名前の項目があります", null,
+                        digests == null ? null : ValueDigest.of(hidden)));
             }
         }
         return new Fields(value.getClass(), values);
@@ -404,11 +480,11 @@ final class SnapshotReader {
             throws IllegalAccessException {
         Object value = field.get(owner);
         if (objectFields.isUnloaded(owner, field, value)) {
-            return new Omitted("読み込んでいない可能性があります");
+            return unloaded("読み込んでいない可能性があります");
         }
         int sizeBefore = size;
         int limitBefore = limit;
-        limit = Math.min(limit, size + MAX_FIELD);
+        limit = Math.min(limit, size + limits.field());
         try {
             return reading.read(value, scope);
         } catch (TooLargeException e) {
@@ -416,15 +492,25 @@ final class SnapshotReader {
                 throw e;
             }
             size = sizeBefore;
-            return e.omitted();
+            return digested(e.omitted(), value, scope);
         } catch (UnreadableException e) {
             size = sizeBefore;
-            return e.omitted();
+            Omitted omitted = e.omitted();
+            return value != null && TypeNames.isLazy(value.getClass()) ? unloaded(omitted.reason())
+                    : digested(omitted, value, scope);
         } catch (RuntimeException | LinkageError e) {
             size = sizeBefore;
             return failed(value, e);
         } finally {
             limit = limitBefore;
         }
+    }
+
+    /**
+     * 項目にある、遅延読込みの関連など。多くのエンティティがいつも持ち、その時点の値には入っていないので、中身が分からないことに
+     * しない。そうしないと、ほとんどの呼出しが、比べられないものになる。
+     */
+    private Omitted unloaded(String reason) {
+        return new Omitted(reason, null, digests == null ? null : ValueDigest.UNLOADED);
     }
 }
