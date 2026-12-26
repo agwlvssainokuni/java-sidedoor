@@ -151,6 +151,7 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
   const pairBase = records?.find((r) => r.id === rec.baseId)
   const pairTarget = records?.find((r) => r.id === rec.targetId)
   const warnings = pairBase && pairTarget ? pairWarnings(pairBase, pairTarget) : null
+  const msgEl = useRef<HTMLDivElement>(null)
   const comparisonEl = useRef<HTMLDivElement>(null)
   const detailEl = useRef<HTMLElement>(null)
   const compareEl = useRef<HTMLButtonElement>(null)
@@ -163,6 +164,10 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
   useEffect(() => {
     if (active && (rec.detail.kind === 'done' || rec.detail.kind === 'failed')) reveal(detailEl.current)
   }, [rec.detail])
+  // 前の記録の表示を閉じた理由(warn はこれだけ)。閉じた分だけ画面が縮むので、見えないと、急に消えたように見える。
+  useEffect(() => {
+    if (active && rec.msg.kind === 'warn') reveal(msgEl.current)
+  }, [rec.msg])
   const script: ScriptOps = {
     state: rec.script,
     run: (key, id, call, target) => {
@@ -215,7 +220,9 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
           対象アプリへのリクエストごとに、アスペクトの範囲のメソッドだけを記録します。引数と戻り値の要約と、スクリプトを作るための戻り値の写しが、対象アプリのメモリに残ります(新しい100件まで。止めても消えません)。
           {!enabled && '「自動で更新」は、記録中だけ働きます。'}
         </p>
-        <OpStatus message={rec.msg} />
+        <div ref={msgEl}>
+          <OpStatus message={rec.msg} />
+        </div>
 
         <section className="rec-list-section" aria-label="記録の一覧">
           <div className="card-head">
