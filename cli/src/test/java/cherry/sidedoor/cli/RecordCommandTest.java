@@ -94,7 +94,7 @@ class RecordCommandTest {
                          "arguments":["\\"A-1\\"","800.00"],"outcome":"THREW",
                          "exception":{"type":"a.b.DuplicatePaymentException","message":"決済を受け付け済みです"}}},
               {"kind":"CALL",
-               "base":{"index":3,"className":"a.b.A","method":"x()","arguments":[],"outcome":"RETURNED"}}],
+               "base":{"index":3,"className":"a.b.A","method":"x()","arguments":[],"outcome":"RETURNED"},"baseOnly":4}],
              "suggested":1,
              "rollbackPoints":[{"className":"a.b.OrderService","method":"place(java.lang.String,int)"}]}""";
 
@@ -230,6 +230,7 @@ class RecordCommandTest {
                     [3] CALL a.b.A#x()
                       base: a.b.A#x() -> (戻り値なし)
                       target: (なし)
+                      calls: base=4 target=0(最初のものだけを示しています)
                     differences=3
                     warning: 引数の値が違うリクエストどうしです
                     warning: 記録した呼出しの外で失敗した可能性があります。rollback のメソッドに、更新を取り消すスタブを試してください

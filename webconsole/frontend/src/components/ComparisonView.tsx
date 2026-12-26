@@ -39,7 +39,7 @@ function PrepareButton({ diff, onPrepare }: { diff: Difference; onPrepare: Props
   )
 }
 
-/** 基準と同じ結果にそろえれば解決しうる違い。呼び出したメソッド自体が違う CALL は含めない。 */
+/** 基準と同じ結果にそろえれば解決しうる違い。片方だけの呼出し(CALL)は含めない。 */
 const ALIGNABLE = new Set<DifferenceKind>(['EXCEPTION', 'PRESENCE', 'TYPE', 'VALUE'])
 
 function PlaceValue({ value }: { value?: string }) {
@@ -76,6 +76,13 @@ function DiffPlaces({ places, more }: { places?: DifferencePlace[]; more?: numbe
   )
 }
 
+/** まとめて示した、片方だけの呼出しの数。1件ずつなら、上に出ているものがすべて。 */
+function OneSidedCalls({ base, target }: { base: number; target: number }) {
+  if (base <= 1 && target <= 1) return null
+  const counts = [base > 0 && `基準だけの呼出しが ${base} 件`, target > 0 && `比較先だけの呼出しが ${target} 件`].filter(Boolean)
+  return <p className="hint">続けて、{counts.join('、')}あります。最初のものだけを示しています。</p>
+}
+
 function DiffBody({
   diff,
   onPrepare,
@@ -104,6 +111,7 @@ function DiffBody({
         <SideView title="比較先(2回目)" side={diff.target} />
       </div>
       <DiffPlaces places={diff.places} more={diff.morePlaces} />
+      <OneSidedCalls base={diff.baseOnly ?? 0} target={diff.targetOnly ?? 0} />
       <div className="actions bar">
         {base && (
           <ScriptButton
@@ -182,7 +190,7 @@ export function ComparisonView({ comparison, script, onPrepare, onPrepareRollbac
         <section className="notice warn" aria-label="記録した呼出しの外での失敗">
           <strong>記録した呼出しの外で失敗した可能性があります</strong>
           <p>
-            ステータスは違いますが、呼出しの結果に例外・有無・呼出しの違いがありません。トランザクションの確定時など、記録した呼出しの外で失敗したと考えられます。
+            ステータスは違いますが、呼出しには、原因になりそうな違いがありません。トランザクションの確定時など、記録した呼出しの外で失敗したと考えられます。
             {rollbackPoints.length > 0
               ? '次の取消しのスタブを試してください。'
               : 'トランザクションを始めたメソッドは、記録した呼出しの中にありません。'}

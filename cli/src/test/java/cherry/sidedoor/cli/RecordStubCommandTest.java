@@ -175,7 +175,7 @@ class RecordStubCommandTest {
         }
         Run call = run(tmp.toString(), "--difference", "3");
         assertThat(call.code()).isEqualTo(1);
-        assertThat(call.err()).contains("呼び出したメソッドが違う");
+        assertThat(call.err()).contains("片方だけの呼出しなので");
         assertThat(requests).hasSize(1);
     }
 
