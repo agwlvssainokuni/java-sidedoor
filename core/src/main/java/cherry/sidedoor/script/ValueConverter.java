@@ -47,7 +47,7 @@ import tools.jackson.databind.type.TypeFactory;
 public class ValueConverter {
 
     /** 型変数が自身を参照する({@code T extends Comparable<T>})ときに、型の展開を打ち切る深さ。 */
-    private static final int MAX_TYPE_DEPTH = 10;
+    static final int MAX_TYPE_DEPTH = 10;
 
     /** 非同期のメソッドの戻り値の型。これらを継承した独自の型は、作り方が分からないので含めない。 */
     private static final Set<Class<?>> FUTURE_TYPES = Set.of(Future.class, CompletionStage.class,
@@ -103,6 +103,15 @@ public class ValueConverter {
     @Nullable Object convert(@Nullable Object value, Field field, Class<?> owner) {
         ResolvableType type = ResolvableType.forField(field, owner);
         return convert(value, type, field.getType(), new TypeDescriptor(type, null, field.getAnnotations()));
+    }
+
+    /**
+     * 値を、クラスのインスタンスに変換する。
+     *
+     * @throws ValueConversionException 変換できないとき
+     */
+    @Nullable Object convert(Object value, Class<?> type) {
+        return convert(value, ResolvableType.forClass(type), type, TypeDescriptor.valueOf(type));
     }
 
     private @Nullable Object convert(@Nullable Object value, ResolvableType type, Class<?> rawType,

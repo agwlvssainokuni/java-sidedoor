@@ -81,11 +81,9 @@ final class ScriptValues {
         }
         if (value.isProxyObject()) {
             Object proxy = value.asProxyObject();
-            if (proxy instanceof ProceedFunction) {
-                throw new ScriptException("proceed は関数なので、値にできません。proceed() と書いて呼び出してください", null);
-            }
-            if (proxy instanceof MakeFunction) {
-                throw new ScriptException("make は関数なので、値にできません。make(\"クラス名\", {…}) と書いて呼び出してください", null);
+            if (proxy instanceof ScriptFunction function) {
+                throw new ScriptException("%s は関数なので、値にできません。%s と書いて呼び出してください"
+                        .formatted(function.name(), function.example()), null);
             }
             return proxy;
         }
@@ -174,7 +172,7 @@ final class ScriptValues {
         // Java のオブジェクトを { ...値 } で写すと、値ではなく、hashCode を含むすべてのメソッドが入る。
         if (value.hasMember("hashCode") && isJavaMethod(value.getMember("hashCode"))) {
             throw new ScriptException(
-                    "Java のオブジェクトは、{ ...値 } で写せません。{name: 値.name()} のように、項目を1つずつ書いてください", null);
+                    "Java のオブジェクトは、{ ...値 } で写せません。一部だけを変えるなら、copy(値, {name: \"bob\"}) と書いてください", null);
         }
         Map<String, @Nullable Object> map = new LinkedHashMap<>();
         for (String key : value.getMemberKeys()) {

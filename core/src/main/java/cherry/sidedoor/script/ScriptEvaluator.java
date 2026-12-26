@@ -54,7 +54,7 @@ public class ScriptEvaluator {
 
     /**
      * @param classLoader スクリプトから使うクラスを探すクラスローダー
-     * @param valueConverter スクリプトの {@code make} で、項目の値を変換するためのもの
+     * @param valueConverter スクリプトの {@code make} と {@code copy} で、項目の値を変換するためのもの
      */
     public ScriptEvaluator(ApplicationContext applicationContext, @Nullable ClassLoader classLoader,
             ValueConverter valueConverter) {
@@ -115,14 +115,19 @@ public class ScriptEvaluator {
 
     private static ProceedFunction bindProceed(Context context, OriginalCall original) {
         ProceedFunction proceed = new ProceedFunction(original);
-        context.getBindings(LANGUAGE).putMember("proceed", proceed);
+        bind(context, proceed);
         return proceed;
     }
 
+    private static void bind(Context context, ScriptFunction function) {
+        context.getBindings(LANGUAGE).putMember(function.name(), function);
+    }
+
     private Value evaluate(Context context, String script, @Nullable Object[] args) {
+        bind(context, new MakeFunction(objectMaker));
+        bind(context, new CopyFunction(objectMaker));
         Value bindings = context.getBindings(LANGUAGE);
         bindings.putMember("appctx", applicationContext);
-        bindings.putMember("make", new MakeFunction(objectMaker));
         bindings.putMember("args", args);
         for (int i = 0; i < args.length; i++) {
             bindings.putMember("arg" + i, args[i]);
