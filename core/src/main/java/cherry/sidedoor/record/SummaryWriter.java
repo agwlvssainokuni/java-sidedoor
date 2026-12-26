@@ -185,14 +185,13 @@ final class SummaryWriter {
         if (fields.isEmpty()) {
             return;
         }
-        boolean mayBeUnloaded = objectFields.mayBeUnloaded(value);
         List<Scope> scopes = mask.fieldScopes(value.getClass(), scope);
         text.append('{');
         for (int i = 0; i < Math.min(fields.size(), MAX_FIELDS) && !isFull(); i++) {
             Field field = fields.get(i);
             text.append(i == 0 ? "" : ", ").append(field.getName()).append('=');
             Object fieldValue = field.get(value);
-            if (mayBeUnloaded && isDefault(field, fieldValue)) {
+            if (objectFields.isUnloaded(value, field, fieldValue)) {
                 text.append('?');
             } else {
                 appendBrief(fieldValue, scopes.get(i));
@@ -200,11 +199,6 @@ final class SummaryWriter {
         }
         text.append(fields.size() > MAX_FIELDS ? ", " + ELLIPSIS + "(全%d項目)".formatted(fields.size()) : "")
                 .append('}');
-    }
-
-    /** 何も設定していない項目の値か。 */
-    static boolean isDefault(Field field, @Nullable Object value) {
-        return value == null || (field.getType().isPrimitive() && JdkValues.isAbsent(value));
     }
 
     /** 中身を持たない値を書く。中身を持つ値なら、何も書かずに false を返す。 */

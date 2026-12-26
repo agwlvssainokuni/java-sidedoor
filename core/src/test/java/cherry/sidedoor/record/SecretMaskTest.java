@@ -303,6 +303,18 @@ class SecretMaskTest {
         assertThat(record.exception().message()).matches("行を登録できません: \\(1, 'bob', '" + MARK + "', 0\\)");
     }
 
+    /** 写しに残る長さの終わりまで調べる。 */
+    @Test
+    void 長い文字列の終わりにあるハッシュ値も隠す() {
+        String text = "a".repeat(SnapshotReader.MAX_STRING - BCRYPT.length() - 1) + " " + BCRYPT;
+        result(LOGIN, List.of(text));
+        result(LOGIN, List.of("a" + text));
+        List<CallRecord> calls = finish().calls();
+        assertThat(calls.get(0).snapshot()).isEqualTo(new Omitted(Omitted.SECRET));
+        assertThat(calls.get(1).snapshot()).as("長すぎるので、もとから残らない").isInstanceOfSatisfying(Omitted.class,
+                omitted -> assertThat(omitted.isSecret()).isFalse());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = { "$100", "{id}", "{bcrypt}", "a{b}c", "$2a$", "eyJhbGciOiJIUzI1NiJ9", "https://example.com/{noop}/a b" })
     void ハッシュ値でない文字列は隠さない(String value) {

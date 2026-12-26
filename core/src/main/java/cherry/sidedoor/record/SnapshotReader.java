@@ -50,10 +50,11 @@ import cherry.sidedoor.record.ValueSnapshot.Scalar;
 /** 1つの値の写しを作る。{@link SummaryWriter} と同じく、アプリやフレームワークのクラスのメソッドは、間接にも呼ばない。 */
 final class SnapshotReader {
 
-    private static final int MAX_STRING = 10_000;
+    /** {@link SecretMask} は、この長さまでを調べて、写しに残るハッシュ値を見つける。 */
+    static final int MAX_STRING = 10_000;
 
     /** Base64 にすると {@link #MAX_STRING} になる長さ。 */
-    private static final int MAX_BYTES = 7_500;
+    private static final int MAX_BYTES = MAX_STRING / 4 * 3;
 
     /** 引数の {@code byte[]} の上限。スクリプトの条件に書くので、ハッシュ値や識別子が収まればよい。 */
     private static final int MAX_ARGUMENT_BYTES = 256;
@@ -137,12 +138,6 @@ final class SnapshotReader {
         ValueSnapshot read() throws IllegalAccessException;
     }
 
-    /** 1つの項目の値の写し方。 */
-    private interface ValueReading {
-
-        ValueSnapshot read(@Nullable Object value) throws IllegalAccessException;
-    }
-
     /** 項目の値の写し方。 */
     private interface FieldReading {
 
@@ -165,7 +160,7 @@ final class SnapshotReader {
      */
     ValueSnapshot readArgument(@Nullable Object value, Scope scope) {
         return guard(value, () -> {
-            if (value == null || !isObject(value)) {
+            if (value == null || !ObjectFields.isObject(value)) {
                 return single(value, scope);
             }
             checkSecret(value, scope);
@@ -271,7 +266,7 @@ final class SnapshotReader {
     }
 
     private ValueSnapshot singleOrWrapped(@Nullable Object value, Scope scope) throws IllegalAccessException {
-        if (value == null || !isWrapper(value)) {
+        if (value == null || !ObjectFields.isWrapper(value)) {
             return single(value, scope);
         }
         checkSecret(value, scope);
@@ -358,7 +353,7 @@ final class SnapshotReader {
             }
             return new Items(TypeNames.of(type), items);
         }
-        if (!isObject(value)) {
+        if (!ObjectFields.isObject(value)) {
             throw new UnreadableException(TypeNames.of(type));
         }
         return fields(value, scope, this::value);
@@ -371,29 +366,6 @@ final class SnapshotReader {
         } catch (SecretException e) {
             throw new UnreadableException(Omitted.SECRET);
         }
-    }
-
-    /** 項目を読めば内容が分かる、アプリやフレームワークのクラスのオブジェクトか。 */
-    static boolean isObject(Object value) {
-        Class<?> type = value.getClass();
-        return !(value instanceof Collection || value instanceof Map || type.isArray() || JdkValues.isJdk(type)
-                || TypeNames.isOpaque(type) || extendsJdk(type));
-    }
-
-    /** 値を1つだけ包んだオブジェクトか。 */
-    static boolean isWrapper(Object value) {
-        return isObject(value) && ObjectFields.of(value.getClass()).fields().size() == 1;
-    }
-
-    /** JDK のクラスを継承しているか。親から継承した値を読めない。列挙型も当てはまる。 */
-    private static boolean extendsJdk(Class<?> type) {
-        for (Class<?> parent = type; parent != Object.class && parent != Record.class; parent = parent
-                .getSuperclass()) {
-            if (JdkValues.isJdk(parent)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /** 大きな並びは、読み始める前に断る。 */
@@ -415,13 +387,11 @@ final class SnapshotReader {
 
     private Fields fields(Object value, Scope scope, FieldReading reading) throws IllegalAccessException {
         ObjectFields objectFields = ObjectFields.of(value.getClass());
-        boolean mayBeUnloaded = objectFields.mayBeUnloaded(value);
         Map<String, ValueSnapshot> values = new LinkedHashMap<>();
         Iterator<Scope> scopes = mask.fieldScopes(value.getClass(), scope).iterator();
         for (Field field : objectFields.fields()) {
-            Scope fieldScope = scopes.next();
             ValueSnapshot hidden = values.put(field.getName(),
-                    field(value, field, mayBeUnloaded, each -> reading.read(each, fieldScope)));
+                    field(value, objectFields, field, scopes.next(), reading));
             if (hidden != null) {
                 values.put(Fields.HIDDEN + field.getName(), new Omitted("同じ名前の項目があります"));
             }
@@ -430,17 +400,17 @@ final class SnapshotReader {
     }
 
     /** 写せない項目があっても、ほかの項目は写す。 */
-    private ValueSnapshot field(Object owner, Field field, boolean mayBeUnloaded, ValueReading reading)
+    private ValueSnapshot field(Object owner, ObjectFields objectFields, Field field, Scope scope, FieldReading reading)
             throws IllegalAccessException {
         Object value = field.get(owner);
-        if (mayBeUnloaded && SummaryWriter.isDefault(field, value)) {
+        if (objectFields.isUnloaded(owner, field, value)) {
             return new Omitted("読み込んでいない可能性があります");
         }
         int sizeBefore = size;
         int limitBefore = limit;
         limit = Math.min(limit, size + MAX_FIELD);
         try {
-            return reading.read(value);
+            return reading.read(value, scope);
         } catch (TooLargeException e) {
             if (limit == limitBefore || effort < 0) {
                 throw e;

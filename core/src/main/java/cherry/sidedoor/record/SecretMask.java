@@ -64,9 +64,6 @@ public final class SecretMask {
                     + "|\\$(?:argon2(?:id|i|d)|5|6|y)\\$[\\w=,$+/.-]{20,}"
                     + "|\\beyJ[\\w-]{5,}\\.eyJ[\\w-]{5,}\\.[\\w-]*");
 
-    /** これより後にあるハッシュ値は、要約にも写しにも残らない。 */
-    private static final int MAX_SEARCH = 10_000;
-
     /** 秘密でない値だと分かる名前。メソッドやクラスの名前だけから隠すときに除く。 */
     private static final Pattern KNOWN = Pattern.compile("mail|user|login|account|name|id$|ip$");
 
@@ -138,7 +135,7 @@ public final class SecretMask {
 
     /** 秘密の値が、その中にあると分かるオブジェクトか。 */
     private boolean holdsSecret(@Nullable Object argument) {
-        return argument != null && SnapshotReader.isObject(argument)
+        return argument != null && ObjectFields.isObject(argument)
                 && !fields.get(argument.getClass()).stream().allMatch(scope -> scope == Scope.SHAPE);
     }
 
@@ -200,7 +197,7 @@ public final class SecretMask {
         }
         Object single = value;
         Scope effective = scope;
-        if (SnapshotReader.isWrapper(value)) {
+        if (ObjectFields.isWrapper(value)) {
             Class<?> type = value.getClass();
             single = ObjectFields.of(type).fields().getFirst().get(value);
             if (scope != Scope.ANY) {
@@ -236,8 +233,9 @@ public final class SecretMask {
         };
     }
 
+    /** 長い文字列の後ろのほうは調べない。そこにあるハッシュ値は、要約にも写しにも残らない。 */
     private static boolean isEncoded(String text) {
-        return ENCODED.matcher(text.substring(0, Math.min(text.length(), MAX_SEARCH))).find();
+        return ENCODED.matcher(text.substring(0, Math.min(text.length(), SnapshotReader.MAX_STRING))).find();
     }
 
     /** 文の中の、形で見分けられるものを隠す。 */

@@ -25,7 +25,6 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 
 import cherry.sidedoor.record.CallRecord;
-import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.record.RecordComparison;
 import cherry.sidedoor.record.RequestInputs;
 import cherry.sidedoor.record.RequestRecord;
