@@ -37,6 +37,19 @@ final class FakeBackend implements AutoCloseable {
         }
     }
 
+    /** /binary が返す本文。すべてのバイト値を2周と、ZIP の先頭を含み、UTF-8 としては読めない。 */
+    static final byte[] BINARY = new byte[512 + 4];
+
+    static {
+        BINARY[0] = 'P';
+        BINARY[1] = 'K';
+        BINARY[2] = 3;
+        BINARY[3] = 4;
+        for (int i = 0; i < 512; i++) {
+            BINARY[4 + i] = (byte) i;
+        }
+    }
+
     final HttpServer server;
     final List<Received> received = new CopyOnWriteArrayList<>();
 
@@ -74,6 +87,14 @@ final class FakeBackend implements AutoCloseable {
                 return;
             } else if (path.endsWith("/notfound")) {
                 reply(ex, 404, "application/json;charset=UTF-8", "{\"code\":\"CLASS_NOT_FOUND\"}");
+                return;
+            } else if (path.endsWith("/binary")) {
+                ex.getResponseHeaders().add("Content-Type", "application/zip");
+                ex.getResponseHeaders().add("Content-Disposition", "attachment; filename=\"sidedoor-stubs.zip\"");
+                ex.sendResponseHeaders(200, BINARY.length);
+                try (OutputStream os = ex.getResponseBody()) {
+                    os.write(BINARY);
+                }
                 return;
             } else if (path.endsWith("/redirect")) {
                 ex.getResponseHeaders().add("Location", "/sidedoor/v1/echo");

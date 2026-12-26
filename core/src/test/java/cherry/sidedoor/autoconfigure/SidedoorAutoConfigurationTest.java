@@ -16,6 +16,12 @@
 
 package cherry.sidedoor.autoconfigure;
 
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.ServletOutputStream;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.io.UncheckedIOException;
+import java.io.IOException;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
@@ -200,6 +206,27 @@ class SidedoorAutoConfigurationTest {
             context.getBean("sidedoorServlet", ServletRegistrationBean.class).getServlet().service(request, response);
             assertThat(response.getContentAsString()).startsWith("{\"enabled\":true,");
             assertThat(context.getBean(CallRecorder.class).isEnabled()).isTrue();
+        });
+    }
+
+    /** ダウンロードを途中でやめたとき。書きかけの ZIP に、エラーの JSON を重ねない。 */
+    @Test
+    void ZIPを書き始めてからの失敗はエラーの応答にしない() {
+        web.run(context -> {
+            MockHttpServletRequest request = new MockHttpServletRequest("GET", "/sidedoor/v1/stub-archive");
+            request.setPathInfo("/v1/stub-archive");
+            AtomicInteger opened = new AtomicInteger();
+            MockHttpServletResponse response = new MockHttpServletResponse() {
+                @Override
+                public ServletOutputStream getOutputStream() {
+                    opened.incrementAndGet();
+                    throw new UncheckedIOException(new IOException("切断"));
+                }
+            };
+            HttpServlet servlet = (HttpServlet) context.getBean("sidedoorServlet", ServletRegistrationBean.class).getServlet();
+            assertThatExceptionOfType(UncheckedIOException.class).isThrownBy(() -> servlet.service(request, response));
+            assertThat(opened).hasValue(1);
+            assertThat(response.getContentType()).isEqualTo("application/zip");
         });
     }
 

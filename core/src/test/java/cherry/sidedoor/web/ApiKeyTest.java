@@ -63,6 +63,15 @@ class ApiKeyTest {
         }
 
         @Test
+        void ZIPの取得でもキーを検証する() {
+            String path = "/sidedoor/v1/stub-archive";
+            Response ok = get(port, path, "X-Sidedoor-Api-Key", "secret");
+            assertThat(ok.status()).isEqualTo(200);
+            assertUnauthorized(get(port, path, "X-Sidedoor-Api-Key", null));
+            assertUnauthorized(get(port, path, "X-Sidedoor-Api-Key", "secret2"));
+        }
+
+        @Test
         void 存在しないパスでもキーを検証する() {
             for (String path : new String[] { "/sidedoor", "/sidedoor/none", "/sidedoor/v1/stubs/" }) {
                 assertUnauthorized(get(port, path, "X-Sidedoor-Api-Key", null));

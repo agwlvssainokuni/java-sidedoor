@@ -40,23 +40,32 @@ function isApiError(v: unknown): v is ApiError {
   )
 }
 
-/** 応答を種類ごとの結果に分ける。例外は投げない。 */
+/**
+ * 応答を種類ごとの結果に分ける。例外は投げない。
+ *
+ * @param blobType 指定すると、この Content-Type の成功の応答を、読まずに Blob で返す(T は Blob)。
+ *   成功でも Content-Type が違えば、JSON でない応答として失敗にする(ログイン画面の HTML など)。
+ */
 async function request<T>(
   path: string,
   init: { method?: string; body?: unknown; signal?: AbortSignal } = {},
+  blobType?: string,
 ): Promise<ApiResult<T>> {
   let res: Response
-  let text: string
+  let text = ''
   try {
     res = await fetch(BASE + path, {
       method: init.method ?? 'GET',
-      headers:
-        init.body === undefined
-          ? { Accept: 'application/json' }
-          : { Accept: 'application/json', 'Content-Type': 'application/json' },
+      headers: {
+        Accept: blobType ?? 'application/json',
+        ...(init.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
       signal: init.signal,
     })
+    if (blobType !== undefined && res.ok && isType(res, blobType)) {
+      return { ok: true, data: (await res.blob()) as T }
+    }
     text = await res.text()
   } catch (e) {
     if (init.signal?.aborted || (e instanceof DOMException && e.name === 'AbortError')) {
@@ -83,7 +92,7 @@ async function request<T>(
       failure: { type: 'unauthorized', status: 401, error: parsed && isApiError(json) ? json : undefined },
     }
   }
-  if (!parsed) {
+  if (!parsed || (blobType !== undefined && res.ok)) {
     return {
       ok: false,
       failure: { type: 'not-json', status: res.status, snippet: text.slice(0, 300) },
@@ -96,6 +105,10 @@ async function request<T>(
     return { ok: false, failure: { type: 'http', status: res.status, error } }
   }
   return { ok: true, data: json as T }
+}
+
+function isType(res: Response, type: string): boolean {
+  return (res.headers.get('Content-Type') ?? '').toLowerCase().split(';')[0]!.trim() === type
 }
 
 function query(params: Record<string, string | undefined>): string {
@@ -127,6 +140,11 @@ export function invoke(
 export async function fetchStubs(signal?: AbortSignal) {
   const r = await request<{ stubs: StubInfo[] }>('/stubs', { signal })
   return r.ok ? { ok: true as const, data: r.data.stubs ?? [] } : r
+}
+
+/** 登録済みのスタブをまとめた ZIP。 */
+export function fetchStubArchive(signal?: AbortSignal) {
+  return request<Blob>('/stub-archive', { signal }, 'application/zip')
 }
 
 export function fetchStub(className: string, method: string, signal?: AbortSignal) {

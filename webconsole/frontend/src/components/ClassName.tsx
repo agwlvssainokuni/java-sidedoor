@@ -16,16 +16,27 @@
 
 import { Fragment } from 'react'
 
-/** クラスの完全修飾名。狭い欄で、単語の途中ではなく、パッケージの区切りで折り返す。 */
-export function ClassName({ name }: { name: string }) {
-  return name.split('.').map((part, i) => (
+/** 狭い欄で、単語の途中ではなく、区切りの後で折り返す。 */
+function breakAfter(text: string, separator: string) {
+  return text.split(separator).map((part, i) => (
     <Fragment key={i}>
       {i > 0 && (
         <>
-          .<wbr />
+          {separator}
+          <wbr />
         </>
       )}
       {part}
     </Fragment>
   ))
+}
+
+/** クラスの完全修飾名。パッケージの区切りで折り返す。 */
+export function ClassName({ name }: { name: string }) {
+  return breakAfter(name, '.')
+}
+
+/** 引数の型を含む、メソッドの短い表記。引数の区切りで折り返す。 */
+export function MethodName({ name }: { name: string }) {
+  return breakAfter(name, ',')
 }

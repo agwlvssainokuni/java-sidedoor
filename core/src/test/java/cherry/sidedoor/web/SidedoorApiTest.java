@@ -19,9 +19,16 @@ package cherry.sidedoor.web;
 import static cherry.sidedoor.web.ApiClient.query;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
@@ -379,6 +386,7 @@ class SidedoorApiTest {
     @ParameterizedTest
     @CsvSource({ "/sidedoor/v1/invocations, 'GET, PUT, DELETE, OPTIONS', POST",
             "/sidedoor/v1/stubs, 'POST, PUT, OPTIONS', 'DELETE, GET'",
+            "/sidedoor/v1/stub-archive, 'POST, PUT, DELETE, OPTIONS', GET",
             "/sidedoor/v1/stub, 'POST, OPTIONS', 'DELETE, GET, PUT'",
             "/sidedoor/v1/beans, 'POST, DELETE, OPTIONS', GET", "/sidedoor/v1/methods, 'PUT, DELETE, OPTIONS', GET" })
     void 許可しないHTTPメソッドはHTTP_METHOD_NOT_ALLOWEDを返す(String path, String rejected, String allow) {
@@ -388,6 +396,56 @@ class SidedoorApiTest {
             assertThat(response.headers().firstValue("Allow")).as(method).contains(allow);
             assertThat(response.text("/message")).as(method).contains(allow);
         }
+    }
+
+    private static List<String> zipNames(byte[] zip) throws IOException {
+        List<String> names = new ArrayList<>();
+        try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(zip), StandardCharsets.UTF_8)) {
+            for (ZipEntry entry = in.getNextEntry(); entry != null; entry = in.getNextEntry()) {
+                names.add(entry.getName() + "=" + new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            }
+        }
+        return names;
+    }
+
+    @Test
+    void スタブをZIPで返す() throws IOException {
+        client.put(stub("add(long,long)"), ApiClient.json(Map.of("script", "'あ'\r\n")));
+        client.put(stub("add(int,int)"), ApiClient.json(Map.of("script", "1")));
+        client.put(stub("same(" + TargetService.Types.Same.class.getName() + ")"),
+                ApiClient.json(Map.of("script", "null")));
+
+        HttpResponse<byte[]> response = client.getBytes("/stub-archive");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.headers().firstValue("Content-Type")).contains("application/zip");
+        assertThat(response.headers().firstValue("Content-Disposition"))
+                .contains("attachment; filename=\"sidedoor-stubs.zip\"");
+        assertThat(response.headers().firstValue("Content-Length")).contains(String.valueOf(response.body().length));
+        assertThat(zipNames(response.body())).containsExactly(
+                SERVICE + "/add(int,int).js=1",
+                SERVICE + "/add(long,long).js='あ'\r\n",
+                SERVICE + "/same(" + TargetService.Types.Same.class.getName() + ").js=null");
+    }
+
+    @Test
+    void ZIPはclassNameで絞り込む() throws IOException {
+        client.put(stub("add(int,int)"), ApiClient.json(Map.of("script", "1")));
+        client.put(query("/stub", "className", TargetService.ItemRepository.class.getName(), "method", "plain"),
+                ApiClient.json(Map.of("script", "null")));
+
+        assertThat(zipNames(client.getBytes(query("/stub-archive", "className", SERVICE)).body()))
+                .containsExactly(SERVICE + "/add(int,int).js=1");
+        assertThat(zipNames(client.getBytes(query("/stub-archive", "className", "none.Missing")).body())).isEmpty();
+    }
+
+    @Test
+    void スタブがなくても項目のないZIPを返す() throws IOException {
+        HttpResponse<byte[]> response = client.getBytes("/stub-archive");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.headers().firstValue("Content-Type")).contains("application/zip");
+        assertThat(zipNames(response.body())).isEmpty();
     }
 
     @Test

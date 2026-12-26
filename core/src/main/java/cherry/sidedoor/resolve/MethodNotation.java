@@ -22,6 +22,7 @@ import java.lang.reflect.Type;
 import java.lang.reflect.TypeVariable;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -47,6 +48,17 @@ public final class MethodNotation {
     /** 単純名による表記。例 {@code find(String[])} */
     public static String shortened(Method method) {
         return format(method, Class::getSimpleName);
+    }
+
+    /**
+     * 候補の中での表示用の表記を返す関数。単純名の表記が候補の中で1つだけならそれ、重複するなら正規の表記。
+     *
+     * @param candidates 同じクラスで指定できるメソッド
+     */
+    public static Function<Method, String> display(List<Method> candidates) {
+        Map<String, Long> counts = candidates.stream()
+                .collect(Collectors.groupingBy(MethodNotation::shortened, Collectors.counting()));
+        return method -> counts.getOrDefault(shortened(method), 0L) == 1 ? shortened(method) : canonical(method);
     }
 
     /**

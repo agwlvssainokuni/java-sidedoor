@@ -15,10 +15,13 @@
  */
 
 import { useState } from 'react'
+import { fetchStubArchive } from '../api'
+import { isUnsupported } from '../recording'
+import { downloadBlob, stubArchiveFileName } from '../scriptFile'
 import type { Failure, StubInfo } from '../types'
 import { simpleClassName, toShortMethod } from '../targets'
 import { Button } from './Button'
-import { ClassName } from './ClassName'
+import { ClassName, MethodName } from './ClassName'
 import { FailureView } from './FailureView'
 
 interface Props {
@@ -44,6 +47,17 @@ export function runsText(runs: number, replaced: number | undefined): string {
 
 export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onRemove, onClear, onReload }: Props) {
   const [confirming, setConfirming] = useState(false)
+  const [archiving, setArchiving] = useState(false)
+  const [archiveFailure, setArchiveFailure] = useState<Failure | null>(null)
+
+  async function saveAll() {
+    setArchiving(true)
+    setArchiveFailure(null)
+    const r = await fetchStubArchive()
+    setArchiving(false)
+    if (r.ok) downloadBlob(stubArchiveFileName(new Date()), r.data)
+    else setArchiveFailure(r.failure)
+  }
 
   return (
     <section className="card" aria-label="スタブ一覧">
@@ -88,7 +102,7 @@ export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onR
           return (
             <li key={`${s.className}#${s.method}`} className={isSel ? 'selected' : undefined}>
               <button type="button" className="item" onClick={() => onSelect(s)} aria-current={isSel ? 'true' : undefined} title={`${s.className}#${s.method}`}>
-                <span className="mono item-main">{toShortMethod(s.method)}</span>
+                <span className="mono item-main"><MethodName name={toShortMethod(s.method)} /></span>
                 <span className="mono item-sub"><ClassName name={s.className} /></span>
                 {s.runs !== undefined && <span className="item-sub">{runsText(s.runs, s.replaced)}</span>}
               </button>
@@ -104,6 +118,31 @@ export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onR
           )
         })}
       </ul>
+
+      {!failure && stubs.length > 0 && (
+        <div className="save-row">
+          <Button onClick={() => void saveAll()} disabled={archiving}>
+            まとめて保存
+          </Button>
+          <span className="hint">
+            登録済みのスタブを <span className="mono">&lt;クラス名&gt;/&lt;メソッド&gt;.js</span> の ZIP で保存します。展開すると、CLI の{' '}
+            <span className="mono">stub put</span> でまとめて登録できます。
+          </span>
+          {archiving && <span className="muted" role="status">ZIP を作っています…</span>}
+          {archiveFailure && (
+            <div className="script-failure" role="alert">
+              {isUnsupported(archiveFailure) ? (
+                <div className="notice warn">
+                  <strong>この対象アプリは、まとめての保存に対応していません</strong>
+                  <p>対象アプリの core を新しくする必要があります。</p>
+                </div>
+              ) : (
+                <FailureView failure={archiveFailure} />
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </section>
   )
 }

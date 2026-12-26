@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { buildScriptFile, hasBeanComment, scriptFileName } from './scriptFile'
+import { buildScriptFile, hasBeanComment, scriptFileName, stubArchiveFileName } from './scriptFile'
 
 describe('scriptFile', () => {
   it('Bean を選んでいれば先頭に @bean を付ける', () => {
@@ -55,5 +55,11 @@ describe('空の @bean', () => {
 
   it('名前があれば、後続のコメントを読み進めて見つける', () => {
     expect(hasBeanComment('// @bean:\n// @bean: x\n[1]')).toBe(true)
+  })
+})
+
+describe('stubArchiveFileName', () => {
+  it('現地時刻を yyyyMMdd-HHmmss で付ける', () => {
+    expect(stubArchiveFileName(new Date(2026, 11, 26, 9, 5, 7))).toBe('sidedoor-stubs-20261226-090507.zip')
   })
 })
