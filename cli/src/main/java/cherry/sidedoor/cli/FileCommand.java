@@ -111,6 +111,9 @@ abstract class FileCommand extends BaseCommand {
             o.put("file", r.file().path().toString());
             o.put("className", r.file().className());
             o.put("method", r.file().method());
+            if (!r.file().name().isEmpty()) {
+                o.put("name", r.file().name());
+            }
             o.put("ok", r.ok());
             if (r.response() != null) {
                 o.set("response", r.response());
@@ -126,9 +129,9 @@ abstract class FileCommand extends BaseCommand {
         var out = root().out();
         for (Result r : results) {
             out.println((r.ok() ? "OK " : "NG ") + r.file().path());
-            String method = r.response() != null && Json.str(r.response(), "method") != null
-                    ? Json.str(r.response(), "method") : r.file().method();
-            out.println(Render.indent("target: " + r.file().className() + "#" + method, "  "));
+            String notation = Json.str(r.response(), "method");
+            String target = r.file().named(notation == null ? r.file().method() : notation);
+            out.println(Render.indent("target: " + r.file().className() + "#" + target, "  "));
             for (String d : r.details()) {
                 out.println(Render.indent(d, "  "));
             }

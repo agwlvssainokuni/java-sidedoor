@@ -38,6 +38,9 @@ final class StubCommand {
         Map<String, String> q = new LinkedHashMap<>();
         q.put("className", f.className());
         q.put("method", f.method());
+        if (!f.name().isEmpty()) {
+            q.put("name", f.name());
+        }
         return q;
     }
 
@@ -122,7 +125,8 @@ final class StubCommand {
             if (stubs != null && stubs.isArray()) {
                 for (JsonNode s : stubs) {
                     n++;
-                    lines.add(Json.str(s, "className") + "#" + Json.str(s, "method"));
+                    String name = Json.str(s, "name");
+                    lines.add(Json.str(s, "className") + "#" + Json.str(s, "method") + (name == null ? "" : "@" + name));
                     String script = Json.str(s, "script");
                     if (script != null) {
                         lines.add(Render.indent(script, "  "));
