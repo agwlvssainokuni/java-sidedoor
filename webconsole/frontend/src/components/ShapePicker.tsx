@@ -19,7 +19,6 @@ import type { ScriptShape } from './OpStatus'
 import type { ScriptForm } from '../types'
 
 const LABELS: Record<ScriptForm, string> = {
-  COMBINED: '登録済みのスクリプトに書き足す',
   CONDITIONAL: 'この引数のときだけ返す',
   UNCONDITIONAL: 'いつも返す',
 }

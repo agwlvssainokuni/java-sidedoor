@@ -27,6 +27,8 @@ export type OpMessage =
 /** 記録から作ったスクリプトの、選べる形のひとつ。 */
 export interface ScriptShape {
   id: ScriptForm
+  /** スタブの名前。空文字なら名前なし。 */
+  name: string
   script: string
   message: OpMessage
 }

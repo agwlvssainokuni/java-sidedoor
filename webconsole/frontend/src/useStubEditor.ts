@@ -74,6 +74,15 @@ export function useStubEditor(target: TargetState) {
   // 別の対象になった名前は、戻ってきても出さない。
   if (nameInput.base !== base && nameInput.name !== '') setNameInput({ base, name: '' })
   const setName = (v: string) => setNameInput({ base, name: v })
+  // 名前を、打つのではなく操作で決めた。登録状況を、待たずに確認する。
+  const immediate = useRef(false)
+  /** 対象に名前を付ける。返すのは、名前を含めた対象。 */
+  const nameTarget = (className: string, m: string, nm: string) => {
+    const key = keyOf(className, m, nm)
+    if (key !== now.current.key) immediate.current = true
+    setNameInput({ base: keyOf(className, m), name: nm })
+    return key
+  }
 
   const [doc, setDoc] = useState(EMPTY_DOC)
   const script = doc.text
@@ -103,8 +112,9 @@ export function useStubEditor(target: TargetState) {
   useEffect(() => {
     if (inserted > 0) reveal(opEl.current)
   }, [inserted])
-  /** 形のスクリプトと文言に替える。shapes は、その対象(key)で選べる形すべて。 */
-  const applyShape = (key: string, shapes: ScriptShape[], s: ScriptShape) => {
+  /** 形の名前、スクリプト、文言に替える。shapes は、その対象で選べる形すべて。 */
+  const applyShape = (className: string, m: string, shapes: ScriptShape[], s: ScriptShape) => {
+    const key = nameTarget(className, m, s.name)
     text.current = s.script
     setDoc(replaced(s.script))
     setMessage({ key, msg: s.message, shapes, chosen: s.id })
@@ -113,7 +123,7 @@ export function useStubEditor(target: TargetState) {
   /** 選んだ形に替える。 */
   const chooseShape = (id: ScriptForm) => {
     const s = shapes?.find((x) => x.id === id)
-    if (s) applyShape(message.key, shapes!, s)
+    if (s) applyShape(committed, method, shapes!, s)
   }
   // 別の対象になったら、形の選択は戻っても出さない(エディタは前の対象のスクリプトのままなので、取り違えやすい)。
   useEffect(() => {
@@ -178,7 +188,6 @@ export function useStubEditor(target: TargetState) {
 
   // 名前だけが替わる間(打っている途中)は、打ち終わってから確認する。対象が替わったときと、一覧から選んだときはすぐ確認する。
   const lastBase = useRef('')
-  const immediate = useRef(false)
   const lookupTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const lookupPending = useRef(false)
   useEffect(() => {
@@ -313,25 +322,22 @@ export function useStubEditor(target: TargetState) {
   // ---- 選択の反映 ----
   /** 一覧のスタブを、対象とエディタに反映する。 */
   function select(s: StubInfo) {
-    const nm = s.name ?? ''
-    // 名前は、打っている途中ではないので、待たずに確認する。
-    if (keyOf(s.className, s.method, nm) !== now.current.key) immediate.current = true
     // 一覧の値をそのまま使い、候補の取得を待たずに対象を確定させる。
     target.applyTarget({ className: s.className, method: s.method, beanName: '' })
-    setNameInput({ base: keyOf(s.className, s.method), name: nm })
+    const key = nameTarget(s.className, s.method, s.name ?? '')
     replaceStub(s.script)
-    setReg({ key: keyOf(s.className, s.method, nm), status: { state: 'found', stub: s }, seen: s.script })
+    setReg({ key, status: { state: 'found', stub: s }, seen: s.script })
   }
 
-  /** 記録から選んだ対象を反映する。shapes があるときだけ、先頭の形でエディタを置き換える。 */
+  /** 記録から選んだ対象を反映する。shapes があるときだけ、先頭の形で名前とエディタを置き換える。 */
   function prepare(className: string, m: string, shapes?: ScriptShape[]) {
-    if (keyOf(className, m) !== now.current.key) immediate.current = true
     target.applyTarget({ className, method: m, beanName: '' })
-    setNameInput({ base: keyOf(className, m), name: '' })
     if (shapes) {
       // いまの登録内容を踏まえて作ったもので、置き換わることも文言で示す。
-      acknowledge(keyOf(className, m))
-      applyShape(keyOf(className, m), shapes, shapes[0]!)
+      acknowledge(keyOf(className, m, shapes[0]!.name))
+      applyShape(className, m, shapes, shapes[0]!)
+    } else {
+      nameTarget(className, m, '')
     }
   }
 
@@ -362,7 +368,7 @@ export function useStubEditor(target: TargetState) {
     changedElsewhere,
     loadRegistered,
     message: shown,
-    /** 形の選択。人が直した内容を消さないよう、選んでいる形のスクリプトのままの間だけある。 */
+    /** 形の選択。人が直した内容を消さないよう、選んでいる形の名前とスクリプトのままの間だけある。 */
     shapes: shown.kind !== 'none' && shapes && chosen?.script === script ? { all: shapes, chosen: chosen.id, choose: chooseShape } : null,
     opEl,
     busy,

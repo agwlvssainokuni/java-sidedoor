@@ -82,8 +82,8 @@ const COMPARISON = {
 }
 
 const WARN_ALWAYS = '引数によらず、いつもこの結果を返すので、ほかの処理でも、元の処理を行わなくなります'
-const WARN_REPLACE = '登録すると、いまのスタブと置き換わります'
-const proposed = (form: string, script: string, extra: { notes?: string[]; warnings?: string[] } = {}) => ({ form, script, notes: [], warnings: [], ...extra })
+const WARN_REPLACE = '登録すると、いまの同じ名前のスタブと置き換わります'
+const proposed = (form: string, script: string, extra: { name?: string; notes?: string[]; warnings?: string[] } = {}) => ({ form, script, notes: [], warnings: [], ...extra })
 const SCRIPT_OK = {
   className: REPO,
   method: FIND,
@@ -1762,27 +1762,16 @@ describe('記録のタブ: 結果を見える位置へ寄せる', () => {
 
 describe('記録のタブ: スクリプトの形の選択', () => {
   const FROM_BASE = '基準と同じ結果のスタブを用意'
-  const COND_TEXT = '条件に合う引数のときだけこの結果を返し、ほかの引数では元の処理を行います。'
+  const COND_TEXT = '条件に合う引数のときだけこの結果を返し、ほかの引数では次のスタブか元の処理へ進みます。'
   const ALWAYS_TEXT = `${WARN_ALWAYS}。`
-  const COMBINED_TEXT = '登録済みのスクリプトに、この引数の分を書き足しています。'
   const REPLACE_TEXT = `${WARN_REPLACE}。`
-  const L_COMBINED = '登録済みのスクリプトに書き足す'
   const L_COND = 'この引数のときだけ返す'
   const L_ALWAYS = 'いつも返す'
   const COND = {
     ...SCRIPT_OK,
     forms: [
-      proposed('CONDITIONAL', '// cond\nrecorded()'),
+      proposed('CONDITIONAL', '// cond\nrecorded()', { name: 'bob' }),
       proposed('UNCONDITIONAL', '// uncond\n({id: 1})', { warnings: [WARN_ALWAYS] }),
-    ],
-  }
-  // 登録済みのスタブがあるときの応答。置き換わる形には、その注意が付く。
-  const COMBINED = {
-    ...SCRIPT_OK,
-    forms: [
-      proposed('COMBINED', '// combined\nrecorded()'),
-      proposed('CONDITIONAL', '// cond\nrecorded()', { warnings: [WARN_REPLACE] }),
-      proposed('UNCONDITIONAL', '// uncond\n({id: 1})', { warnings: [WARN_ALWAYS, WARN_REPLACE] }),
     ],
   }
   const formScript = (r: { forms: { form: string; script: string }[] }, form: string) => r.forms.find((f) => f.form === form)!.script
@@ -1867,22 +1856,47 @@ describe('記録のタブ: スクリプトの形の選択', () => {
     expect(stubEditorText()).toBe(formScript(COND, 'UNCONDITIONAL'))
   })
 
-  it('書き足した形が先頭なら初めから選び、そのスクリプトと説明を入れる(warnings がなければ緑)', async () => {
-    recordScript = () => json(200, COMBINED)
-    await prepare(L_COMBINED)
-    expect(radios()).toEqual([L_COMBINED, L_COND, L_ALWAYS])
-    expect(radio(L_COMBINED)).toBeChecked()
-    expect(stubEditorText()).toBe(formScript(COMBINED, 'COMBINED'))
-    expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${COMBINED_TEXT}「登録」を押すと効きます。`)
-    expect(msgOf()).not.toHaveTextContent(REPLACE_TEXT)
-    expect(msgOf().querySelector('.notice')).toHaveClass('ok')
+  const nameBox = () => screen.getByRole('textbox', { name: 'スタブの名前(任意)' })
+  const puts = () => server.calls.filter((c) => c.key === 'PUT /stub').map((c) => [c.params.get('name'), c.body.script])
+  const lookups = () => server.calls.filter((c) => c.key === 'GET /stub').map((c) => c.params.get('name'))
+
+  it('勧める名前が入り、その名前で登録する。形を選び直すと、名前も替わる', async () => {
+    recordScript = () => json(200, COND)
+    const user = await prepare()
+    expect(nameBox()).toHaveValue('bob')
+    await user.click(radio(L_ALWAYS)!)
+    await waitFor(() => expect(stubEditorText()).toBe(formScript(COND, 'UNCONDITIONAL')))
+    expect(nameBox()).toHaveValue('')
+    await user.click(radio(L_COND)!)
+    await waitFor(() => expect(nameBox()).toHaveValue('bob'))
+    expect(radio(L_COND)).toBeChecked()
+    // 打ったのではないので、どの名前も、待たずに確認する。
+    await waitFor(() => expect(lookups()).toEqual(['bob', null, 'bob']))
+    await user.click(screen.getByRole('button', { name: '登録' }))
+    expect(await screen.findByText('登録しました。')).toBeInTheDocument()
+    expect(puts()).toEqual([['bob', formScript(COND, 'CONDITIONAL')]])
   })
 
-  it('書き足した形に notes があれば、注意の文言になる', async () => {
-    recordScript = () => json(200, { ...COMBINED, forms: [proposed('COMBINED', '// c', { notes: ['orders は含めていません'] }), ...COMBINED.forms.slice(1)] })
-    await prepare(L_COMBINED)
-    expect(msgOf()).toHaveTextContent(`注意があります。${COMBINED_TEXT}`)
-    expect(msgOf().querySelector('.notice')).toHaveClass('warn')
+  it('名前を変えたら、前の名前についての文言とラジオボタンは出さず、スクリプトは残す', async () => {
+    recordScript = () => json(200, { ...COND, forms: [proposed('CONDITIONAL', '// c', { name: 'bob', warnings: [WARN_REPLACE] }), COND.forms[1]!] })
+    const user = await prepare()
+    expect(msgOf()).toHaveTextContent(REPLACE_TEXT)
+    await user.type(nameBox(), '2')
+    await waitFor(() => expect(group()).toBeNull())
+    expect(msgOf()).not.toHaveTextContent(REPLACE_TEXT)
+    expect(stubEditorText()).toBe('// c')
+    await user.click(screen.getByRole('button', { name: '登録' }))
+    expect(await screen.findByText('登録しました。')).toBeInTheDocument()
+    expect(puts()).toEqual([['bob2', '// c']])
+  })
+
+  it('対象を選ぶだけのときは、名前を空にする', async () => {
+    recordScript = () => json(200, COND)
+    const user = await prepare()
+    expect(nameBox()).toHaveValue('bob')
+    await user.click(screen.getByRole('tab', { name: '記録' }))
+    await user.click(candidate().getByRole('button', { name: /^スタブを用意/ }))
+    await waitFor(() => expect(nameBox()).toHaveValue(''))
   })
 
   it('形が1つだけなら、ラジオボタンの組を出さない', async () => {
@@ -1919,25 +1933,20 @@ describe('記録のタブ: スクリプトの形の選択', () => {
   })
 
   it('選ぶとエディタと文言と色が替わり、フォーカスは選んだラジオボタンに残り、往復できる。登録はしない', async () => {
-    recordScript = () => json(200, COMBINED)
-    const user = await prepare(L_COMBINED)
+    recordScript = () => json(200, COND)
+    const user = await prepare()
     await user.click(radio(L_ALWAYS)!)
-    await waitFor(() => expect(stubEditorText()).toBe(formScript(COMBINED, 'UNCONDITIONAL')))
+    await waitFor(() => expect(stubEditorText()).toBe(formScript(COND, 'UNCONDITIONAL')))
     expect(radio(L_ALWAYS)).toBeChecked()
     expect(radio(L_ALWAYS)).toHaveFocus()
-    expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${ALWAYS_TEXT}${REPLACE_TEXT}`)
+    expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${ALWAYS_TEXT}`)
     expect(msgOf()).not.toHaveTextContent('ほかの引数')
     expect(msgOf().querySelector('.notice')).toHaveClass('warn') // ほかの処理に影響するので、注意の色にする
     await user.click(radio(L_COND)!)
-    await waitFor(() => expect(stubEditorText()).toBe(formScript(COMBINED, 'CONDITIONAL')))
-    expect(msgOf()).toHaveTextContent(`${COND_TEXT}${REPLACE_TEXT}`)
-    expect(msgOf().querySelector('.notice')).toHaveClass('warn') // 登録済みなので、置き換わる
-    expect(radio(L_COND)).toHaveFocus()
-    await user.click(radio(L_COMBINED)!)
-    await waitFor(() => expect(stubEditorText()).toBe(formScript(COMBINED, 'COMBINED')))
-    expect(msgOf()).toHaveTextContent(COMBINED_TEXT)
+    await waitFor(() => expect(stubEditorText()).toBe(formScript(COND, 'CONDITIONAL')))
+    expect(msgOf()).toHaveTextContent(COND_TEXT)
     expect(msgOf().querySelector('.notice')).toHaveClass('ok')
-    expect(radio(L_COMBINED)).toHaveFocus()
+    expect(radio(L_COND)).toHaveFocus()
     await settle()
     expect(server.count('PUT /stub')).toBe(0)
   })
@@ -1963,16 +1972,6 @@ describe('記録のタブ: スクリプトの形の選択', () => {
     expect(msgOf().querySelector('.notice')).toHaveClass('warn')
     await user.click(radio(L_COND)!)
     await waitFor(() => expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${COND_TEXT}`))
-  })
-
-  it('warnings がない形は緑、ある形は注意の色。形を選び直すと、その形の warnings に替わる', async () => {
-    recordScript = () => json(200, COMBINED)
-    const user = await prepare(L_COMBINED)
-    expect(msgOf()).not.toHaveTextContent(REPLACE_TEXT)
-    expect(msgOf().querySelector('.notice')).toHaveClass('ok')
-    await user.click(radio(L_COND)!)
-    await waitFor(() => expect(msgOf()).toHaveTextContent(`${COND_TEXT}${REPLACE_TEXT}`))
-    expect(msgOf().querySelector('.notice')).toHaveClass('warn')
   })
 
   it('形が1つ(いつも返す)でも、応答の warnings が出る', async () => {

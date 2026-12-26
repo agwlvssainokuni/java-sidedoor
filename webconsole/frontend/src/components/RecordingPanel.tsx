@@ -30,14 +30,13 @@ import type { ScriptOps } from './ScriptButton'
 interface Props {
   /** 記録のタブが選ばれている。初めて true になったときから API を呼ぶ。 */
   active: boolean
-  /** 対象を選んでスタブのタブを開く。shapes があれば、先頭の形で戻り値のスクリプトも置き換える(登録はしない)。 */
+  /** 対象を選んでスタブのタブを開く。shapes があれば、先頭の形で名前と戻り値のスクリプトも置き換える(登録はしない)。 */
   onPrepareStub: (className: string, method: string, shapes?: ScriptShape[]) => void
 }
 
 /** 形そのものの説明。注意(warnings)ではなく、いつでも正しいこと。 */
 const FORM_TEXT: Record<ScriptForm, string> = {
-  COMBINED: '登録済みのスクリプトに、この引数の分を書き足しています。',
-  CONDITIONAL: '条件に合う引数のときだけこの結果を返し、ほかの引数では元の処理を行います。',
+  CONDITIONAL: '条件に合う引数のときだけこの結果を返し、ほかの引数では次のスタブか元の処理へ進みます。',
   UNCONDITIONAL: '',
 }
 
@@ -53,7 +52,7 @@ function scriptMessage(f: ProposedForm): OpMessage {
 }
 
 /** 取消しのスタブは、形が1つ(選択は出ない)。 */
-const rollbackShape = (script: string, message: OpMessage): ScriptShape[] => [{ id: 'UNCONDITIONAL', script, message }]
+const rollbackShape = (script: string, message: OpMessage): ScriptShape[] => [{ id: 'UNCONDITIONAL', name: '', script, message }]
 
 /** 取消しのスタブを用意したときの説明。外部への作用は取り消せないことを知らせる。 */
 const ROLLBACK_MESSAGE: OpMessage = {
@@ -69,7 +68,7 @@ const ROLLBACK_INSIDE_MESSAGE: OpMessage = {
 
 /** 作ったスクリプトを入れる。選べる形は応答の順に並べ、先頭を入れる。 */
 function applyScript(s: RecordScript, prepare: Props['onPrepareStub']) {
-  const shapes: ScriptShape[] = s.forms.map((f) => ({ id: f.form, script: f.script, message: scriptMessage(f) }))
+  const shapes: ScriptShape[] = s.forms.map((f) => ({ id: f.form, name: f.name ?? '', script: f.script, message: scriptMessage(f) }))
   prepare(s.className, s.method, shapes)
 }
 
