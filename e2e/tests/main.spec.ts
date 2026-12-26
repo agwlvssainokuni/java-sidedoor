@@ -254,6 +254,27 @@ for (const keyed of [false, true]) {
       expect(await result.locator('.failure-message').innerText()).toMatch(/^SyntaxError: .*\n\[5, 6\n +\^$/)
     })
 
+    test('画面: 失敗した呼出しの履歴に印が付き、再読込み後も残る', async ({ page }) => {
+      await page.goto(stack.consoleUrl)
+      await selectTarget(page, SAMPLE, 'toBeInvoked1(long,long)')
+      const rows = page.getByRole('region', { name: '履歴' }).getByRole('listitem')
+      for (const script of ['[5, x]', '[5, 6]']) {
+        await setScript(page, '引数のスクリプト', script)
+        await page.getByRole('button', { name: '実行' }).click()
+        await expect(page.getByRole('region', { name: '結果' })).toContainText(script === '[5, 6]' ? '11' : 'SCRIPT_ERROR')
+      }
+      const check = async () => {
+        await expect(rows).toHaveCount(2)
+        await expect(rows.nth(0)).toContainText('[5, 6]')
+        await expect(rows.nth(0)).not.toContainText('エラー')
+        await expect(rows.nth(1)).toContainText('[5, x]')
+        await expect(rows.nth(1)).toContainText('エラー')
+      }
+      await check()
+      await page.reload()
+      await check()
+    })
+
     test('画面: 履歴が再読込み後も残り、選ぶと反映される', async ({ page }) => {
       await page.goto(stack.consoleUrl)
       await selectTarget(page, SAMPLE, 'toBeInvoked1(long,long)')
