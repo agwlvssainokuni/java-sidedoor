@@ -84,7 +84,8 @@ export function RecordCalls({
       {detail.exception && (
         <p className="mono wrap exception-type">
           {detail.exception.type}
-          <ExceptionMessage message={detail.exception.message} />
+          {/* 原因を調べる入口なので畳まない。下の各呼出しでは、同じ例外が並ぶので畳む。 */}
+          {detail.exception.message && <span className="exception-message">{`: ${detail.exception.message}`}</span>}
         </p>
       )}
       {detail.truncated && (

@@ -130,6 +130,7 @@
 - [x] Web コンソールの履歴に、引数を1行で添える
 - [x] 注文の画面で、500 のときに原因の確かめ方を示す
 - [x] Web コンソールで、スクリプトの誤りのメッセージを、改行を保って1回だけ示す
+- [x] Web コンソールの記録の内容で、リクエスト全体の例外は畳まずに示す
 
 ## 検証の記録
 
@@ -141,6 +142,6 @@
 | demo(JUnit) | 57 |
 | cli(JUnit) | 39 |
 | webconsole サーバ(JUnit) | 39 |
-| webconsole 画面(Vitest) | 301 |
+| webconsole 画面(Vitest) | 302 |
 | integration(JUnit) | 94 |
-| e2e(Playwright、共有キーなし・あり) | 78 |
+| e2e(Playwright、共有キーなし・あり) | 79 |
