@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as api from './api'
 import type { OpMessage } from './components/OpStatus'
-import { AUTO_REFRESH_MS, isUnsupported, selectPair, suggestPair } from './recording'
+import { AUTO_REFRESH_MS, isUnsupported, recordsReset, selectPair, suggestPair } from './recording'
 import type { PairIds } from './recording'
 import { sameJson } from './sameJson'
 import { useVisible } from './useVisible'
@@ -80,6 +80,13 @@ export function useRecording(active: boolean) {
   const autoCtl = useRef<AbortController | null>(null)
   // 最初にタブを開いたときの読込みの直後は、すぐには取り直さない(二重に要求しないため)。
   const justLoaded = useRef(false)
+  // 最後に反映した一覧。次の一覧と比べて、記録が入れ替わったことに気付くために持つ。
+  const latest = useRef<RecordSummary[]>([])
+  // 比較の結果か記録の内容を出しているか(待っている間を含む)。
+  const showing = useRef(false)
+  useEffect(() => {
+    showing.current = comparison.kind !== 'idle' || detail.kind !== 'idle'
+  }, [comparison, detail])
 
   /** 待っているスクリプトの作成と、前の失敗の表示を捨てる。key は位置なので、中身が替わると別のボタンを指してしまう。 */
   const resetScript = useCallback(() => {
@@ -88,18 +95,36 @@ export function useRecording(active: boolean) {
     setScript({ kind: 'idle' })
   }, [])
 
+  /** 前の記録についての選択・比較・内容・スクリプトの作成を、待っているものも含めて捨てる。 */
+  const dropRecords = useCallback(() => {
+    compareCtl.current?.abort()
+    detailCtl.current?.abort()
+    resetScript()
+    setManual(NO_PICK)
+    setComparison({ kind: 'idle' })
+    setDetail({ kind: 'idle' })
+  }, [resetScript])
+
   /** 一覧の取得結果を反映する。手動と自動の取得で共通。 */
   const reflectList = useCallback((data: RecordSummary[]) => {
+    // 残しておくと、振り直された id で別の記録を指し、別のリクエストのスクリプトを作ってしまう。
+    if (recordsReset(latest.current, data)) {
+      if (showing.current) {
+        setMsg({ kind: 'warn', text: '記録が消されたか、対象アプリが起動し直したので、前の記録の比較の結果と内容を閉じました。' })
+      }
+      dropRecords()
+    }
+    latest.current = data
     setRecords((p) => (p !== null && sameJson(p, data) ? p : data))
     setListFailure(null)
-    // 一覧から消えた記録は、手で選んだ組に残さない。対象アプリが再起動すると id は振り直され、別の記録を指してしまう。
+    // 上限で押し出されて一覧から消えた記録は、手で選んだ組に残さない。
     const ids = new Set(data.map((x) => x.id))
     const alive = (id: number | null) => (id !== null && ids.has(id) ? id : null)
     setManual((m) => {
       const [baseId, targetId] = [alive(m.baseId), alive(m.targetId)]
       return baseId === m.baseId && targetId === m.targetId ? m : { baseId, targetId }
     })
-  }, [])
+  }, [dropRecords])
 
   const reloadList = useCallback(async () => {
     listCtl.current?.abort()
@@ -244,14 +269,10 @@ export function useRecording(active: boolean) {
       const r = await api.deleteRecords()
       if (r.ok) {
         listCtl.current?.abort()
-        compareCtl.current?.abort()
-        detailCtl.current?.abort()
-        resetScript()
+        dropRecords()
+        latest.current = []
         setRecords([])
         setListFailure(null)
-        setManual(NO_PICK)
-        setComparison({ kind: 'idle' })
-        setDetail({ kind: 'idle' })
         setMsg({ kind: 'ok', text: `${r.data.removed} 件の記録を消去しました。` })
       } else {
         setMsg({ kind: 'failed', failure: r.failure })
@@ -324,7 +345,12 @@ export function useRecording(active: boolean) {
     const c = new AbortController()
     scriptCtl.current = c
     setScript({ kind: 'loading', key })
-    const r = await api.fetchRecordScript(id, call, c.signal, target)
+    // 一覧を自動で取り直していない間は、入れ替わりに気付けないので、ここで確かめる。替わっていなければ、一覧は動かさない。
+    const [r, ls] = await Promise.all([
+      api.fetchRecordScript(id, call, c.signal, target),
+      autoOn ? undefined : api.fetchRecords(c.signal),
+    ])
+    if (!c.signal.aborted && ls?.ok && recordsReset(latest.current, ls.data)) reflectList(ls.data)
     if (c.signal.aborted) return
     scriptCtl.current = null
     if (r.ok) {

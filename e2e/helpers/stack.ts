@@ -173,19 +173,30 @@ export class Stack {
     await this.demo.stop()
   }
 
+  /** demo を同じポートで起動し直す。スタブと記録は消え、記録の番号は1から振り直される。 */
+  async restartDemo() {
+    await this.demo.stop()
+    this.demo = await startDemo(this)
+    await waitReady(this.demo, `${this.demoUrl}/sidedoor/v1/beans`)
+  }
+
   async stop() {
     await Promise.all([this.console?.stop(), this.demo?.stop()])
   }
 }
 
+function startDemo(s: Stack) {
+  const env: Record<string, string> = s.opts.demoKey ? { SIDEDOOR_API_KEY: s.opts.demoKey } : {}
+  const args = s.opts.loader ? ['--demo.stub-loader.enabled=true'] : []
+  return startJar('demo', Number(new URL(s.demoUrl).port), path.join(root, 'demo'), env, args)
+}
+
 /** 構成に必要なプロセスだけを起動する。失敗時は起動済みのものも止める。 */
 export async function startStack(opts: StackOptions): Promise<Stack> {
   const s = new Stack(opts)
-  const demoPort = await freePort()
-  s.demoUrl = `http://127.0.0.1:${demoPort}`
+  s.demoUrl = `http://127.0.0.1:${await freePort()}`
   try {
-    const demoEnv: Record<string, string> = opts.demoKey ? { SIDEDOOR_API_KEY: opts.demoKey } : {}
-    s.demo = await startJar('demo', demoPort, path.join(root, 'demo'), demoEnv, opts.loader ? ['--demo.stub-loader.enabled=true'] : [])
+    s.demo = await startDemo(s)
     const ready = [waitReady(s.demo, `${s.demoUrl}/sidedoor/v1/beans`)]
     if (opts.console !== false) {
       const port = await freePort()

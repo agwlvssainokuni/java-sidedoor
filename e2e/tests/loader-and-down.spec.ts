@@ -63,3 +63,47 @@ test.describe('対象アプリの停止', () => {
     }
   })
 })
+
+test.describe('対象アプリの起動し直し', () => {
+  let stack: Stack
+  test.beforeAll(async () => {
+    stack = await startStack({ demoKey: 'restart-key', consoleKey: 'restart-key' })
+  })
+  test.afterAll(async () => {
+    await stack?.stop()
+  })
+
+  test('前の記録の比較の結果を閉じ、振り直された番号で別の記録を操作しない', async ({ page }) => {
+    const order = async (orderNo: string) =>
+      (await stack.demoFetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderNo, customerId: 'C001', productCode: 'P002', quantity: 1 }),
+      })).status
+    await page.goto(stack.consoleUrl)
+    await page.getByRole('tab', { name: '記録' }).click()
+    await page.getByRole('button', { name: '記録を始める' }).click()
+    await expect(page.getByText('記録中', { exact: true })).toBeVisible()
+    expect(await order('K-001')).toBe(201)
+    expect(await order('K-001')).toBe(409)
+    const items = page.getByRole('region', { name: '記録の一覧' }).getByRole('listitem')
+    await expect(items).toHaveCount(2)
+    await page.getByRole('button', { name: '比べる' }).click()
+    const candidate = page.getByRole('region', { name: 'スタブの候補' })
+    await expect(candidate).toContainText('"K-001"')
+
+    await stack.restartDemo()
+    await expect(page.getByText('前の記録の比較の結果と内容を閉じました。')).toBeInViewport({ ratio: 1 })
+    await expect(candidate).toHaveCount(0)
+
+    // 続けて記録を始めれば、同じ番号の新しい記録を比べられる。
+    await page.getByRole('button', { name: '記録を始める' }).click()
+    await expect(page.getByText('記録中', { exact: true })).toBeVisible()
+    expect(await order('K-002')).toBe(201)
+    expect(await order('K-002')).toBe(409)
+    await expect(items).toHaveCount(2)
+    await page.getByRole('button', { name: '比べる' }).click()
+    await expect(page.getByText('基準 #1 と比較先 #2 を比べました。')).toBeVisible()
+    await expect(candidate).toContainText('"K-002"')
+  })
+})

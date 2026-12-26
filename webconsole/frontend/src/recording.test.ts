@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { firstCallLabel, foldMessage, isUnsupported, kindLabel, losesIdentifyingArguments, pairWarnings, ROLLBACK_SCRIPT, selectPair, startedTransaction, stubTarget, suggestPair } from './recording'
+import { firstCallLabel, foldMessage, isUnsupported, kindLabel, losesIdentifyingArguments, pairWarnings, recordsReset, ROLLBACK_SCRIPT, selectPair, startedTransaction, stubTarget, suggestPair } from './recording'
 import type { Difference } from './types'
 
 describe('recording', () => {
@@ -215,6 +215,23 @@ describe('基準になる成功の優先順', () => {
     // firstCall がなければ今までどおり
     expect(selectPair([rec(3, 500), rec(2, 500), rec(1, 201)], { baseId: 1, targetId: null })).toEqual({ baseId: 1, targetId: 3 })
     expect(selectPair([], NONE)).toEqual(NONE)
+  })
+})
+
+describe('recordsReset', () => {
+  const rec = (id: number, startedAt = `t${id}`) => ({ id, startedAt, request: 'GET /x', status: 200, callCount: 0 })
+
+  it('増えただけ、上限で古いものが押し出されただけ、同じ一覧なら false', () => {
+    expect(recordsReset([], [rec(1)])).toBe(false)
+    expect(recordsReset([rec(2), rec(1)], [rec(2), rec(1)])).toBe(false)
+    expect(recordsReset([rec(2), rec(1)], [rec(3), rec(2)])).toBe(false)
+    expect(recordsReset([rec(2), rec(1)], [rec(103), rec(102)])).toBe(false)
+  })
+
+  it('空になった、id が戻った、同じ id の開始時刻が違うなら true', () => {
+    expect(recordsReset([rec(2), rec(1)], [])).toBe(true)
+    expect(recordsReset([rec(3), rec(2)], [rec(1, 'new')])).toBe(true)
+    expect(recordsReset([rec(2), rec(1)], [rec(3, 'n3'), rec(2, 'n2'), rec(1, 'n1')])).toBe(true)
   })
 })
 

@@ -1529,6 +1529,107 @@ describe('記録のタブ: 一覧の自動更新', () => {
   })
 })
 
+describe('記録のタブ: 対象アプリの記録が入れ替わったとき', () => {
+  const CLOSED = '記録が消されたか、対象アプリが起動し直したので、前の記録の比較の結果と内容を閉じました。'
+  // 起動し直した後の、番号は同じでも別の記録。
+  const RESTARTED = RECORDS.map((r) => ({ ...r, startedAt: '2026-12-24T11:00:00.000+09:00', request: 'POST /api/other' }))
+  const comparisonView = () => inRec().queryByRole('region', { name: '比較の結果' })
+  const detailView = () => inRec().queryByRole('region', { name: '記録の内容' })
+
+  async function withTimers(body: () => Promise<void>) {
+    enabled = true
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      render(<App />)
+      await flush()
+      await fireUser.click(screen.getByRole('tab', { name: '記録' }))
+      await fireUser.click(baseRadio(12))
+      await fireUser.click(targetRadio(13))
+      await fireUser.click(compareButton())
+      await fireUser.click(inRec().getByRole('button', { name: /^内容: #13 / }))
+      expect(comparisonView()).toBeInTheDocument()
+      expect(detailView()).toBeInTheDocument()
+      await body()
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+
+  it('番号が振り直されて別の記録になったら、比較の結果・内容・手での選択を捨て、理由を示す', async () => {
+    await withTimers(async () => {
+      vi.mocked(reveal).mockClear()
+      records = RESTARTED
+      await tick(2000)
+      expect(comparisonView()).not.toBeInTheDocument()
+      expect(detailView()).not.toBeInTheDocument()
+      expect(inRec().getByText(CLOSED)).toHaveClass('notice', 'warn')
+      expect(reveal).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(reveal).mock.calls[0]![0]).toContainElement(inRec().getByText(CLOSED))
+      expect(inRec().queryByRole('button', { name: '自動で選び直す' })).not.toBeInTheDocument()
+      expect(inRec().getByText(/^同じリクエストの成功\(基準\)と失敗\(比較先\)を選んであります。/)).toBeInTheDocument()
+    })
+  })
+
+  it('一覧が空になっても閉じる', async () => {
+    await withTimers(async () => {
+      records = []
+      await tick(2000)
+      expect(comparisonView()).not.toBeInTheDocument()
+      expect(detailView()).not.toBeInTheDocument()
+      expect(inRec().getByText(CLOSED)).toBeInTheDocument()
+    })
+  })
+
+  it('古い記録が上限で押し出されただけなら、開いたままにする', async () => {
+    await withTimers(async () => {
+      records = [summary(114, 'GET /api/new', 200, 1), summary(113, 'GET /api/new', 200, 1)]
+      await tick(2000)
+      expect(inRec().getAllByText('GET /api/new')).toHaveLength(2)
+      expect(comparisonView()).toBeInTheDocument()
+      expect(detailView()).toBeInTheDocument()
+      expect(inRec().queryByText(CLOSED)).not.toBeInTheDocument()
+    })
+  })
+
+  it('何も開いていなければ、入れ替わっても何も知らせない', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+    records = RESTARTED
+    await user.click(inRec().getByRole('button', { name: '再読込み' }))
+    await inRec().findAllByText('POST /api/other')
+    expect(inRec().queryByText(CLOSED)).not.toBeInTheDocument()
+  })
+
+  it('自動で取り直していない間は、スクリプトを作るときに確かめ、入れ替わっていれば入れない', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+    await compare(user)
+    records = RESTARTED
+    await user.click(inRec().getAllByRole('button', { name: /^基準と同じ結果のスタブを用意/ })[0]!)
+    expect(await inRec().findByText(CLOSED)).toBeInTheDocument()
+    expect(comparisonView()).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: '記録' })).toHaveAttribute('aria-selected', 'true')
+    expect(inRec().getAllByText('POST /api/other').length).toBeGreaterThan(0)
+  })
+
+  it('自動で取り直していない間に記録が増えただけなら、スクリプトを入れ、一覧は動かさない', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+    await compare(user)
+    records = [summary(14, 'GET /api/new', 200, 1), ...RECORDS]
+    await user.click(inRec().getAllByRole('button', { name: /^基準と同じ結果のスタブを用意/ })[0]!)
+    await waitFor(() => expect(stubEditorText()).toBe(SCRIPT_OK.script))
+    await user.click(screen.getByRole('tab', { name: '記録' }))
+    expect(inRec().queryByText('GET /api/new')).not.toBeInTheDocument()
+  })
+})
+
 describe('記録のタブ: 結果を見える位置へ寄せる', () => {
   const open = openWithTimers
   const revealedEl = (n: number) => vi.mocked(reveal).mock.calls[n]![0] as HTMLElement

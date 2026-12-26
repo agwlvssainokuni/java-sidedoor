@@ -29,6 +29,18 @@ export interface PairIds {
   targetId: number | null
 }
 
+/**
+ * 前の一覧の記録が、消されたか、別の記録に入れ替わったか。
+ *
+ * 記録の id は、対象アプリが動いている間は増えるだけで、起動し直すと1から振り直される。古い記録が上限で押し出されただけなら false。
+ */
+export function recordsReset(prev: RecordSummary[], next: RecordSummary[]): boolean {
+  if (prev.length === 0) return false
+  const newest = (list: RecordSummary[]) => Math.max(0, ...list.map((r) => r.id))
+  const startedAt = new Map(prev.map((r) => [r.id, r.startedAt]))
+  return newest(next) < newest(prev) || next.some((r) => startedAt.has(r.id) && startedAt.get(r.id) !== r.startedAt)
+}
+
 /** 最初の呼出しが同じか。どちらにもなければ(古い対象アプリ)同じとみなし、片方だけにあれば違うとする。 */
 export function sameFirstCall(a: RecordSummary, b: RecordSummary): boolean {
   return JSON.stringify(a.firstCall) === JSON.stringify(b.firstCall)
