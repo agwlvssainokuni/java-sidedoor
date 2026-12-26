@@ -91,6 +91,11 @@ public class StubRegistry {
         if (name == null || name.isEmpty()) {
             return "";
         }
+        if (name.indexOf('\uFFFD') >= 0) {
+            // 読めなかった文字は、どれもこの文字になるので、違う名前が同じものになりうる。
+            throw new SidedoorException(ErrorCode.INVALID_REQUEST,
+                    "スタブの名前が文字化けしています: %s。文字コードの設定を UTF-8 にしてください".formatted(name));
+        }
         if (name.length() > MAX_NAME || !name.equals(name.strip()) || !NAME.matcher(name).matches()) {
             throw new SidedoorException(ErrorCode.INVALID_REQUEST,
                     "スタブの名前が正しくありません: %s(%d文字までで、\\ / : * ? \" < > | と改行は使えません。前後の空白と、終わりの . も使えません)"

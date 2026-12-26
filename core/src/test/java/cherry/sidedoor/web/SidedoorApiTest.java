@@ -186,6 +186,18 @@ class SidedoorApiTest {
         assertThat(json.at("/exception/cause").has("cause")).isFalse();
     }
 
+    /** 待たずに返すと、後で失敗しても、CLI では成功に見える。 */
+    @Test
+    void 非同期のメソッドは終わるのを待って中身を返す() {
+        Response returned = invoke("addLater", "[3, 4]");
+        assertThat(returned.text("/outcome")).isEqualTo("RETURNED");
+        assertThat(returned.text("/type")).isEqualTo("java.lang.Long");
+        assertThat(returned.text("/text")).isEqualTo("7");
+        Response threw = invoke("addLater", "[9223372036854775807n, 1]");
+        assertThat(threw.text("/outcome")).isEqualTo("THREW");
+        assertThat(threw.text("/exception/type")).isEqualTo("java.lang.ArithmeticException");
+    }
+
     @Test
     void 呼出しのエラー() {
         assertError(invoke("none", null), 404, "METHOD_NOT_FOUND");

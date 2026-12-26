@@ -22,6 +22,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -141,6 +142,10 @@ public class TargetService {
     }
 
     public void nothing() {
+    }
+
+    public CompletableFuture<Long> addLater(long a, long b) {
+        return CompletableFuture.supplyAsync(() -> Math.addExact(a, b));
     }
 
     public Dto dto() {
