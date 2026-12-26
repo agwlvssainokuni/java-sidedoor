@@ -130,19 +130,19 @@ public class StubInterception {
         stub.countRun();
         String name = stub.className() + "#" + stub.notation();
         LOG.trace("スタブを実行します: {} args={}", name, args);
-        RecordedProceed recorded = new RecordedProceed(original, call);
+        ObservedProceed observed = new ObservedProceed(original);
         try {
             MethodParameter returnType = invocation.returnType(stub);
             Object result = null;
             if (isVoid(returnType.getParameterType())) {
-                scriptEvaluator.execute(stub.script(), recorded, args);
-                recorded.finished();
+                scriptEvaluator.execute(stub.script(), observed, args);
+                observed.finished();
             } else {
-                ScriptResult scripted = scriptEvaluator.evaluate(stub.script(), recorded, args);
+                ScriptResult scripted = scriptEvaluator.evaluate(stub.script(), observed, args);
                 if (scripted.original()) {
                     // 遅延読込みを起こさないよう、変換せず、ログにも値を出さない。
                     LOG.trace("元の処理の値をそのまま返します: {}", name);
-                    recorded.passedValue();
+                    observed.passedValue();
                     return scripted.value();
                 }
                 result = valueConverter.convert(scripted.value(), returnType);
@@ -153,15 +153,17 @@ public class StubInterception {
             Throwable hostException = e.hostException();
             if (hostException != null) {
                 LOG.trace("スタブが例外を投げました: {}", name, hostException);
-                recorded.threw(hostException);
+                observed.threw(hostException);
                 throw hostException;
             }
             throw new StubExecutionException("スタブを実行できません: %s: %s".formatted(name, e.getMessage()), e);
         } catch (ValueConversionException e) {
             throw new StubExecutionException("スタブの値を返せません: %s: %s".formatted(name, e.getMessage()), e);
         } finally {
-            if (recorded.replaced()) {
+            if (observed.replaced()) {
                 stub.countReplaced();
+            } else if (call != null) {
+                call.passedThrough();
             }
         }
     }

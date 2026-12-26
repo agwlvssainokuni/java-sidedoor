@@ -48,7 +48,10 @@ abstract class FileCommand extends BaseCommand {
      */
     abstract Api.Reply send(Api api, ScriptFile file) throws IOException;
 
-    abstract boolean succeeded(Api.Reply reply);
+    /** 成功とみなすか。本文のない応答では呼ばない。 */
+    boolean succeeded(Api.Reply reply) {
+        return reply.ok();
+    }
 
     abstract List<String> successDetails(JsonNode body);
 

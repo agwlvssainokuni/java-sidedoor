@@ -16,10 +16,9 @@
 
 import { useState } from 'react'
 import { fetchStubArchive } from '../api'
-import { isUnsupported } from '../recording'
 import { downloadBlob, stubArchiveFileName } from '../scriptFile'
 import type { Failure, StubInfo } from '../types'
-import { simpleClassName, toShortMethod } from '../targets'
+import { shortName, toShortMethod } from '../targets'
 import { Button } from './Button'
 import { ClassName, MethodName } from './ClassName'
 import { FailureView } from './FailureView'
@@ -36,10 +35,9 @@ interface Props {
   onReload: () => void
 }
 
-/** 動いた回数と、そのうち結果を差し替えた回数の説明。差し替えた回数は、古い対象アプリでは分からない。 */
-export function runsText(runs: number, replaced: number | undefined): string {
+/** 動いた回数と、そのうち結果を差し替えた回数の説明。 */
+export function runsText(runs: number, replaced: number): string {
   if (runs === 0) return 'まだ動いていません'
-  if (replaced === undefined) return `${runs}回動きました`
   if (replaced === runs) return `${runs}回動き、結果を差し替えました`
   if (replaced === 0) return `${runs}回動きましたが、結果は差し替えていません`
   return `${runs}回動き、うち${replaced}回は結果を差し替えました`
@@ -104,13 +102,13 @@ export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onR
               <button type="button" className="item" onClick={() => onSelect(s)} aria-current={isSel ? 'true' : undefined} title={`${s.className}#${s.method}`}>
                 <span className="mono item-main"><MethodName name={toShortMethod(s.method)} /></span>
                 <span className="mono item-sub"><ClassName name={s.className} /></span>
-                {s.runs !== undefined && <span className="item-sub">{runsText(s.runs, s.replaced)}</span>}
+                <span className="item-sub">{runsText(s.runs, s.replaced)}</span>
               </button>
               <Button
                 className="small"
                 onClick={() => onRemove(s)}
                 disabled={busy}
-                aria-label={`解除: ${simpleClassName(s.className)}#${toShortMethod(s.method)}`}
+                aria-label={`解除: ${shortName(s.className, s.method)}`}
               >
                 解除
               </Button>
@@ -131,14 +129,7 @@ export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onR
           {archiving && <span className="muted" role="status">ZIP を作っています…</span>}
           {archiveFailure && (
             <div className="script-failure" role="alert">
-              {isUnsupported(archiveFailure) ? (
-                <div className="notice warn">
-                  <strong>この対象アプリは、まとめての保存に対応していません</strong>
-                  <p>対象アプリの core を新しくする必要があります。</p>
-                </div>
-              ) : (
-                <FailureView failure={archiveFailure} />
-              )}
+              <FailureView failure={archiveFailure} />
             </div>
           )}
         </div>

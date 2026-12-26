@@ -22,16 +22,12 @@ import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
 
-import cherry.sidedoor.record.CallRecording;
 import cherry.sidedoor.script.OriginalCall;
 
-/** スタブのスクリプトから呼ばれる元の処理。スタブが結果を差し替えたかを調べ、記録の対象なら、その結果をそのまま渡したことを記録に残す。 */
-final class RecordedProceed implements OriginalCall {
+/** スタブのスクリプトから呼ばれる元の処理。スタブが結果を差し替えたか、元の処理の結果をそのまま渡したかを調べる。 */
+final class ObservedProceed implements OriginalCall {
 
     private final OriginalCall original;
-
-    /** 記録しないときは null */
-    private final @Nullable CallRecording call;
 
     /** 結果を差し替えたか。元の処理の結果をそのまま渡したと分かったら、false にする。 */
     private boolean replaced = true;
@@ -41,9 +37,8 @@ final class RecordedProceed implements OriginalCall {
 
     private final Set<Throwable> thrown = Collections.newSetFromMap(new IdentityHashMap<>());
 
-    RecordedProceed(OriginalCall original, @Nullable CallRecording call) {
+    ObservedProceed(OriginalCall original) {
         this.original = original;
-        this.call = call;
     }
 
     @Override
@@ -64,22 +59,18 @@ final class RecordedProceed implements OriginalCall {
 
     /** スタブが、元の処理の返した値そのものを返す。 */
     void passedValue() {
-        passedThrough();
+        replaced = false;
     }
 
     /** 戻り値のないメソッドのスタブが、正常に終わった。 */
     void finished() {
-        if (returned) {
-            passedThrough();
-        }
+        replaced = !returned;
     }
 
     /** スタブが例外を投げる。 */
     void threw(Throwable e) {
         try {
-            if (thrown.contains(e)) {
-                passedThrough();
-            }
+            replaced = !thrown.contains(e);
         } catch (Throwable failure) {
             // 差し替えたとみなすだけで、例外はそのまま渡す。
         }
@@ -88,12 +79,5 @@ final class RecordedProceed implements OriginalCall {
     /** スタブが結果を差し替えたか。スクリプトの失敗は、差し替えたとみなす。 */
     boolean replaced() {
         return replaced;
-    }
-
-    private void passedThrough() {
-        replaced = false;
-        if (call != null) {
-            call.passedThrough();
-        }
     }
 }

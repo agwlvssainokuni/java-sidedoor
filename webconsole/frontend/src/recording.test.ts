@@ -14,20 +14,15 @@
  * limitations under the License.
  */
 
-import { firstCallLabel, foldMessage, inputDistance, isUnsupported, kindLabel, losesIdentifyingArguments, pairWarnings, recordsReset, ROLLBACK_INSIDE_SCRIPT, ROLLBACK_SCRIPT, selectPair, startedTransaction, stubTarget, suggestPair } from './recording'
-import type { Difference } from './types'
+import { firstCallLabel, foldMessage, inputDistance, kindLabel, losesIdentifyingArguments, pairWarnings, recordsReset, ROLLBACK_INSIDE_SCRIPT, ROLLBACK_SCRIPT, selectPair, startedTransaction, stubTarget, suggestPair } from './recording'
+import type { Difference, RecordCall } from './types'
+
+/** 比較の片側の呼出し。 */
+const call = (index: number, className: string, method: string): RecordCall => ({
+  index, depth: 0, className, method, arguments: [], outcome: 'RETURNED',
+})
 
 describe('recording', () => {
-  it('API が知らないパスだけを、記録に対応していない応答とみなす', () => {
-    const http = (status: number, code: string) => ({ type: 'http' as const, status, error: { code, message: 'm' } })
-    expect(isUnsupported(http(404, 'PATH_NOT_FOUND'))).toBe(true)
-    expect(isUnsupported(http(404, 'UNKNOWN'))).toBe(false)
-    expect(isUnsupported({ type: 'not-json', status: 404, snippet: '' })).toBe(false)
-    expect(isUnsupported(http(404, 'RECORD_NOT_FOUND'))).toBe(false)
-    expect(isUnsupported(http(502, 'BACKEND_UNAVAILABLE'))).toBe(false)
-    expect(isUnsupported({ type: 'network', message: 'x' })).toBe(false)
-  })
-
   it('トランザクションを始めた呼出しは、transaction がクラス名.メソッド名と一致する', () => {
     const c = { className: 'a.B', method: 'save(java.lang.String)' }
     expect(startedTransaction({ ...c, transaction: 'a.B.save' })).toBe(true)
@@ -36,17 +31,16 @@ describe('recording', () => {
   })
 
   it('スタブの対象は、両側があれば比較先、なければ基準。method が略されていれば null', () => {
-    const b = { index: 0, className: 'a.B', method: 'x()' }
-    const t = { index: 0, className: 'a.C', method: 'y()' }
+    const b = call(0, 'a.B', 'x()')
+    const t = call(0, 'a.C', 'y()')
     expect(stubTarget(b, t)).toEqual({ className: 'a.C', method: 'y()' })
     expect(stubTarget(b, undefined)).toEqual({ className: 'a.B', method: 'x()' })
-    expect(stubTarget({ index: 0, className: 'a.B' }, undefined)).toBeNull()
+    expect(stubTarget(undefined, undefined)).toBeNull()
   })
 
-  it('kind の日本語。知らない種類はそのまま', () => {
+  it('kind の日本語', () => {
     expect(kindLabel('EXCEPTION')).toBe('例外が違う')
     expect(kindLabel('TYPE')).toBe('戻り値の型が違う')
-    expect(kindLabel('NEW')).toBe('NEW')
   })
 
   it('取消しのスクリプトは5行で、tx を元の処理より先に取る', () => {
@@ -66,7 +60,7 @@ describe('recording', () => {
 
 describe('suggestPair', () => {
   const rec = (id: number, request: string, status: number) => ({
-    id, startedAt: '2026-12-24T10:00:00+09:00', request, status, callCount: 1,
+    id, startedAt: '2026-12-24T10:00:00+09:00', request, status, callCount: 1, inputs: { values: [], changing: [] },
   })
   const POST = 'POST /api/customers/bob'
 
@@ -106,7 +100,7 @@ describe('suggestPair', () => {
 
 describe('selectPair', () => {
   const rec = (id: number, request: string, status: number) => ({
-    id, startedAt: '2026-12-24T10:00:00+09:00', request, status, callCount: 1,
+    id, startedAt: '2026-12-24T10:00:00+09:00', request, status, callCount: 1, inputs: { values: [], changing: [] },
   })
   const NONE = { baseId: null, targetId: null }
   const A = 'POST /a'
@@ -158,6 +152,8 @@ describe('基準になる成功の優先順', () => {
   // stubbed が true のときは、結果を差し替えている(replaced も付く)。
   const rec = (id: number, status: number, arg?: string, stubbed = false, request = 'POST /api/orders') => ({
     id, startedAt: '2026-12-24T10:00:00+09:00', request, status, callCount: 1,
+    // 引数の値の目印は、最初の呼出しの引数の要約と同じ。
+    inputs: { values: arg === undefined ? [] : [`0:${arg}`], changing: [] as string[] },
     ...(arg === undefined ? {} : { firstCall: fc(arg) }),
     ...(stubbed ? { stubbed: true, replaced: true } : {}),
   })
@@ -188,11 +184,6 @@ describe('基準になる成功の優先順', () => {
     expect(suggestPair([rec(4, 500, '"A"'), proceeded(3, 201, '"A"'), rec(2, 201, '"A"')])).toEqual({ baseId: 3, targetId: 4 })
   })
 
-  it('replaced のない古い応答では、stubbed を差し替えとみなす', () => {
-    const legacy = { ...rec(3, 201, '"A"'), stubbed: true }
-    expect(suggestPair([rec(4, 500, '"A"'), legacy, rec(2, 201, '"A"')])).toEqual({ baseId: 2, targetId: 4 })
-  })
-
   it('rolledBack があっても、選ぶ記録と注意は変わらない', () => {
     const rolledBack = { ...rec(3, 201, '"A"'), rolledBack: true }
     const list = [rec(4, 500, '"A"'), rolledBack, rec(2, 201, '"A"')]
@@ -205,20 +196,6 @@ describe('基準になる成功の優先順', () => {
     expect(suggestPair([rec(4, 500, '"A"'), rec(3, 201, '"B"', true), rec(2, 201, '"C"', true)])).toEqual({ baseId: 3, targetId: 4 })
   })
 
-  it('引数だけでなく、クラスとメソッドも同じでなければ同じ呼出しとみなさない', () => {
-    const other = { ...rec(3, 201, '"A"'), firstCall: { ...fc('"A"'), method: 'cancel(java.lang.String)' } }
-    expect(suggestPair([rec(4, 500, '"A"'), other, rec(2, 201, '"A"', true)])).toEqual({ baseId: 2, targetId: 4 })
-  })
-
-  it('firstCall が両方になければ(古い対象アプリ)同じとみなし、今までどおり最も新しい成功を選ぶ', () => {
-    expect(suggestPair([rec(3, 500), rec(2, 201), rec(1, 200)])).toEqual({ baseId: 2, targetId: 3 })
-  })
-
-  it('firstCall が片方だけにあれば、違うとみなす', () => {
-    expect(suggestPair([rec(3, 500, '"A"'), rec(2, 201), rec(1, 201, '"A"')])).toEqual({ baseId: 1, targetId: 3 })
-    expect(suggestPair([rec(3, 500), rec(2, 201, '"A"'), rec(1, 201)])).toEqual({ baseId: 1, targetId: 3 })
-  })
-
   it('基準だけ選んだときの比較先は、最初の呼出しが同じ失敗、新しい失敗の順', () => {
     const list = [rec(5, 500, '"B"'), rec(4, 500, '"A"'), rec(3, 500, '"A"'), rec(2, 201, '"A"'), rec(1, 500, '"A"')]
     expect(selectPair(list, { baseId: 2, targetId: null })).toEqual({ baseId: 2, targetId: 4 })
@@ -227,8 +204,6 @@ describe('基準になる成功の優先順', () => {
       .toEqual({ baseId: 1, targetId: 3 })
     // 基準自身は除く
     expect(selectPair([rec(2, 500, '"B"'), rec(1, 500, '"A"')], { baseId: 1, targetId: null })).toEqual({ baseId: 1, targetId: 2 })
-    // firstCall がなければ今までどおり
-    expect(selectPair([rec(3, 500), rec(2, 500), rec(1, 201)], { baseId: 1, targetId: null })).toEqual({ baseId: 1, targetId: 3 })
     expect(selectPair([], NONE)).toEqual(NONE)
   })
 })
@@ -277,15 +252,10 @@ describe('引数の値の目印', () => {
     expect(selectPair(list, { baseId: 1, targetId: null })).toEqual({ baseId: 1, targetId: 3 })
   })
 
-  it('片方に目印がなければ、最初の呼出しで見分ける', () => {
-    const { inputs: _, ...old } = rec(1, 201, ['a'])
-    expect(inputDistance(rec(2, 409, ['a']), old)).toEqual([1, 0])
-    expect(inputDistance({ ...old, id: 2 }, old)).toEqual([0, 0])
-  })
 })
 
 describe('recordsReset', () => {
-  const rec = (id: number, startedAt = `t${id}`) => ({ id, startedAt, request: 'GET /x', status: 200, callCount: 0 })
+  const rec = (id: number, startedAt = `t${id}`) => ({ id, startedAt, request: 'GET /x', status: 200, callCount: 0, inputs: { values: [], changing: [] } })
 
   it('増えただけ、上限で古いものが押し出されただけ、同じ一覧なら false', () => {
     expect(recordsReset([], [rec(1)])).toBe(false)
@@ -304,11 +274,12 @@ describe('recordsReset', () => {
 describe('losesIdentifyingArguments', () => {
   const rec = (id: number, no?: string) => ({
     id, startedAt: '', request: 'POST /api/orders', status: 201, callCount: 1,
+    inputs: { values: no ? [`0:${no}`] : [], changing: [] as string[] },
     ...(no && { firstCall: { className: 'a.OrderService', method: 'place(java.lang.String)', arguments: [no] } }),
   })
-  const side = (index: number, ...args: string[]) => ({ index, className: 'a.Gateway', method: 'charge(java.lang.String)', arguments: args })
+  const side = (index: number, ...args: string[]): RecordCall => ({ ...call(index, 'a.Gateway', 'charge(java.lang.String)'), arguments: args })
   const cmp = (...differences: Difference[]) => ({ base: 1, target: 2, differences, rollbackPoints: [] })
-  const charge = { kind: 'EXCEPTION', base: side(3, '"A-001"'), target: side(4, '"A-002"') }
+  const charge: Difference = { kind: 'EXCEPTION', base: side(3, '"A-001"'), target: side(4, '"A-002"') }
 
   it('最初の呼出しと、その呼出しの、どちらの引数も違うときだけ true', () => {
     const different = [rec(2, '"A-002"'), rec(1, '"A-001"')]
@@ -321,7 +292,7 @@ describe('losesIdentifyingArguments', () => {
 
   it('押した呼出しの組を見る。記録や最初の呼出しが分からなければ、注意しない', () => {
     const different = [rec(2, '"A-002"'), rec(1, '"A-001"')]
-    const same = { kind: 'VALUE', base: side(1, '"P002"'), target: side(1, '"P002"') }
+    const same: Difference = { kind: 'VALUE', base: side(1, '"P002"'), target: side(1, '"P002"') }
     expect(losesIdentifyingArguments(cmp(same, charge), different, 1, 1)).toBe(false)
     expect(losesIdentifyingArguments(cmp(same, charge), different, 3, 4)).toBe(true)
     expect(losesIdentifyingArguments(cmp(charge), different, 3, 9)).toBe(false)
@@ -331,7 +302,7 @@ describe('losesIdentifyingArguments', () => {
 })
 
 describe('firstCallLabel と pairWarnings', () => {
-  const base = { id: 1, startedAt: 'x', request: 'POST /a', status: 201, callCount: 1 }
+  const base = { id: 1, startedAt: 'x', request: 'POST /a', status: 201, callCount: 1, inputs: { values: [], changing: [] } }
   const fc = (arg: string) => ({ className: 'a.b.OrderService', method: 'place(java.lang.String, int)', arguments: [arg, '1'] })
 
   it('クラスは単純名、メソッドは引数の型を除き、引数は要約を , でつなぐ', () => {
@@ -347,14 +318,14 @@ describe('firstCallLabel と pairWarnings', () => {
   })
 
   it('引数が違うとき、基準のスタブが動いたときだけ注意する。片方に firstCall がなければ引数は見ない', () => {
-    const a = { ...base, firstCall: fc('"A"') }
-    const b = { ...base, id: 2, firstCall: fc('"B"') }
+    const withArg = (id: number, arg: string) => ({ ...base, id, firstCall: fc(arg), inputs: { values: [`0:${arg}`], changing: [] } })
+    const a = withArg(1, '"A"')
+    const b = withArg(2, '"B"')
     expect(pairWarnings(a, b)).toEqual({ argumentsDiffer: true, baseReplaced: false })
     expect(pairWarnings(a, { ...a, id: 2 })).toEqual({ argumentsDiffer: false, baseReplaced: false })
     expect(pairWarnings({ ...a, stubbed: true, replaced: true }, a)).toEqual({ argumentsDiffer: false, baseReplaced: true })
-    // 差し替えていなければ注意しない。古い応答(replaced なし)は stubbed で見る
+    // 差し替えていなければ注意しない
     expect(pairWarnings({ ...a, stubbed: true, replaced: false }, a).baseReplaced).toBe(false)
-    expect(pairWarnings({ ...a, stubbed: true }, a).baseReplaced).toBe(true)
     expect(pairWarnings(a, { ...base, id: 2 }).argumentsDiffer).toBe(false)
     expect(pairWarnings(base, b).argumentsDiffer).toBe(false)
   })

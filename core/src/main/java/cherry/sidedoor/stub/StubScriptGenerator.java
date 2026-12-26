@@ -201,6 +201,30 @@ public class StubScriptGenerator {
     }
 
     /**
+     * 記録から作った条件を、登録済みのスクリプトに書き足した形を作る。登録はしない。
+     *
+     * <p>スタブはメソッドごとに1つしか登録できず、置き換えると、先に登録した引数の分が効かなくなるためである。
+     *
+     * @param made {@link #generate} が作ったもの
+     * @param registered 登録済みのスクリプト
+     * @return どちらかが、記録から作った条件付きの形でなければ null
+     */
+    public @Nullable Form combine(StubScript made, String registered) {
+        ConditionalScript added = made.conditional() ? ConditionalScript.parse(made.script()) : null;
+        ConditionalScript existing = ConditionalScript.parse(registered);
+        if (added == null || existing == null) {
+            return null;
+        }
+        String script = existing.with(added).text();
+        try {
+            scriptEvaluator.checkSyntax(script);
+        } catch (ScriptException e) {
+            return null;
+        }
+        return new Form(script, made.notes());
+    }
+
+    /**
      * スクリプトの全体を作る。
      *
      * @param comments 応答には含めず、スクリプトだけに書くもの

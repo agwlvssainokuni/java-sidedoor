@@ -86,12 +86,12 @@ describe('スタブ一覧の自動更新', () => {
   })
 
   it('動いた回数を示し、自動で更新する。回数だけの変化では、登録状況を取り直さない', async () => {
-    server.stubs = [{ className: SS, method: A, script: '1', runs: 0 }, { className: SS, method: B, script: '2' }]
+    server.stubs = [{ className: SS, method: A, script: '1', runs: 0 }, { className: SS, method: B, script: '2', runs: 0 }]
     await open()
     await pick(/^a\(\)/)
     const rows = () => within(list()).getAllByRole('listitem').map((r) => r.textContent)
     expect(rows()[0]).toContain('まだ動いていません')
-    expect(rows()[1]).not.toMatch(/動/) // 回数を返さない、古い対象アプリ
+    expect(rows()[1]).toContain('まだ動いていません')
     const n = server.count('GET /stub')
     server.stubs = [{ ...server.stubs[0]!, runs: 3 }, server.stubs[1]!]
     await tick(5000)

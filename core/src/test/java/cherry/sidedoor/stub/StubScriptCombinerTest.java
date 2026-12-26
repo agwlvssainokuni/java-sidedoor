@@ -104,8 +104,6 @@ class StubScriptCombinerTest {
     private final StubScriptGenerator generator = new StubScriptGenerator(classResolver, scriptEvaluator,
             valueConverter);
 
-    private final StubScriptCombiner combiner = new StubScriptCombiner(scriptEvaluator);
-
     private final Samples samples = samples();
 
     private final CallRecorder recorder = new CallRecorder();
@@ -151,7 +149,7 @@ class StubScriptCombinerTest {
 
     /** 登録済みのスクリプトに書き足して、登録する。 */
     private String combine(StubScript made) {
-        Form combined = combiner.combine(made, registry.get(CLASS_NAME, made.method()).script());
+        Form combined = generator.combine(made, registry.get(CLASS_NAME, made.method()).script());
         assertThat(combined).isNotNull();
         register(made.method(), combined.script());
         return combined.script();
@@ -462,17 +460,17 @@ class StubScriptCombinerTest {
             "// }\nrecorded()\nfunction recorded() { return 1 }" })
     void 記録から作った形でなければ書き足さない(String script) {
         register("lookup", script);
-        assertThat(combiner.combine(lookup("a", "1"), script)).isNull();
+        assertThat(generator.combine(lookup("a", "1"), script)).isNull();
     }
 
     @Test
     void いつも返す形は書き足さない() {
         StubScript conditional = lookup("a", "1");
-        assertThat(combiner.combine(conditional, conditional.script())).isNotNull();
+        assertThat(generator.combine(conditional, conditional.script())).isNotNull();
         StubScript always = lookup(List.of(1), "1");
         assertThat(always.conditional()).isFalse();
-        assertThat(combiner.combine(always, conditional.script())).isNull();
-        assertThat(combiner.combine(conditional, always.script())).isNull();
+        assertThat(generator.combine(always, conditional.script())).isNull();
+        assertThat(generator.combine(conditional, always.script())).isNull();
     }
 
     @Test
@@ -482,18 +480,18 @@ class StubScriptCombinerTest {
         StubScript noted = make();
         assertThat(noted.notes()).hasSize(1);
         StubScript plain = lookup("c", "1");
-        Form combined = combiner.combine(plain, noted.script());
+        Form combined = generator.combine(plain, noted.script());
         assertThat(combined.notes()).isEmpty();
         assertThat(combined.script()).contains("\n// 注意: " + noted.notes().getFirst() + "\n");
-        assertThat(combiner.combine(noted, plain.script()).notes()).isEqualTo(noted.notes());
+        assertThat(generator.combine(noted, plain.script()).notes()).isEqualTo(noted.notes());
     }
 
     /** 登録済みのスクリプトは構文を確かめてあるが、書き足した結果も確かめる。 */
     @Test
     void 書き足した結果の構文に誤りがあれば返さない() {
         StubScript made = lookup("a", "1");
-        assertThat(combiner.combine(made, "const recorded = () => {\n  return 1\n}\nrecorded()")).isNotNull();
-        assertThat(combiner.combine(made, "const recorded = () => {\n  return (1\n}\nrecorded()")).isNull();
+        assertThat(generator.combine(made, "const recorded = () => {\n  return 1\n}\nrecorded()")).isNotNull();
+        assertThat(generator.combine(made, "const recorded = () => {\n  return (1\n}\nrecorded()")).isNull();
     }
 
     @Test

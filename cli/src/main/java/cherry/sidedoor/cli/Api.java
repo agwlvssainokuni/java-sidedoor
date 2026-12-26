@@ -38,11 +38,11 @@ final class Api implements AutoCloseable {
 
     /**
      * 応答。{@code error} は応答が得られない、または JSON として扱えないときの説明。
-     * {@code body} は JSON として読めた本文(HTTP エラーでも読めれば入る)。
+     * {@code body} は JSON のオブジェクトとして読めた本文(HTTP エラーでも読めれば入る)。
      */
     record Reply(int status, @Nullable JsonNode body, @Nullable String error) {
-        boolean isObject() {
-            return error == null && body != null && body.isObject();
+        boolean ok() {
+            return status == 200 && body != null;
         }
     }
 

@@ -18,13 +18,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { Failure, StubInfo } from '../types'
 import { StubList } from './StubList'
 
-const stub = (runs?: number, replaced?: number): StubInfo => ({
-  className: 'app.Svc',
-  method: 'a()',
-  script: '1',
-  ...(runs === undefined ? {} : { runs }),
-  ...(replaced === undefined ? {} : { replaced }),
-})
+const stub = (runs = 0, replaced = 0): StubInfo => ({ className: 'app.Svc', method: 'a()', script: '1', runs, replaced })
 
 function show(s: StubInfo): string {
   render(
@@ -45,16 +39,11 @@ function show(s: StubInfo): string {
 describe('StubList の動いた回数', () => {
   it.each([
     ['まだ動いていない', stub(0, 0), 'まだ動いていません'],
-    ['差し替えた回数が分からない', stub(3), '3回動きました'],
     ['すべて差し替えた', stub(2, 2), '2回動き、結果を差し替えました'],
     ['1つも差し替えていない', stub(2, 0), '2回動きましたが、結果は差し替えていません'],
     ['一部を差し替えた', stub(5, 2), '5回動き、うち2回は結果を差し替えました'],
   ])('%s', (_name, s, text) => {
     expect(show(s)).toContain(text)
-  })
-
-  it('回数が分からない古い対象アプリでは何も出さない', () => {
-    expect(show(stub())).not.toMatch(/動/)
   })
 })
 
@@ -153,13 +142,13 @@ describe('StubList のまとめて保存', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('古い対象アプリ(404 PATH_NOT_FOUND)では対応していないことを示す', async () => {
+  it('404 PATH_NOT_FOUND では、core と Web コンソールの版が合っていないことを示す', async () => {
     respond(404, JSON.stringify({ code: 'PATH_NOT_FOUND', message: 'パスが定義されていません' }), 'application/json')
     list([stub()])
     fireEvent.click(screen.getByRole('button', { name: 'まとめて保存' }))
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('この対象アプリは、まとめての保存に対応していません')
-    expect(alert).toHaveTextContent('対象アプリの core を新しくする必要があります。')
+    expect(alert).toHaveTextContent('対象アプリの core と Web コンソールの版が合っていません')
+    expect(alert).toHaveTextContent('対象アプリの core を、この Web コンソールと同じ版にしてください。')
     expect(saved).toBeUndefined()
   })
 

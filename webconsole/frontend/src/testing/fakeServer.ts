@@ -22,7 +22,10 @@ import { json } from './helpers'
 // サーバは要求の時点で処理し、応答だけを gate で遅らせる。
 // ファイルごとの違いは、handlers の該当のキー('GET /beans' など)を上書きして表す。
 
-export type Stub = { className: string; method: string; script: string; runs?: number }
+export type Stub = { className: string; method: string; script: string; runs?: number; replaced?: number }
+
+/** 応答の形(StubView)。動いた回数は、指定がなければ 0。 */
+const stubView = (s: Stub) => ({ runs: 0, replaced: 0, ...s })
 
 export interface Call {
   /** 'GET /beans' のような、メソッドと(/sidedoor/v1 を除いた)パス。 */
@@ -79,17 +82,17 @@ export function installFakeServer(): FakeServer {
           method: x, shortMethod: x, returnType: 'int', declaringClass: c.params.get('className'),
         })),
       }),
-      'GET /stubs': () => json(200, { stubs: [...server.stubs] }),
+      'GET /stubs': () => json(200, { stubs: server.stubs.map(stubView) }),
       'GET /stub': (c) => {
         const s = server.stubs.find((x) => x.className === c.params.get('className') && x.method === c.params.get('method'))
-        return s ? json(200, s) : json(404, { code: 'STUB_NOT_FOUND', message: 'none' })
+        return s ? json(200, stubView(s)) : json(404, { code: 'STUB_NOT_FOUND', message: 'none' })
       },
       'PUT /stub': (c) => {
         const cn = c.params.get('className')!
         const m = c.params.get('method')!
         const s = { className: cn, method: m, script: c.body.script as string }
         server.stubs = [...server.stubs.filter((x) => !(x.className === cn && x.method === m)), s]
-        return json(200, s)
+        return json(200, stubView(s))
       },
       'DELETE /stub': (c) => {
         const n = server.stubs.length

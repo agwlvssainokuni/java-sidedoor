@@ -19,7 +19,9 @@ package cherry.sidedoor.record;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
@@ -63,8 +65,32 @@ public record ObjectFields(List<Field> fields, @Nullable Field interceptor) {
                 .forEach(fields::add);
     }
 
-    /** 読み込んでいない項目がありうるか。そのとき、null や 0 の項目は、本当にその値なのかが分からない。 */
-    boolean mayBeUnloaded(Object owner) throws IllegalAccessException {
-        return interceptor != null && interceptor.get(owner) != null;
+    /** 項目を読めば内容が分かる、アプリやフレームワークのクラスのオブジェクトか。 */
+    static boolean isObject(Object value) {
+        Class<?> type = value.getClass();
+        return !(value instanceof Collection || value instanceof Map || type.isArray() || JdkValues.isJdk(type)
+                || TypeNames.isOpaque(type) || extendsJdk(type));
+    }
+
+    /** 値を1つだけ包んだオブジェクトか。 */
+    static boolean isWrapper(Object value) {
+        return isObject(value) && of(value.getClass()).fields().size() == 1;
+    }
+
+    /** JDK のクラスを継承しているか。親から継承した値を読めない。列挙型も当てはまる。 */
+    private static boolean extendsJdk(Class<?> type) {
+        for (Class<?> parent = type; parent != Object.class && parent != Record.class; parent = parent
+                .getSuperclass()) {
+            if (JdkValues.isJdk(parent)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 読み込んでいない可能性があるか。null や 0 の項目は、本当にその値なのかが分からないことがある。 */
+    boolean isUnloaded(Object owner, Field field, @Nullable Object value) throws IllegalAccessException {
+        return interceptor != null && interceptor.get(owner) != null
+                && (value == null || (field.getType().isPrimitive() && JdkValues.isAbsent(value)));
     }
 }

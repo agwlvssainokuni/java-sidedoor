@@ -36,6 +36,7 @@ const ROLLBACK_HEAD = "const tx = Java.type('org.springframework.transaction.int
 
 const summary = (id: number, request: string, status: number, callCount = 2) => ({
   id, startedAt: '2026-12-24T10:00:05.123+09:00', request, status, callCount,
+  inputs: { values: [] as string[], changing: [] as string[] },
 })
 const RECORDS = [
   summary(13, 'POST /api/customers/bob', 500),
@@ -74,7 +75,7 @@ const COMPARISON = {
   rollbackPoints: [{ className: SVC, method: REGISTER }],
 }
 
-const SCRIPT_OK = { className: REPO, method: FIND, script: '// 記録 #12\nOptional.empty()', notes: [] as string[] }
+const SCRIPT_OK = { className: REPO, method: FIND, script: '// 記録 #12\nOptional.empty()', notes: [] as string[], conditional: false, registered: false }
 
 let server: FakeServer
 let enabled: boolean
@@ -104,8 +105,8 @@ beforeEach(() => {
   }
   server.handlers['GET /stub'] = () => json(404, { code: 'STUB_NOT_FOUND', message: 'none' })
   server.handlers['PUT /stub'] = ({ body }) => json(200, { className: 'x', method: 'y', script: body.script })
-  server.handlers['GET /recording'] = () => (recordingStatus ? recordingStatus() : json(200, { enabled }))
-  server.handlers['PUT /recording'] = ({ body }) => { enabled = body.enabled; return json(200, { enabled }) }
+  server.handlers['GET /recording'] = () => (recordingStatus ? recordingStatus() : json(200, { enabled, masked: [] }))
+  server.handlers['PUT /recording'] = ({ body }) => { enabled = body.enabled; return json(200, { enabled, masked: [] }) }
   server.handlers['GET /records'] = () => (recordsResponse ? recordsResponse() : json(200, { records }))
   server.handlers['DELETE /records'] = () => { const n = records.length; records = []; return json(200, { removed: n }) }
   server.handlers['GET /record'] = ({ params }) => {
@@ -184,10 +185,10 @@ describe('記録のタブ: 開始と停止', () => {
     expect(inRec().getByRole('button', { name: '記録を止める' })).toBeInTheDocument()
   })
 
-  it('値を隠す名前を示し、隠さない設定ならそのことを示す。古い対象アプリでは何も示さない', async () => {
+  it('値を隠す名前を示し、隠さない設定ならそのことを示す', async () => {
     const user = userEvent.setup()
-    const show = async (masked?: string[]) => {
-      recordingStatus = () => json(200, { enabled: false, ...(masked ? { masked } : {}) })
+    const show = async (masked: string[]) => {
+      recordingStatus = () => json(200, { enabled: false, masked })
       const { unmount } = render(<App />)
       await openRecording(user)
       await inRec().findByText('記録していません')
@@ -197,7 +198,6 @@ describe('記録のタブ: 開始と停止', () => {
     }
     expect(await show(['password', 'token'])).toContain('名前に password、token を含むもの)は隠して、***(a1b2c3) のように示します')
     expect(await show([])).toContain('隠さずに残します')
-    expect(await show()).not.toContain('隠')
   })
 
   it('記録中は「記録を止める」で停止し、一覧を取り直す', async () => {
@@ -560,7 +560,7 @@ describe('記録のタブ: 最初の呼出しとスタブの印', () => {
   // stubbed が true のときは、結果を差し替えている。proceed は、スタブは動いたが元の処理の結果をそのまま返した。
   const rec = (id: number, status: number, a?: string, stubbed = false, proceed = false): RecordSummary => ({
     ...summary(id, 'POST /api/orders', status),
-    ...(a === undefined ? {} : { firstCall: first(a) }),
+    ...(a === undefined ? {} : { firstCall: first(a), inputs: { values: [`0:"${a}"`], changing: [] } }),
     ...(stubbed ? { stubbed: true, replaced: !proceed } : {}),
   })
   const label = (a: string) => `OrderService#place("${a}", "C001", 1)`
@@ -587,13 +587,7 @@ describe('記録のタブ: 最初の呼出しとスタブの印', () => {
     expect(inRec().queryByText(/スタブが動いた/)).not.toBeInTheDocument()
   })
 
-  it('replaced のない古い応答では、stubbed を差し替えとみなして印を付ける', async () => {
-    records = [{ ...rec(3, 500, 'A-001'), stubbed: true }, rec(2, 201, 'A-001')]
-    await openList()
-    expect(await within(await waitFor(() => itemOf(3))).findByText('スタブで差し替え')).toHaveClass('badge', 'warn')
-  })
-
-  it('firstCall も stubbed もない古い応答では、何も出さず、今までどおり選ぶ', async () => {
+  it('firstCall も stubbed もない記録では、何も出さず、最も新しい成功と失敗を選ぶ', async () => {
     await openList()
     expect(inRec().queryByText(/#place|Service#/)).not.toBeInTheDocument()
     expect(inRec().queryByText('スタブで差し替え')).not.toBeInTheDocument()
@@ -648,7 +642,7 @@ describe('記録のタブ: 比較の結果', () => {
     ['CALL', '呼び出したメソッドが違う', { outcome: 'RETURNED', result: 'x' }, 'x'],
   ])('kind %s を日本語の言葉で示す', async (kind, label, side, shown) => {
     comparison = () =>
-      json(200, { ...COMPARISON, differences: [{ kind, base: { index: 1, className: REPO, method: FIND }, target: { index: 1, className: REPO, method: FIND, ...side } }] })
+      json(200, { ...COMPARISON, differences: [{ kind, base: { index: 1, className: REPO, method: FIND, arguments: [] }, target: { index: 1, className: REPO, method: FIND, arguments: [], ...side } }] })
     await openComparison()
     const cand = inRec().getByRole('region', { name: 'スタブの候補' })
     expect(cand).toHaveTextContent(label)
@@ -742,7 +736,7 @@ describe('記録のタブ: 比較の結果', () => {
       json(200, {
         ...COMPARISON,
         differences: [
-          { kind: 'VALUE', base: { index: 0, className: SVC, method: REGISTER, result: '1' }, target: { index: 0, className: SVC, method: REGISTER, result: '2' } },
+          { kind: 'VALUE', base: { index: 0, className: SVC, method: REGISTER, arguments: [], result: '1' }, target: { index: 0, className: SVC, method: REGISTER, arguments: [], result: '2' } },
           diffPresence,
         ],
         suggested: 1,
@@ -799,9 +793,9 @@ describe('記録のタブ: スタブへの橋渡し', () => {
         ...COMPARISON,
         differences: [
           { kind: 'CALL',
-            base: { index: 0, className: SVC, method: REGISTER },
-            target: { index: 0, className: REPO, method: FIND } },
-          { kind: 'CALL', base: { index: 3, className: SVC, method: REGISTER } },
+            base: { index: 0, className: SVC, method: REGISTER, arguments: [] },
+            target: { index: 0, className: REPO, method: FIND, arguments: [] } },
+          { kind: 'CALL', base: { index: 3, className: SVC, method: REGISTER, arguments: [] } },
         ],
         suggested: 0,
       })
@@ -856,11 +850,11 @@ describe('記録のタブ: 1件の内容', () => {
     expect(screen.getByLabelText('クラス')).toHaveValue(REPO)
   })
 
-  it('スタブは動いたが差し替えていない呼出しは、目立たない印「スタブから元の処理」にする。replaced のない古い応答は差し替えとみなす', async () => {
+  it('スタブは動いたが差し替えていない呼出しは、目立たない印「スタブから元の処理」にする', async () => {
     const [c0, c1] = detail13.calls
     details[13] = {
       ...detail13,
-      calls: [{ ...c0, stubbed: true, replaced: false }, { ...c1, replaced: undefined }, { ...c1, index: 2 }],
+      calls: [{ ...c0, stubbed: true, replaced: false }, c1],
     }
     const user = await openList()
     await user.click(inRec().getByRole('button', { name: /^内容: #13 / }))
@@ -870,7 +864,6 @@ describe('記録のタブ: 1件の内容', () => {
     expect(rows[0]).not.toHaveTextContent('スタブで差し替え')
     expect(within(rows[1]!).getByText('スタブで差し替え')).toHaveClass('badge', 'warn')
     expect(rows[1]).not.toHaveTextContent('スタブから元の処理')
-    expect(within(rows[2]!).getByText('スタブで差し替え')).toHaveClass('badge', 'warn')
   })
 
   it('リクエスト全体が例外で終わっていれば、その例外を示す', async () => {
@@ -897,7 +890,7 @@ describe('記録のタブ: 1件の内容', () => {
   })
 })
 
-describe('記録のタブ: 古い対象アプリと失敗', () => {
+describe('記録のタブ: 版の不一致と失敗', () => {
   it.each([
     ['code のない 404', () => json(404, { error: 'Not Found' })],
     ['JSON でない 404', () => new Response('<html>404</html>', { status: 404 })],
@@ -908,18 +901,19 @@ describe('記録のタブ: 古い対象アプリと失敗', () => {
     await user.click(screen.getByRole('tab', { name: '記録' }))
     expect(await inRec().findByText('対象アプリに sidedoor の API が見つかりません(HTTP 404)')).toBeInTheDocument()
     expect(inRec().getByText(/コンテキストパスを含む/)).toBeInTheDocument()
-    expect(inRec().queryByText(/core を新しく/)).not.toBeInTheDocument()
+    expect(inRec().queryByText(/版が合っていません/)).not.toBeInTheDocument()
     recordingStatus = null
     await user.click(inRec().getByRole('button', { name: '取り直す' }))
     expect(await inRec().findByText('記録していません')).toBeInTheDocument()
   })
 
-  it('記録の API だけがなければ、対象アプリの core を新しくする必要があると示し、ほかのタブは使える', async () => {
+  it('記録の API だけがなければ、core と Web コンソールの版が合っていないと示し、ほかのタブは使える', async () => {
     recordingStatus = () => json(404, { code: 'PATH_NOT_FOUND', message: 'no such path' })
     const user = userEvent.setup()
     render(<App />)
     await user.click(screen.getByRole('tab', { name: '記録' }))
-    expect(await inRec().findByText(/core を新しく/)).toBeInTheDocument()
+    expect(await inRec().findByText('対象アプリの core と Web コンソールの版が合っていません')).toBeInTheDocument()
+    expect(inRec().getByText('対象アプリの core を、この Web コンソールと同じ版にしてください。')).toBeInTheDocument()
     expect(inRec().queryByRole('button', { name: '記録を始める' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: 'スタブ' }))
     expect(screen.getByRole('button', { name: '登録' })).toBeInTheDocument()
@@ -932,7 +926,7 @@ describe('記録のタブ: 古い対象アプリと失敗', () => {
     render(<App />)
     await user.click(screen.getByRole('tab', { name: '記録' }))
     expect(await inRec().findByText(/BACKEND_UNAVAILABLE/)).toBeInTheDocument()
-    expect(inRec().queryByText(/core を新しく/)).not.toBeInTheDocument()
+    expect(inRec().queryByText(/版が合っていません/)).not.toBeInTheDocument()
   })
 })
 
@@ -1007,7 +1001,7 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
     await waitFor(() => expect(screen.getByLabelText('メソッド')).toHaveValue(FIND))
     await waitFor(() => expect(stubEditorText()).toBe(SCRIPT_OK.script))
     expect(screen.getByRole('tab', { name: 'スタブ' })).toHaveFocus()
-    expect(msgOf()).toHaveTextContent('確かめたスクリプトを入れました。「登録」を押すと効きます')
+    expect(msgOf()).toHaveTextContent('確かめたスクリプトを入れました。引数によらず、いつもこの結果を返すので、ほかの処理でも、元の処理を行わなくなります。「登録」を押すと効きます')
     await settle()
     expect(server.count('PUT /stub')).toBe(0)
   })
@@ -1034,8 +1028,8 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
     expect(msgOf()).toHaveTextContent('更新だけを取り消すスクリプトを入れました。')
   })
 
-  it('outsideCalls の候補では目立たせない。CALL と知らない種類、基準のない違いには出さない', async () => {
-    const side = { index: 0, className: SVC, method: REGISTER }
+  it('outsideCalls の候補では目立たせない。CALL と、基準のない違いには出さない', async () => {
+    const side = { index: 0, className: SVC, method: REGISTER, arguments: [] }
     comparison = () =>
       json(200, {
         ...COMPARISON,
@@ -1043,7 +1037,6 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
         differences: [
           diffPresence,
           { kind: 'CALL', base: side, target: side },
-          { kind: 'FUTURE', base: side, target: side },
           { kind: 'VALUE', target: side },
         ],
         suggested: 0,
@@ -1051,9 +1044,9 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
     await openComparison()
     expect(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) })).not.toHaveClass('primary')
     const items = within(inRec().getByRole('list', { name: '違いの一覧' })).getAllByRole('listitem')
-    expect(items).toHaveLength(4)
+    expect(items).toHaveLength(3)
     expect(within(items[0]!).getByRole('button', { name: new RegExp(`^${FROM_BASE}`) })).toBeInTheDocument()
-    for (const i of [1, 2, 3]) expect(within(items[i]!).queryByRole('button', { name: new RegExp(FROM_BASE) })).not.toBeInTheDocument()
+    for (const i of [1, 2]) expect(within(items[i]!).queryByRole('button', { name: new RegExp(FROM_BASE) })).not.toBeInTheDocument()
   })
 
   it('記録の内容では、各呼出しに出し、開いている記録の id と呼出しの index を送る', async () => {
@@ -1116,11 +1109,11 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
     expect(inRec().queryByText(/InputStream/)).not.toBeInTheDocument()
   })
 
-  it('古い対象アプリ(PATH_NOT_FOUND)では、core を新しくする必要があると示す', async () => {
+  it('PATH_NOT_FOUND では、core と Web コンソールの版が合っていないと示す', async () => {
     recordScript = () => json(404, { code: 'PATH_NOT_FOUND', message: 'no such path' })
     const user = await openComparison()
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
-    expect(await candidate().findByText(/core を新しく/)).toBeInTheDocument()
+    expect(await candidate().findByText('対象アプリの core と Web コンソールの版が合っていません')).toBeInTheDocument()
     expect(candidate().queryByText(/PATH_NOT_FOUND/)).not.toBeInTheDocument()
   })
 })
@@ -1647,9 +1640,12 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   describe('引数の違うリクエストと比べたとき', () => {
     const WIDE_TEXT = '引数の違うリクエストと比べたので、値の違う引数を条件から外しています。残りの引数が同じなら、ほかの処理にもこの結果を返します。'
-    const first = (name: string) => ({ className: SVC, method: REGISTER, arguments: [`"${name}"`] })
+    const first = (name: string) => ({
+      firstCall: { className: SVC, method: REGISTER, arguments: [`"${name}"`] },
+      inputs: { values: [`0:"${name}"`], changing: [] as string[] },
+    })
     const different = (baseName: string, targetArg: string) => {
-      records = [{ ...RECORDS[0]!, firstCall: first('bob') }, { ...RECORDS[1]!, firstCall: first(baseName) }]
+      records = [{ ...RECORDS[0]!, ...first('bob') }, { ...RECORDS[1]!, ...first(baseName) }]
       comparison = () => json(200, { ...COMPARISON, differences: [{ ...diffPresence, base: { ...diffPresence.base, arguments: ['"alice"'] }, target: { ...diffPresence.target, arguments: [targetArg] } }] })
     }
 
@@ -1714,7 +1710,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
   })
 
   it('形が1つだけなら、ラジオボタンの組を出さない', async () => {
-    recordScript = () => json(200, { ...SCRIPT_OK, conditional: false })
+    recordScript = () => json(200, SCRIPT_OK)
     const user = await openComparison()
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
     await waitFor(() => expect(stubEditorText()).toBe(SCRIPT_OK.script))
@@ -1810,7 +1806,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
   })
 
   it('registered が true で形が1つ(いつも返す)でも、置き換わると示す', async () => {
-    recordScript = () => json(200, { ...SCRIPT_OK, conditional: false, registered: true })
+    recordScript = () => json(200, { ...SCRIPT_OK, registered: true })
     const user = await openComparison()
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
     await waitFor(() => expect(msgOf()).toHaveTextContent(`${ALWAYS_TEXT}${REPLACE_TEXT}`))
@@ -1837,7 +1833,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
   })
 
   it('引数のあるメソッドで条件のない形なら、「いつも返す」と示し、ラジオボタンは出さない', async () => {
-    recordScript = () => json(200, { ...SCRIPT_OK, conditional: false })
+    recordScript = () => json(200, SCRIPT_OK)
     const user = await openComparison()
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
     await waitFor(() => expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${ALWAYS_TEXT}「登録」を押すと効きます。`))
@@ -1846,23 +1842,14 @@ describe('記録のタブ: スクリプトの形の選択', () => {
     expect(msgOf()).not.toHaveTextContent(REPLACE_TEXT)
   })
 
-  it('引数のないメソッドと、conditional のない古い応答では、形の説明を加えない', async () => {
-    recordScript = () => json(200, { ...SCRIPT_OK, method: 'findAll()', conditional: false })
+  it('引数のないメソッドでは、形の説明を加えない', async () => {
+    recordScript = () => json(200, { ...SCRIPT_OK, method: 'findAll()' })
     const user = await openComparison()
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
     await waitFor(() => expect(msgOf()).toHaveTextContent('確かめたスクリプトを入れました。「登録」を押すと効きます。'))
     expect(msgOf()).not.toHaveTextContent('引数')
     expect(msgOf().querySelector('.notice')).toHaveClass('ok')
     expect(group()).toBeNull()
-  })
-
-  it('registered のない古い応答では、今までどおり(何も加えず、色も変えない)', async () => {
-    recordScript = () => json(200, SCRIPT_OK)
-    const user = await openComparison()
-    await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
-    await waitFor(() => expect(msgOf()).toHaveTextContent('確かめたスクリプトを入れました。「登録」を押すと効きます。'))
-    expect(msgOf()).not.toHaveTextContent('置き換わります')
-    expect(msgOf().querySelector('.notice')).toHaveClass('ok')
   })
 
   it('対象が替わると、ラジオボタンは消える', async () => {

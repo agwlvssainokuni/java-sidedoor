@@ -122,12 +122,12 @@ function query(params: Record<string, string | undefined>): string {
 
 export async function fetchBeans(className?: string, signal?: AbortSignal) {
   const r = await request<{ beans: BeanInfo[] }>('/beans' + query({ className }), { signal })
-  return r.ok ? { ok: true as const, data: r.data.beans ?? [] } : r
+  return r.ok ? { ok: true as const, data: r.data.beans } : r
 }
 
 export async function fetchMethods(className: string, signal?: AbortSignal) {
   const r = await request<{ methods: MethodInfo[] }>('/methods' + query({ className }), { signal })
-  return r.ok ? { ok: true as const, data: r.data.methods ?? [] } : r
+  return r.ok ? { ok: true as const, data: r.data.methods } : r
 }
 
 export function invoke(
@@ -139,35 +139,28 @@ export function invoke(
 
 export async function fetchStubs(signal?: AbortSignal) {
   const r = await request<{ stubs: StubInfo[] }>('/stubs', { signal })
-  return r.ok ? { ok: true as const, data: r.data.stubs ?? [] } : r
+  return r.ok ? { ok: true as const, data: r.data.stubs } : r
 }
 
 /** 登録済みのスタブをまとめた ZIP。 */
-export function fetchStubArchive(signal?: AbortSignal) {
-  return request<Blob>('/stub-archive', { signal }, 'application/zip')
+export function fetchStubArchive() {
+  return request<Blob>('/stub-archive', {}, 'application/zip')
 }
 
 export function fetchStub(className: string, method: string, signal?: AbortSignal) {
   return request<StubInfo>('/stub' + query({ className, method }), { signal })
 }
 
-export function putStub(className: string, method: string, script: string, signal?: AbortSignal) {
-  return request<StubInfo>('/stub' + query({ className, method }), {
-    method: 'PUT',
-    body: { script },
-    signal,
-  })
+export function putStub(className: string, method: string, script: string) {
+  return request<StubInfo>('/stub' + query({ className, method }), { method: 'PUT', body: { script } })
 }
 
-export function deleteStub(className: string, method: string, signal?: AbortSignal) {
-  return request<{ removed: number }>('/stub' + query({ className, method }), {
-    method: 'DELETE',
-    signal,
-  })
+export function deleteStub(className: string, method: string) {
+  return request<{ removed: number }>('/stub' + query({ className, method }), { method: 'DELETE' })
 }
 
-export function deleteAllStubs(signal?: AbortSignal) {
-  return request<{ removed: number }>('/stubs', { method: 'DELETE', signal })
+export function deleteAllStubs() {
+  return request<{ removed: number }>('/stubs', { method: 'DELETE' })
 }
 
 // ---- 呼出しの記録 ----
@@ -176,17 +169,17 @@ export function fetchRecording(signal?: AbortSignal) {
   return request<RecordingState>('/recording', { signal })
 }
 
-export function putRecording(enabled: boolean, signal?: AbortSignal) {
-  return request<RecordingState>('/recording', { method: 'PUT', body: { enabled }, signal })
+export function putRecording(enabled: boolean) {
+  return request<RecordingState>('/recording', { method: 'PUT', body: { enabled } })
 }
 
 export async function fetchRecords(signal?: AbortSignal) {
   const r = await request<{ records: RecordSummary[] }>('/records', { signal })
-  return r.ok ? { ok: true as const, data: r.data.records ?? [] } : r
+  return r.ok ? { ok: true as const, data: r.data.records } : r
 }
 
-export function deleteRecords(signal?: AbortSignal) {
-  return request<{ removed: number }>('/records', { method: 'DELETE', signal })
+export function deleteRecords() {
+  return request<{ removed: number }>('/records', { method: 'DELETE' })
 }
 
 export function fetchRecord(id: number, signal?: AbortSignal) {

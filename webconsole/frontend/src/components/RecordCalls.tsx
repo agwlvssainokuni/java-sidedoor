@@ -15,25 +15,21 @@
  */
 
 import type { CSSProperties } from 'react'
-import { isReplaced, shortName, startedTransaction } from '../recording'
-import { toShortMethod } from '../targets'
-import type { DifferenceSide, RecordCall, RecordDetail } from '../types'
+import { isReplaced, startedTransaction } from '../recording'
+import { shortName, toShortMethod } from '../targets'
+import type { RecordCall, RecordDetail } from '../types'
 import { Button } from './Button'
 import { ClassName } from './ClassName'
 import { ExceptionMessage } from './ExceptionMessage'
 import { ScriptButton } from './ScriptButton'
 import type { ScriptOps } from './ScriptButton'
 
-/** 呼出し1件の値(引数と、結果か例外)。比較の片側にも使う。部分的な項目も受け付ける。 */
-export function CallValues({ call }: { call: Partial<RecordCall> }) {
+/** 呼出し1件の値(引数と、結果か例外)。比較の片側にも使う。 */
+export function CallValues({ call }: { call: RecordCall }) {
   return (
     <dl className="values">
-      {call.arguments && (
-        <>
-          <dt>引数</dt>
-          <dd className="mono">{call.arguments.length === 0 ? 'なし' : call.arguments.join(', ')}</dd>
-        </>
-      )}
+      <dt>引数</dt>
+      <dd className="mono">{call.arguments.length === 0 ? 'なし' : call.arguments.join(', ')}</dd>
       {call.outcome === 'THREW' && (
         <>
           <dt>例外</dt>
@@ -54,13 +50,13 @@ export function CallValues({ call }: { call: Partial<RecordCall> }) {
 }
 
 /** 比較の片側。呼出しがなければ、その旨を示す。 */
-export function SideView({ title, side }: { title: string; side?: DifferenceSide }) {
+export function SideView({ title, side }: { title: string; side?: RecordCall }) {
   return (
     <div className="side-view">
       <div className="side-title">{title}</div>
       {side ? (
         <>
-          {side.method && <div className="mono wrap">{shortName(side.className, side.method)}</div>}
+          <div className="mono wrap">{shortName(side.className, side.method)}</div>
           <CallValues call={side} />
         </>
       ) : (

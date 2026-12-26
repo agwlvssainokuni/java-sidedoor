@@ -15,7 +15,7 @@
  */
 
 import type { Failure, InvokeResponse } from '../types'
-import { simpleClassName, toShortMethod } from '../targets'
+import { shortName } from '../targets'
 import { ExceptionView } from './ExceptionView'
 import { FailureView } from './FailureView'
 
@@ -40,7 +40,7 @@ export function ResultView({ result }: { result: ResultState }) {
 }
 
 function Done({ response }: { response: InvokeResponse }) {
-  const target = `${simpleClassName(response.className)}#${toShortMethod(response.method)}`
+  const target = shortName(response.className, response.method)
   if (response.outcome === 'RETURNED') {
     return (
       <>
