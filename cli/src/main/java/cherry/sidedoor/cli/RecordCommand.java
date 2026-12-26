@@ -20,13 +20,16 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
 
+import picocli.CommandLine;
 import picocli.CommandLine.Command;
+import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.ParameterException;
 import picocli.CommandLine.Parameters;
@@ -35,7 +38,7 @@ import tools.jackson.databind.JsonNode;
 @Command(name = "record", description = "リクエストの記録と比較を行う",
         subcommands = { RecordCommand.Start.class, RecordCommand.Stop.class, RecordCommand.Status.class,
                 RecordCommand.ListRecords.class, RecordCommand.Show.class, RecordCommand.Compare.class,
-                RecordCommand.Clear.class })
+                RecordStubCommand.class, RecordCommand.Clear.class })
 final class RecordCommand {
 
     private static final Pattern ID = Pattern.compile("#?(\\d{1,18})");
@@ -44,15 +47,51 @@ final class RecordCommand {
     private static final long NUMBERS = 100_000;
 
     /** 人に見せる番号。対象アプリのメッセージや Web コンソールに出るものと同じ。 */
-    private static String number(JsonNode id) {
+    static String number(JsonNode id) {
         return "#" + id.asLong() % NUMBERS;
+    }
+
+    /** 記録の指定。{@code id} も番号も、そのまま API に渡せる。 */
+    private static String id(CommandLine command, String text) {
+        Matcher matcher = ID.matcher(text);
+        if (!matcher.matches()) {
+            throw new ParameterException(command, "記録は、番号(12)か id で指定してください: " + text);
+        }
+        return matcher.group(1);
+    }
+
+    /** 比べる2つの記録。省いた側は、対象アプリが選ぶ。 */
+    static final class Pair {
+        @Option(names = "--base", paramLabel = "ID", description = "基準にする記録(成功した1回目)の番号か id")
+        @Nullable String base;
+
+        @Option(names = "--target", paramLabel = "ID", description = "比べる記録(失敗した2回目)の番号か id")
+        @Nullable String target;
+
+        Map<String, String> query(CommandLine command) {
+            Map<String, String> query = new LinkedHashMap<>();
+            if (base != null) {
+                query.put("base", id(command, base));
+            }
+            if (target != null) {
+                query.put("target", id(command, target));
+            }
+            return query;
+        }
+    }
+
+    /** 比べた違いの見出し。番号は1から始まる。 */
+    private static String title(JsonNode differences, int index) {
+        JsonNode difference = differences.path(index);
+        return "[" + (index + 1) + "] " + difference.path("kind").asString() + " "
+                + target(difference.path(difference.has("target") ? "target" : "base"));
     }
 
     private static String join(JsonNode array, String separator) {
         return array.valueStream().map(JsonNode::asString).collect(Collectors.joining(separator));
     }
 
-    private static String target(JsonNode call) {
+    static String target(JsonNode call) {
         return call.path("className").asString() + "#" + call.path("method").asString();
     }
 
@@ -164,30 +203,17 @@ final class RecordCommand {
         }
     }
 
-    /** 記録を指定するコマンド。 */
-    abstract static class Referring extends SingleCommand {
-
-        /** {@code id} も番号も、そのまま API に渡せる。 */
-        String id(String text) {
-            var matcher = ID.matcher(text);
-            if (!matcher.matches()) {
-                throw new ParameterException(spec.commandLine(), "記録は、番号(12)か id で指定してください: " + text);
-            }
-            return matcher.group(1);
-        }
+    @Command(name = "show", description = "1つの記録の、呼出しの一覧を表示する")
+    static final class Show extends SingleCommand {
+        /** 必須なので、picocli が実行前に必ず入れる。 */
+        @SuppressWarnings("NullAway.Init")
+        @Parameters(paramLabel = "ID", description = "record list に出る番号(12)か、記録の id")
+        String id;
 
         @Override
         String httpMethod() {
             return "GET";
         }
-    }
-
-    @Command(name = "show", description = "1つの記録の、呼出しの一覧を表示する")
-    static final class Show extends Referring {
-        /** 必須なので、picocli が実行前に必ず入れる。 */
-        @SuppressWarnings("NullAway.Init")
-        @Parameters(paramLabel = "ID", description = "record list に出る番号(12)か、記録の id")
-        String id;
 
         @Override
         String path() {
@@ -196,7 +222,7 @@ final class RecordCommand {
 
         @Override
         Map<String, String> query() {
-            return Map.of("id", id(id));
+            return Map.of("id", RecordCommand.id(spec.commandLine(), id));
         }
 
         @Override
@@ -231,12 +257,14 @@ final class RecordCommand {
     }
 
     @Command(name = "compare", description = "2つの記録を比べる。省いた側は、対象アプリが選ぶ")
-    static final class Compare extends Referring {
-        @Option(names = "--base", paramLabel = "ID", description = "基準にする記録(成功した1回目)の番号か id")
-        @Nullable String base;
+    static final class Compare extends SingleCommand {
+        @Mixin
+        final Pair pair = new Pair();
 
-        @Option(names = "--target", paramLabel = "ID", description = "比べる記録(失敗した2回目)の番号か id")
-        @Nullable String target;
+        @Override
+        String httpMethod() {
+            return "GET";
+        }
 
         @Override
         String path() {
@@ -245,14 +273,7 @@ final class RecordCommand {
 
         @Override
         Map<String, String> query() {
-            Map<String, String> query = new LinkedHashMap<>();
-            if (base != null) {
-                query.put("base", id(base));
-            }
-            if (target != null) {
-                query.put("target", id(target));
-            }
-            return query;
+            return pair.query(spec.commandLine());
         }
 
         /** 端末では最後の行が見えるので、要点を最後に出す。 */
@@ -261,8 +282,9 @@ final class RecordCommand {
             List<String> lines = new ArrayList<>();
             lines.add("base=" + number(body.path("base")) + " target=" + number(body.path("target")));
             JsonNode differences = body.path("differences");
-            for (JsonNode difference : differences) {
-                addDifference(lines, difference);
+            for (int i = 0; i < differences.size(); i++) {
+                lines.add(title(differences, i));
+                addDetails(lines, differences.path(i));
             }
             lines.add("differences=" + differences.size());
             if (body.path("argumentsDiffer").asBoolean()) {
@@ -275,18 +297,12 @@ final class RecordCommand {
             }
             rollbackPoints.forEach(point -> lines.add("rollback: " + target(point)));
             if (body.has("suggested")) {
-                lines.add("candidate: " + title(differences.path(body.path("suggested").asInt())));
+                lines.add("candidate: " + title(differences, body.path("suggested").asInt()));
             }
             return lines;
         }
 
-        private static String title(JsonNode difference) {
-            return difference.path("kind").asString() + " "
-                    + target(difference.path(difference.has("target") ? "target" : "base"));
-        }
-
-        private static void addDifference(List<String> lines, JsonNode difference) {
-            lines.add(title(difference));
+        private static void addDetails(List<String> lines, JsonNode difference) {
             for (String side : List.of("base", "target")) {
                 lines.add(Render.indent(side + ": " + side(difference, side), "  "));
             }

@@ -218,23 +218,23 @@ class RecordCommandTest {
             assertThat(r.code()).isZero();
             assertThat(r.out()).isEqualTo("""
                     base=#1 target=#3
-                    VALUE a.b.StockRepository#findByProductCode(java.lang.String)
+                    [1] VALUE a.b.StockRepository#findByProductCode(java.lang.String)
                       base: ("P002") -> Optional[Stock{quantity=99}]
                       target: ("P002") -> Optional[Stock{quantity=98}]
                       place: quantity: 99 -> 98
                       place: 戻り値: x -> (なし)
                       place: ほか 3 か所
-                    EXCEPTION a.b.PaymentGateway#charge(java.lang.String,java.math.BigDecimal)
+                    [2] EXCEPTION a.b.PaymentGateway#charge(java.lang.String,java.math.BigDecimal)
                       base: ("A-1", 800.00) -> PaymentReceipt{paymentNo="PAY-A-1"}
                       target: ("A-1", 800.00) -> threw a.b.DuplicatePaymentException: 決済を受け付け済みです
-                    CALL a.b.A#x()
+                    [3] CALL a.b.A#x()
                       base: a.b.A#x() -> (戻り値なし)
                       target: (なし)
                     differences=3
                     warning: 引数の値が違うリクエストどうしです
                     warning: 記録した呼出しの外で失敗した可能性があります。rollback のメソッドに、更新を取り消すスタブを試してください
                     rollback: a.b.OrderService#place(java.lang.String,int)
-                    candidate: EXCEPTION a.b.PaymentGateway#charge(java.lang.String,java.math.BigDecimal)
+                    candidate: [2] EXCEPTION a.b.PaymentGateway#charge(java.lang.String,java.math.BigDecimal)
                     """);
             assertThat(s.requests.get(0).uri()).isEqualTo("/sidedoor/v1/comparison");
         }
