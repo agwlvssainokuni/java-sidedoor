@@ -126,6 +126,23 @@ class ValueDifferencesTest {
         }
     }
 
+    /** 違いが見つからないことと、分からないことを区別する。 */
+    @Test
+    void 比べられない部分の場所と理由を示す() {
+        ValueSnapshot known = ValueSnapshot.of(new Address("東京"));
+        assertThat(ValueDifferences.unknown(known, known)).isNull();
+        assertThat(ValueDifferences.unknown(null, null)).isNull();
+        ValueSnapshot stream = ValueSnapshot.of(Stream.of(1));
+        assertThat(ValueDifferences.unknown(stream, stream)).isEqualTo("Head");
+        assertThat(ValueDifferences.unknown(known, stream)).isEqualTo("Head");
+        assertThat(ValueDifferences.unknown(
+                ValueSnapshot.of(map("a", List.of(Optional.of(new Line("i", Stream.of(1)))))), known))
+                .isEqualTo("[\"a\"][].stock: Head");
+        // 隠した値は、同じ値かどうかが分かる。循環した参照は、つながり方が分かる。
+        assertThat(ValueDifferences.unknown(new Omitted(Omitted.SECRET, "***(a1b2c3)"), new Omitted(Omitted.CIRCULAR)))
+                .isNull();
+    }
+
     /** 隠した値は、null や空ではなく、同じ値なら印も同じになる。 */
     @Test
     void 隠した値は印で比べる() {

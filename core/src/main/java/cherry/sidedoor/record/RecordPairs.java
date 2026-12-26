@@ -17,10 +17,14 @@
 package cherry.sidedoor.record;
 
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
+
+import cherry.sidedoor.record.RequestInputs.Distance;
 
 /**
  * 比べる2つの記録の選び方。同じリクエストの、成功したものを基準に、失敗したものを比較先にする。
@@ -32,6 +36,9 @@ public final class RecordPairs {
 
     /** 新しい順。 */
     private final List<RequestRecord> records;
+
+    /** 記録ごとの、引数の値の目印。すべての組を比べるので、作り直さないようにする。 */
+    private final Map<Long, RequestInputs> inputs = new HashMap<>();
 
     /** 比べる組。 */
     public record Pair(RequestRecord base, RequestRecord target) {
@@ -59,14 +66,22 @@ public final class RecordPairs {
      */
     public @Nullable RequestRecord baseFor(RequestRecord target) {
         return sameRequests(target).filter(each -> !each.isFailed() && each.id() < target.id())
-                .min(Comparator.comparing((RequestRecord each) -> target.inputs().distanceFrom(each.inputs()))
+                .min(Comparator.comparing((RequestRecord each) -> distance(target, each))
                         .thenComparing(RequestRecord::isReplaced)).orElse(null);
     }
 
     /** 基準に合う比較先。失敗のうち、引数の値の近いもの、新しいものの順に優先する。基準より古くてもよい。なければ null。 */
     public @Nullable RequestRecord targetFor(RequestRecord base) {
         return sameRequests(base).filter(RequestRecord::isFailed)
-                .min(Comparator.comparing(each -> each.inputs().distanceFrom(base.inputs()))).orElse(null);
+                .min(Comparator.comparing(each -> distance(each, base))).orElse(null);
+    }
+
+    private Distance distance(RequestRecord target, RequestRecord base) {
+        return inputs(target).distanceFrom(inputs(base));
+    }
+
+    private RequestInputs inputs(RequestRecord record) {
+        return inputs.computeIfAbsent(record.id(), _ -> record.inputs());
     }
 
     private Stream<RequestRecord> sameRequests(RequestRecord record) {

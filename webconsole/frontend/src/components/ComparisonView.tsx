@@ -142,6 +142,29 @@ function DiffTitle({ diff }: { diff: Difference }) {
   )
 }
 
+/** 違いがあっても、比較の結果に出ないところ。候補がなければ、原因がここにあるかもしれないので、注意の色にする。 */
+function BlindSpots({ uncompared = [], truncated, warn }: Pick<Comparison, 'uncompared' | 'truncated'> & { warn: boolean }) {
+  if (uncompared.length === 0 && !truncated) return null
+  return (
+    <section className={warn ? 'notice warn' : undefined} aria-label="比べられなかったところ">
+      <h3>比べられなかったところ</h3>
+      {truncated && <p>呼出しが多すぎて、途中から記録していません。その先に違いがあっても、ここには出ません。</p>}
+      {uncompared.length > 0 && (
+        <>
+          <p>次の呼出しは、戻り値の中身を読み取れない部分があり、同じだったとは言えません。</p>
+          <ul className="plain">
+            {uncompared.map((u) => (
+              <li key={u.index}>
+                <span className="mono wrap">{shortName(u.className, u.method)}</span> <span className="muted wrap">{u.reason}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  )
+}
+
 /** 比較の結果。候補を最初に示す。記録した呼出しの外で失敗したときは、候補より先に、取消しのスタブを示す。 */
 export function ComparisonView({ comparison, script, onPrepare, onPrepareRollback }: Props) {
   const { differences, suggested, outsideCalls, rollbackPoints } = comparison
@@ -197,6 +220,8 @@ export function ComparisonView({ comparison, script, onPrepare, onPrepareRollbac
           </p>
         </section>
       )}
+
+      <BlindSpots uncompared={comparison.uncompared} truncated={comparison.truncated} warn={!candidate} />
 
       {rollbackPoints.length > 0 && (
         <section className="rollback" aria-label="更新を取り消す場所">

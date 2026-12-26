@@ -215,7 +215,19 @@ export interface Comparison {
   /** 引数の値の違うリクエストどうしの比較。違うときだけ付く。 */
   argumentsDiffer?: boolean
   outsideCalls?: boolean
+  /** 違いは見つからなかったが、中身を比べられない部分のある呼出し。なければ省かれる。 */
+  uncompared?: UncomparedCall[]
+  /** どちらかの記録が、呼出しが多すぎて途中で終わっている。 */
+  truncated?: boolean
   rollbackPoints: RollbackPoint[]
+}
+
+/** 結果の中身を比べられなかった呼出し。reason は、比べられない部分の場所と理由。 */
+export interface UncomparedCall {
+  index: number
+  className: string
+  method: string
+  reason: string
 }
 
 /** 記録とその中の呼出し(index)。 */

@@ -35,16 +35,21 @@ final class StubNames {
     private static final int MAX_LENGTH = 40;
 
     /** スタブの名前に使えない文字。 */
-    private static final Pattern FORBIDDEN = Pattern.compile("[\\p{Cntrl}\\u0085\\u2028\\u2029\\\\/:*?\"<>|]");
+    private static final Pattern FORBIDDEN = Pattern.compile("[\\p{Cntrl}\\u0085\\u2028\\u2029\\uFFFD\\\\/:*?\"<>|]");
 
     private static final Pattern EDGE = Pattern.compile("^[\\s\\u3000]+|[\\s\\u3000.]+$");
 
     private StubNames() {
     }
 
-    /** @param values 条件に使う値。空でない */
-    static String of(List<ValueSnapshot> values) {
-        String full = values.stream().map(StubNames::text).collect(Collectors.joining(","));
+    /**
+     * 名前を作る。1つのスクリプトは、リクエストの中の引数の組をすべて持つので、名前にもすべてを使う。
+     *
+     * @param sets 条件に使う値の組。呼び出した順に並べる。どれも空でない
+     */
+    static String of(List<List<ValueSnapshot>> sets) {
+        String full = sets.stream().map(values -> values.stream().map(StubNames::text).collect(Collectors.joining(",")))
+                .collect(Collectors.joining(";"));
         String cut = full.codePointCount(0, full.length()) <= MAX_LENGTH ? full
                 : full.substring(0, full.offsetByCodePoints(0, MAX_LENGTH));
         String name = EDGE.matcher(FORBIDDEN.matcher(cut).replaceAll("_")).replaceAll("");

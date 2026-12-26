@@ -17,6 +17,7 @@
 package cherry.sidedoor.generate;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.Parameter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -25,6 +26,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.stream.Collectors;
@@ -40,6 +42,7 @@ import cherry.sidedoor.generate.ResultScripts.Code;
 import cherry.sidedoor.generate.ResultScripts.Outcome;
 import cherry.sidedoor.generate.StubScript.Form;
 import cherry.sidedoor.record.CallRecord;
+import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.resolve.ClassResolver;
 import cherry.sidedoor.resolve.MethodNotation;
@@ -106,6 +109,8 @@ public class StubScriptGenerator {
             if (counterpart != null && counterpart.record().differsInArguments(record)
                     && !counterpart.call().arguments().equals(call.arguments())) {
                 warnings.add("引数の違うリクエストと比べたので、値の違う引数を条件から外しています。残りの引数が同じなら、ほかの処理にもこの結果を返します");
+            } else {
+                warnings.addAll(made.warnings());
             }
             forms.add(proposed(Kind.CONDITIONAL, made.name(), new Form(made.script(), made.notes()), warnings, registered));
         }
@@ -154,7 +159,8 @@ public class StubScriptGenerator {
         List<CallRecord> calls = Stream.concat(Stream.of(call), record.calls().stream()
                 .filter(each -> each.index() != call.index() && each.target().equals(call.target()))).toList();
         boolean uniform = calls.stream().map(Outcome::of).distinct().count() == 1;
-        ArgumentKeys keys = new ArgumentKeys(MethodSelection.resolvedParameterTypes(method, type), record, calls,
+        RequestValues request = new RequestValues(record, calls);
+        ArgumentKeys keys = new ArgumentKeys(MethodSelection.resolvedParameterTypes(method, type), request, calls,
                 counterpart, uniform);
         Map<List<ValueSnapshot>, Outcome> outcomes = new LinkedHashMap<>();
         calls.forEach(each -> outcomes.putIfAbsent(keys.values(each), Outcome.of(each)));
@@ -166,6 +172,7 @@ public class StubScriptGenerator {
         if (record.truncated()) {
             notes.add("呼出しが多すぎて途中から記録していないので、後の呼出しとは結果が違うかもしれません");
         }
+        notes.addAll(sideEffects(calls));
         Set<String> unconditionalNotes = new LinkedHashSet<>(notes);
         if (!uniform) {
             unconditionalNotes.add("同じメソッドが %d 回呼ばれ、結果が違いますが、%sどの呼出しにも、この結果を返します"
@@ -178,7 +185,8 @@ public class StubScriptGenerator {
                         ? "条件にできる引数がない" : "引数の組が %d ある".formatted(outcomes.size())));
             }
             Form form = compose(title, unconditionalNotes, comments, code.script());
-            return new StubScript(className, call.target().method(), "", form.script(), form.notes(), false, null);
+            return new StubScript(className, call.target().method(), "", form.script(), form.notes(), List.of(), false,
+                    null);
         }
         notes.addAll(keys.warnings());
         if (!uniform) {
@@ -190,9 +198,33 @@ public class StubScriptGenerator {
         String body = branches(outcomes, keys,
                 outcome -> outcome.equals(requested) ? code : results.write(outcome, returnType), notes);
         Form form = compose(title, notes, comments, body);
-        return new StubScript(className, call.target().method(), StubNames.of(keys.values(call)), form.script(),
-                form.notes(), true,
+        String warning = request.sharedWarning(this::parameterName);
+        // どの呼出しから作っても同じ名前になるよう、呼び出した順にする。
+        List<List<ValueSnapshot>> sets = calls.stream().sorted(Comparator.comparingInt(CallRecord::index))
+                .map(keys::values).distinct().toList();
+        return new StubScript(className, call.target().method(), StubNames.of(sets), form.script(), form.notes(),
+                warning == null ? List.of() : List.of(warning), true,
                 compose(title, unconditionalNotes, List.of(), code.script()));
+    }
+
+    /** 元の処理が、引数のオブジェクトを書き換えること。採番した番号を入れる処理などで、スタブにすると、番号のないまま先へ進む。 */
+    private static List<String> sideEffects(List<CallRecord> calls) {
+        Map<Integer, Set<String>> items = new TreeMap<>();
+        calls.stream().flatMap(call -> call.argumentChanges().stream()).forEach(change -> items
+                .computeIfAbsent(change.position(), _ -> new LinkedHashSet<>()).add(change.item()));
+        return items.entrySet().stream().map(entry -> "arg%d の %s は、元の処理が書き換えますが、このスタブでは書き換えません"
+                .formatted(entry.getKey(), String.join("、", entry.getValue()))).toList();
+    }
+
+    /** コンパイル時に名前を残していなければ、分からない。 */
+    private @Nullable String parameterName(CallTarget target, int position) {
+        try {
+            Parameter parameter = MethodResolver.resolve(classResolver.resolve(target.className()), target.method())
+                    .getParameters()[position];
+            return parameter.isNamePresent() ? parameter.getName() : null;
+        } catch (RuntimeException | LinkageError e) {
+            return null;
+        }
     }
 
     /**
@@ -261,11 +293,15 @@ public class StubScriptGenerator {
                 Stream.of("ほか %d 件".formatted(lines.size() - MAX_NOTES))).toList();
     }
 
-    /** コメントから抜け出してコードとして動くことのないよう、改行などを空白にする。 */
     private static String singleLine(String note) {
+        return singleLine(note, MAX_NOTE);
+    }
+
+    /** コメントから抜け出してコードとして動くことのないよう、改行などを空白にする。長ければ切る。 */
+    static String singleLine(String text, int limit) {
         StringBuilder line = new StringBuilder();
-        note.codePoints().limit(MAX_NOTE)
+        text.codePoints().limit(limit)
                 .forEach(c -> line.appendCodePoint(ScriptWriter.isInvisible(c) ? ' ' : c));
-        return note.codePointCount(0, note.length()) > MAX_NOTE ? line.append('…').toString() : line.toString();
+        return text.codePointCount(0, text.length()) > limit ? line.append('…').toString() : line.toString();
     }
 }

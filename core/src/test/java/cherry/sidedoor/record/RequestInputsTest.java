@@ -18,11 +18,18 @@ package cherry.sidedoor.record;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.InputStream;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
@@ -107,11 +114,105 @@ class RequestInputsTest {
 
     @Test
     void 中身の一部しか分からない値は同点のときだけ使う() {
-        RequestInputs base = inputs(FIND, List.of(1, 2), new Bulk("a", List.of(1)));
+        RequestInputs base = inputs(FIND, Stream.of(1), new Bulk("a", Collections.unmodifiableList(List.of(1))));
         assertThat(base.values()).hasSize(1);
         assertThat(base.changing()).hasSize(2);
-        assertThat(inputs(FIND, List.of(1, 3), new Bulk("a", List.of(1))).changing()).hasSize(2)
-                .isNotEqualTo(base.changing());
+        RequestInputs other = inputs(FIND, InputStream.nullInputStream(),
+                new Bulk("a", Collections.unmodifiableList(List.of(1))));
+        assertThat(other.changing()).hasSize(2).isNotEqualTo(base.changing());
+    }
+
+    record Header(String orderNo, @Nullable String coupon) {
+    }
+
+    record Product(String code, int quantity) {
+    }
+
+    record Order(@Nullable Header header, List<Product> products, Map<String, Object> options) {
+    }
+
+    private static RequestInputs order(@Nullable Header header, Map<String, Object> options, Product... products) {
+        return inputs(INVITE, new Order(header, List.of(products), options));
+    }
+
+    /** 要求の本文を、業務の処理へそのまま渡すとき。 */
+    @Test
+    void 内側のオブジェクトと並びの中も場所ごとに見分ける() {
+        Header header = new Header("A-1", null);
+        Map<String, Object> gift = Map.of("gift", true);
+        Product pen = new Product("P1", 1);
+        Product ink = new Product("P2", 1);
+        RequestInputs base = order(header, gift, pen, ink);
+        assertThat(order(header, gift, pen, ink).distanceFrom(base)).isEqualTo(new Distance(0, 0));
+        for (RequestInputs other : List.of(order(new Header("A-2", null), gift, pen, ink),
+                order(new Header("A-1", "SALE"), gift, pen, ink), order(null, gift, pen, ink),
+                order(header, Map.of("gift", false), pen, ink), order(header, Map.of(), pen, ink),
+                order(header, gift, pen, new Product("P3", 1)), order(header, gift, pen), order(header, gift))) {
+            assertThat(other.distanceFrom(base).values()).isPositive();
+            assertThat(base.distanceFrom(other).values()).isPositive();
+        }
+        // 違うところの多いものほど、遠い。
+        assertThat(order(header, gift, pen, new Product("P3", 2)).distanceFrom(base))
+                .isGreaterThan(order(header, gift, pen, new Product("P3", 1)).distanceFrom(base));
+    }
+
+    @Test
+    void 内側の値も毎回変わりそうなものを分け順のない集合は順を見ない() {
+        Function<Integer, RequestInputs> traced = i -> inputs(INVITE, Map.of("at", List.of(Instant.ofEpochSecond(i)),
+                "origin", List.of(new Origin("127.0.0.1", "6b1f0a3c9d2e4f58a7b6c5d4e3f2a1b" + i))));
+        assertThat(traced.apply(1).distanceFrom(traced.apply(2))).isEqualTo(new Distance(0, 2));
+        assertThat(inputs(INVITE, new LinkedHashSet<>(List.of("a", "b")))
+                .distanceFrom(inputs(INVITE, new LinkedHashSet<>(List.of("b", "a"))))).isEqualTo(new Distance(0, 0));
+        assertThat(inputs(INVITE, Set.of("a", "b")).distanceFrom(inputs(INVITE, Set.of("a", "c"))).values())
+                .isPositive();
+    }
+
+    /** 残す値の数の上限より後ろだけが違っても、違うことは分かる。 */
+    @Test
+    void 長い並びの後ろのほうの違いも分かる() {
+        List<Integer> numbers = IntStream.range(0, 900).boxed().toList();
+        List<Integer> changed = new ArrayList<>(numbers);
+        changed.set(899, 0);
+        RequestInputs base = inputs(INVITE, numbers);
+        assertThat(base.values()).hasSize(200);
+        assertThat(inputs(INVITE, changed).distanceFrom(base).values()).isPositive();
+    }
+
+    /** 値は、呼び出した時点のもの。大きすぎて内側をたどれなければ、直に持つ値だけで見分ける。 */
+    @Test
+    void 内側をたどれなくても直に持つ値で見分ける() {
+        // 並びだけが大きすぎるときと、合わせると大きすぎるとき。
+        for (int count : new int[] { 5_000, 999 }) {
+            List<Integer> huge = IntStream.range(0, count).boxed().toList();
+            assertThat(inputs(INVITE, new Bulk("a", huge)).values()).hasSize(1);
+            assertThat(inputs(INVITE, new Bulk("a", huge)).distanceFrom(inputs(INVITE, new Bulk("b", huge))).values())
+                    .isOne();
+        }
+        List<Integer> items = new ArrayList<>(List.of(1));
+        CallRecording call = start(INVITE, new Bulk("a", items));
+        items.add(2);
+        call.returned(1);
+        assertThat(record().inputs()).isEqualTo(inputs(INVITE, new Bulk("a", List.of(1))));
+    }
+
+    /** 一覧で勧める組と、内容の違うリクエストどうしの注意に使う。 */
+    @Test
+    void 入れ子の値が同じ成功を基準に選ぶ() {
+        CallRecorder recorder = new CallRecorder();
+        Product pen = new Product("P1", 1);
+        for (String orderNo : List.of("A-1", "A-2", "A-1")) {
+            RequestRecording each = recorder.start("POST /orders");
+            CallRecording call = each.start(INVITE, "", false, false, null,
+                    new Object[] { new Order(new Header(orderNo, null), List.of(pen), Map.of()) });
+            assertThat(call).isNotNull();
+            call.returned(1);
+            recorder.finish(each, recorder.records().size() == 2 ? 409 : 200);
+        }
+        List<RequestRecord> records = recorder.records();
+        RecordPairs pairs = new RecordPairs(records);
+        assertThat(pairs.baseFor(records.getFirst())).isEqualTo(records.getLast());
+        assertThat(records.getFirst().differsInArguments(records.getLast())).isFalse();
+        assertThat(records.getFirst().differsInArguments(records.get(1))).isTrue();
     }
 
     /** 失敗したリクエストは途中で終わり、エラー応答の処理のように、失敗したときだけ動くものもある。 */

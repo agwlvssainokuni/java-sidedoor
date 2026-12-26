@@ -276,7 +276,7 @@ details > summary { cursor: pointer; color: var(--fg-muted); font-size: 0.88em; 
 
 .comparison { margin-top: 0.8rem; border-top: 1px solid var(--border); padding-top: 0.6rem; }
 .candidate { border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 6px; padding: 0.5rem 0.8rem; margin: 0.4rem 0; }
-.candidate h3 { margin-top: 0; }
+.candidate h3, .notice h3 { margin-top: 0; }
 .candidate-title { margin: 0.2rem 0; }
 .diff-sides { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; margin-top: 0.3rem; }
 @media (min-width: 640px) { .diff-sides { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }

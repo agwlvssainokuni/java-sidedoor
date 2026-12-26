@@ -20,6 +20,7 @@ import java.util.List;
 
 import org.jspecify.annotations.Nullable;
 
+import cherry.sidedoor.value.ArgumentChange;
 import cherry.sidedoor.value.ThrownException;
 import cherry.sidedoor.value.ValueSnapshot;
 import cherry.sidedoor.value.ValueSummary;
@@ -31,6 +32,8 @@ import cherry.sidedoor.value.ValueSummary;
  * @param depth 入れ子の深さ
  * @param finishOrder リクエストの中での、終わった順
  * @param argumentValues 引数の写し。標準の1つの値と null と、オブジェクトが直に持つそれらのほかは、写さない
+ * @param inputs リクエストの内容を見分けるための、引数の値の目印。コントローラから直に呼んだものだけに付ける。写しを消しても残す
+ * @param argumentChanges 正常に戻るまでに、元の処理が書き換えた、引数のオブジェクトの項目
  * @param result 戻り値。戻り値のないメソッドと、例外を投げた呼出しでは null
  * @param snapshot 戻り値の写し。例外を投げた呼出しでは、例外の、メッセージのほかの内容の写し。どちらもなければ null
  * @param exception 投げた例外。正常に戻ったときは null
@@ -44,15 +47,18 @@ import cherry.sidedoor.value.ValueSummary;
  * @param rolledBack 正常に戻ったが、その呼出しが始めたか、中で始まったトランザクションが、取消しになっていたか
  */
 public record CallRecord(int index, int depth, int finishOrder, CallTarget target, List<String> arguments,
-        List<ValueSnapshot> argumentValues, @Nullable ValueSummary result, @Nullable ValueSnapshot snapshot,
-        @Nullable ThrownException exception, @Nullable String transaction, boolean startsTransaction,
-        boolean transactionInside, boolean updatable, boolean stubbed, boolean replaced, boolean rolledBack) {
+        List<ValueSnapshot> argumentValues, RequestInputs inputs, List<ArgumentChange> argumentChanges,
+        @Nullable ValueSummary result, @Nullable ValueSnapshot snapshot, @Nullable ThrownException exception,
+        @Nullable String transaction, boolean startsTransaction, boolean transactionInside, boolean updatable,
+        boolean stubbed, boolean replaced, boolean rolledBack) {
 
-    /** 写しを消したもの。 */
+    /** 写しを消したもの。戻り値が同じかどうかは、消した後も比べられる。 */
     CallRecord withoutSnapshots() {
-        ValueSnapshot omitted = new ValueSnapshot.Omitted("古い記録なので、写しを消しました");
+        String reason = "古い記録なので、写しを消しました";
+        ValueSnapshot omitted = new ValueSnapshot.Omitted(reason);
         return new CallRecord(index, depth, finishOrder, target, arguments,
-                argumentValues.stream().map(_ -> omitted).toList(), result, snapshot == null ? null : omitted,
-                exception, transaction, startsTransaction, transactionInside, updatable, stubbed, replaced, rolledBack);
+                argumentValues.stream().map(_ -> omitted).toList(), inputs, argumentChanges, result,
+                snapshot == null ? null : snapshot.discarded(reason), exception, transaction, startsTransaction,
+                transactionInside, updatable, stubbed, replaced, rolledBack);
     }
 }

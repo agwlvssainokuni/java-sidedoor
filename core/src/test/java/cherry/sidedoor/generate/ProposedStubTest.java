@@ -58,6 +58,31 @@ class ProposedStubTest {
         void place(String orderNo) {
             throw new IllegalStateException(orderNo);
         }
+
+        String accept(Object form, @Nullable Object origin) {
+            return form + "" + origin;
+        }
+
+        String placeAll(String orderNo, String customerId, String productCode, int quantity) {
+            return orderNo + customerId + productCode + quantity;
+        }
+
+        int decrease(String productCode, int quantity) {
+            return productCode.length() - quantity;
+        }
+
+        String send(String text) {
+            return text;
+        }
+    }
+
+    record Origin(String password, String traceId, String ip) {
+    }
+
+    record OrderForm(String orderNo, String customerId, int quantity) {
+    }
+
+    record Nested(OrderForm header) {
     }
 
     private static final String ALWAYS = "引数によらず、いつも";
@@ -146,5 +171,63 @@ class ProposedStubTest {
         assertThat(forms(record, order("A-1", "find", "A-1", "t2")).getFirst().warnings()).isEmpty();
         // 内容が違っても、この呼出しの引数が同じなら、何も外れない。
         assertThat(forms(record, order("B-2", "find", "A-1", "t")).getFirst().warnings()).isEmpty();
+    }
+
+    /** コントローラから呼んだ処理の中で、指定した呼出しを行ったリクエスト。 */
+    private static RequestRecord request(String outer, Object[] content, String name, Object... arguments) {
+        CallRecorder recorder = new CallRecorder();
+        RequestRecording recording = recorder.start("POST /orders");
+        CallRecording place = start(recording, outer, content);
+        start(recording, name, arguments).returned(1);
+        place.returned("x");
+        recorder.finish(recording, 200);
+        return recorder.records().getFirst();
+    }
+
+    private List<String> warnings(String outer, Object[] content, String name, Object... arguments) {
+        Form form = forms(request(outer, content, name, arguments), null).getFirst();
+        assertThat(form.form()).isEqualTo(Kind.CONDITIONAL);
+        return form.warnings();
+    }
+
+    private static final String SHARED = "が見当たらないので、引数の同じ呼出しなら、ほかのリクエストにもこの結果を返します";
+
+    /** 在庫を減らす処理のように、注文番号を受け取らないと、同じ商品の別の注文にも効く。 */
+    @Test
+    void リクエストを見分ける値が引数になければほかのリクエストにも効くことを知らせる() {
+        Object[] order = { "A-1", "C1", "P1", 1 };
+        assertThat(warnings("placeAll", order, "decrease", "P1", 1))
+                .containsExactly("引数に orderNo(A-1)、customerId(C1)" + SHARED);
+        assertThat(warnings("placeAll", order, "decrease", "X", 1))
+                .containsExactly("引数に orderNo(A-1)、customerId(C1)など" + SHARED);
+        // 顧客や商品だけがないときは、注文番号で見分けられる。
+        assertThat(warnings("placeAll", order, "find", "A-1", "x")).isEmpty();
+        assertThat(warnings("placeAll", order, "send", "注文 A-1 を受け付けました")).isEmpty();
+        // 引数にあるのに条件にできないことは、notes で示す。
+        assertThat(warnings("placeAll", order, "accept", new OrderForm("A-1", "C1", 1), "x")).isEmpty();
+        // いつも返す形には、別の注意がある。
+        assertThat(forms(request("placeAll", order, "decrease", "P1", 1), null).getLast().warnings()).singleElement()
+                .asString().startsWith(ALWAYS);
+    }
+
+    @Test
+    void 隠した値と毎回変わる値はリクエストを見分ける値に数えず長い値は途中までを示す() {
+        String traceId = "6b1f0a3c9d2e4f58a7b6c5d4e3f2a1b0";
+        assertThat(warnings("accept", new Object[] { new Origin("open-sesame", traceId, "あ\n" + "い".repeat(40)), 1 },
+                "decrease", "P1", 1)).containsExactly("引数に ip(あ " + "い".repeat(28) + "…)" + SHARED);
+        assertThat(warnings("accept", new Object[] { new OrderForm("", "C1", 1), "x" }, "decrease", "P1", 1))
+                .containsExactly("引数に customerId(C1)、origin(x)" + SHARED);
+    }
+
+    /** 数量のような数は、違うリクエストでもよく同じになるので、見分ける値とはみなさない。 */
+    @Test
+    void リクエストの内容の文字列が分からなければ知らせない() {
+        assertThat(warnings("decrease", new Object[] { "", 7 }, "find", "P1", "x")).isEmpty();
+        assertThat(warnings("accept", new Object[] { new Nested(new OrderForm("A-1", "C1", 1)), 7 }, "find", "P1", "x"))
+                .isEmpty();
+        // 最初の処理自身の引数は、すべてリクエストの内容になる。
+        RequestRecord record = request("decrease", new Object[] { "P1", 1 }, "find", "P1", "x");
+        assertThat(generator.propose(record, record.calls().getFirst(), null, _ -> null).forms().getFirst().warnings())
+                .isEmpty();
     }
 }

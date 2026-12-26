@@ -81,7 +81,7 @@ final class ResultScripts {
 
         /** 写せなかったので、同じ結果にできない理由。同じ結果にできるなら null。 */
         @Nullable String unavailable() {
-            return exception == null && snapshot instanceof Omitted(var reason, var _) ? reason : null;
+            return exception == null && snapshot instanceof Omitted omitted ? omitted.reason() : null;
         }
     }
 
@@ -176,7 +176,7 @@ final class ResultScripts {
             }
             case OptionalValue(var _, var content) when content != null -> collectTypes(content, types);
             case Items(var _, var items) -> items.forEach(each -> collectTypes(each, types));
-            case Entries(var entries) -> entries.forEach(entry -> {
+            case Entries entries -> entries.entries().forEach(entry -> {
                 collectTypes(entry.key(), types);
                 collectTypes(entry.value(), types);
             });
@@ -267,8 +267,8 @@ final class ResultScripts {
         if (exception.isMessageCut() || !exception.equals(ThrownException.of(made))) {
             notes.add("例外のメッセージが違います");
         }
-        if (contents instanceof Omitted(var reason, var _)) {
-            notes.add("例外の、メッセージのほかの内容は確かめていません(" + reason + ")");
+        if (contents instanceof Omitted omitted) {
+            notes.add("例外の、メッセージのほかの内容は確かめていません(" + omitted.reason() + ")");
         } else if (contents != null) {
             SnapshotDifferences.of(contents, ValueSnapshot.ofThrown(made), new ScriptWriter(false, Set.of(), Set.of()))
                     .forEach(note -> notes.add("例外の " + note));

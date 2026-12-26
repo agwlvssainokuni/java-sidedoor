@@ -326,12 +326,45 @@ class CallRecordingTest {
             assertThat(script.at("/forms/0/form").stringValue()).isEqualTo("CONDITIONAL");
             assertThat(script.at("/forms/0/script").stringValue()).contains("// arg0 は、name で見分けています\n",
                     "  if (arg0?.getName?.() === \"bob\") return {id: ");
+            // 識別子は、登録するときに引数のエンティティに入る。
+            for (int form = 0; form < 2; form++) {
+                assertThat(script.at("/forms/" + form + "/notes").valueStream().map(JsonNode::stringValue))
+                        .containsExactly("arg0 の id は、元の処理が書き換えますが、このスタブでは書き換えません",
+                                "orders は含めていません(PersistentBag)");
+            }
 
             putStub(script, script.at("/forms/0/script").stringValue());
             assertThat(user.send("POST", "/api/customers/bob", null).status()).isEqualTo(200);
             assertThat(user.send("POST", "/api/customers/carol", null).status()).isEqualTo(200);
             assertThat(customers.findAll()).extracting(Customer::getName).containsExactlyInAnyOrder("alice", "bob",
                     "carol");
+        }
+
+        /** 登録日は、処理した日になるので、条件にすると、翌日から効かなくなる。 */
+        @Test
+        void 処理した日を受け取る呼出しは日付によらず名前で見分ける() {
+            assertThat(user.send("POST", "/api/customers/bob/jdbc", null).status()).isEqualTo(200);
+            JsonNode record = records(1).getFirst();
+            JsonNode insert = calls(record).get(1);
+            assertTarget(insert, CustomerJdbcRepository.class, "insert(java.lang.String,java.time.LocalDate)");
+            JsonNode form = recordScript(record, insert).at("/forms/0");
+            assertThat(form.get("name").stringValue()).isEqualTo("bob");
+            assertThat(form.get("script").stringValue()).contains(
+                    "// arg1 は、日付や日時で、リクエストの内容に同じ値がないので、条件に含めていません\n", "  if (arg0 === \"bob\") return 1\n");
+        }
+
+        /** 遅延読込みの関連は、多くのエンティティがいつも持つ。それだけで、比べられないことにはしない。 */
+        @Test
+        void エンティティの遅延読込みの関連があっても比べられなかったことにしない() {
+            String path = "/api/customers/alice/orders";
+            for (int i = 0; i < 2; i++) {
+                assertThat(user.send("POST", path, "[]").status()).isEqualTo(200);
+            }
+            List<JsonNode> records = records(2);
+            assertThat(calls(records.getFirst()).toString()).contains("orders=PersistentBag");
+            JsonNode comparison = client.get("/sidedoor/v1/comparison?base=" + records.getLast().get("id").longValue()
+                    + "&target=" + records.getFirst().get("id").longValue()).json();
+            assertThat(comparison.has("uncompared")).as(comparison.toString()).isFalse();
         }
 
         @Test

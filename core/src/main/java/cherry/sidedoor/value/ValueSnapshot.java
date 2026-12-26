@@ -47,6 +47,21 @@ public sealed interface ValueSnapshot {
         return this instanceof Fields(var _, var values) && values.size() == 1 ? values.values().iterator().next() : this;
     }
 
+    /**
+     * 毎回変わりそうな値を除いた中身が、同じかどうかを比べるための印。
+     *
+     * @return 中身の分からない部分があれば null
+     */
+    default @Nullable String stableMark() {
+        ValueDigest digest = ValueDigest.of(this);
+        return digest == null ? null : String.valueOf(digest.stable());
+    }
+
+    /** 写しを捨てたもの。中身が同じかどうかだけは、比べられるようにする。 */
+    default ValueSnapshot discarded(String reason) {
+        return this instanceof Omitted ? this : new Omitted(reason, null, ValueDigest.of(this));
+    }
+
     /** null。 */
     record Null() implements ValueSnapshot {
 
@@ -97,8 +112,12 @@ public sealed interface ValueSnapshot {
         }
     }
 
-    /** マップ。 */
-    record Entries(List<Entry> entries) implements ValueSnapshot {
+    /**
+     * マップ。
+     *
+     * @param caseInsensitive キーの大文字と小文字を区別しないか
+     */
+    record Entries(List<Entry> entries, boolean caseInsensitive) implements ValueSnapshot {
 
         @Override
         public String kind() {
@@ -129,8 +148,9 @@ public sealed interface ValueSnapshot {
      * 写せないもの。
      *
      * @param mark 隠した値の、同じ値かどうかを比べるための印。ほかの理由で写せないときや、並びの一部だけを隠すときは null
+     * @param digest 隠した値のほかの、中身が同じかどうかを比べるための目印。記録した戻り値にだけ付け、中身を見られなければ null
      */
-    record Omitted(String reason, @Nullable String mark) implements ValueSnapshot {
+    record Omitted(String reason, @Nullable String mark, @Nullable ValueDigest digest) implements ValueSnapshot {
 
         static final String CIRCULAR = "循環した参照";
 
@@ -138,6 +158,10 @@ public sealed interface ValueSnapshot {
 
         public Omitted(String reason) {
             this(reason, null);
+        }
+
+        Omitted(String reason, @Nullable String mark) {
+            this(reason, mark, null);
         }
 
         /** 秘密の値を隠したか。 */
@@ -148,6 +172,11 @@ public sealed interface ValueSnapshot {
         /** 外側の値への参照なので写さなかったか。どちらもそうなら、同じつながり方をしている。 */
         public boolean isCircular() {
             return reason.equals(CIRCULAR);
+        }
+
+        /** ほかの値と、中身が同じかどうかを比べられないか。 */
+        boolean isUnknown() {
+            return mark == null && digest == null && !isCircular();
         }
 
         @Override

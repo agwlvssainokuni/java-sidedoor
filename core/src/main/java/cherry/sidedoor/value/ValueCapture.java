@@ -17,12 +17,14 @@
 package cherry.sidedoor.value;
 
 import java.util.List;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.IntStream;
 
 import org.jspecify.annotations.Nullable;
 
 import cherry.sidedoor.value.SecretMask.Scope;
+import cherry.sidedoor.value.SnapshotReader.Digests;
 
 /** 1つのリクエストの引数、戻り値、例外を、呼び出したその場で残す。写しの大きさを数え、上限を超えるものは写さない。 */
 public final class ValueCapture {
@@ -31,10 +33,19 @@ public final class ValueCapture {
     private static final int MAX_RESULT = 2_000;
 
     /** 1つの引数の写しの、大きさの上限。項目の中をたどらないので、{@link #MAX_RESULT} より小さくてよい。 */
-    private static final int MAX_ARGUMENT = 1_000;
+    static final int MAX_ARGUMENT = 1_000;
 
     /** リクエストの全体で残す写しの、大きさの上限。戻り値と引数を、別々に数える。 */
     private static final int MAX_SNAPSHOTS = 20_000;
+
+    /** 1つの値の目印のために調べる、値の数の上限。 */
+    private static final int MAX_DIGEST = 50_000;
+
+    /** リクエストの全体で、目印のために調べる、値の数の上限。 */
+    private static final int MAX_DIGESTS = 100_000;
+
+    /** {@link #MAX_DIGESTS} を超えても、小さな値なら比べられるようにする。 */
+    private static final int MIN_DIGEST = 100;
 
     /** 残した値。 */
     public record Captured(ValueSummary summary, ValueSnapshot snapshot) {
@@ -42,10 +53,15 @@ public final class ValueCapture {
 
     private final SecretMask mask;
 
-    private final Snapshots results = new Snapshots(MAX_RESULT);
+    /** 目印のために調べた、値の数。 */
+    private int digested;
+
+    private final Snapshots results = new Snapshots(MAX_RESULT, this::digest);
 
     /** 引数の写しのために、戻り値を写せなくならないようにする。 */
-    private final Snapshots arguments = new Snapshots(MAX_ARGUMENT);
+    private final Snapshots arguments = new Snapshots(MAX_ARGUMENT, null);
+
+    private final Snapshots contents = new Snapshots(MAX_ARGUMENT, null);
 
     /** 残した写しの大きさを数え、上限を超えるものを写さない。 */
     private final class Snapshots {
@@ -53,15 +69,18 @@ public final class ValueCapture {
         /** 1つの写しの上限。 */
         private final int limit;
 
+        private final @Nullable Digests digests;
+
         /** 残した写しの大きさ。 */
         private int size;
 
-        Snapshots(int limit) {
+        Snapshots(int limit, @Nullable Digests digests) {
             this.limit = limit;
+            this.digests = digests;
         }
 
         ValueSnapshot take(Function<SnapshotReader, ValueSnapshot> read) {
-            SnapshotReader reader = new SnapshotReader(mask, Math.min(limit, MAX_SNAPSHOTS - size));
+            SnapshotReader reader = new SnapshotReader(mask, Math.min(limit, MAX_SNAPSHOTS - size), digests);
             ValueSnapshot snapshot = read.apply(reader);
             if (!(snapshot instanceof ValueSnapshot.Omitted)) {
                 size += reader.size();
@@ -72,6 +91,15 @@ public final class ValueCapture {
 
     public ValueCapture(SecretMask mask) {
         this.mask = mask;
+    }
+
+    /** 写しを残さない値の目印を作る。上限までに読み終わらないか、中身を見られない部分があれば null。 */
+    private @Nullable ValueDigest digest(Object value, Scope scope, Set<Object> ancestors) {
+        int limit = Math.max(MIN_DIGEST, Math.min(MAX_DIGEST, MAX_DIGESTS - digested));
+        SnapshotReader reader = SnapshotReader.forDigest(mask, limit, ancestors);
+        ValueDigest digest = ValueDigest.of(reader.read(value, scope));
+        digested += limit - (int) reader.effort();
+        return digest;
     }
 
     /**
@@ -90,13 +118,18 @@ public final class ValueCapture {
      * @param method 呼び出したメソッドの表記
      * @param parameters 引数の名前。分からなければ null
      */
-    public List<Captured> arguments(String className, String method, String @Nullable [] parameters,
+    public CapturedArguments arguments(String className, String method, String @Nullable [] parameters,
             @Nullable Object[] values) {
         List<Scope> scopes = mask.argumentScopes(className, method, parameters, values);
-        return IntStream.range(0, values.length)
+        return new CapturedArguments(mask, values, scopes, IntStream.range(0, values.length)
                 .mapToObj(i -> new Captured(ValueSummary.of(values[i], mask, scopes.get(i)),
                         arguments.take(reader -> reader.readArgument(values[i], scopes.get(i)))))
-                .toList();
+                .toList());
+    }
+
+    /** 引数の、内側のオブジェクトと並びの中までの写し。リクエストの内容を見分ける目印を作るためのもので、残さない。 */
+    public List<ValueSnapshot> contents(CapturedArguments arguments) {
+        return arguments.reread((value, scope) -> contents.take(reader -> reader.read(value, scope)));
     }
 
     /** 戻り値を残す。 */

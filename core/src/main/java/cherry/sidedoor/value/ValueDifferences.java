@@ -22,7 +22,9 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
 
@@ -62,19 +64,42 @@ public final class ValueDifferences {
     private record Leaf(String path, @Nullable ValueSnapshot base, @Nullable ValueSnapshot target) {
 
         /**
-         * 値が違うと言い切れるか。写せなかったものは、大きさの上限のように、値によらない理由で写せないこともあるので、言い切れない。
-         * 隠した値だけは、null や空でなかったことと、同じ値かどうかが分かる。
+         * 値が違うと言い切れるか。写せなかったものは、大きさの上限のように、値によらない理由で写せないこともあるので、目印があるとき
+         * だけ、それで比べる。隠した値は、null や空でなかったことと、同じ値かどうかが分かる。
          */
         boolean isCertain() {
-            return isKnown(base) && isKnown(target);
+            if (isKnown(base) && isKnown(target)) {
+                return true;
+            }
+            ValueDigest left = digest(base);
+            ValueDigest right = digest(target);
+            return left != null && right != null && left.differsFrom(right);
+        }
+
+        /** 理由は違っても、写せなかった中身は同じか。 */
+        boolean isSame() {
+            ValueDigest digest = digest(base);
+            return !(isKnown(base) && isKnown(target)) && digest != null && digest.equals(digest(target));
         }
 
         private static boolean isKnown(@Nullable ValueSnapshot value) {
-            return !(value instanceof Omitted(var _, var mark)) || mark != null;
+            return !(value instanceof Omitted omitted) || omitted.mark() != null;
+        }
+
+        private static @Nullable ValueDigest digest(@Nullable ValueSnapshot value) {
+            return value == null ? null : ValueDigest.of(value);
         }
 
         boolean isVolatile() {
-            return base != null && target != null && VolatileValues.varies(base, target);
+            if (base == null || target == null) {
+                return false;
+            }
+            if (isKnown(base) && isKnown(target)) {
+                return VolatileValues.varies(base, target);
+            }
+            ValueDigest left = digest(base);
+            ValueDigest right = digest(target);
+            return left != null && right != null && left.variesFrom(right);
         }
 
         Place toPlace() {
@@ -121,6 +146,38 @@ public final class ValueDifferences {
         return leaves.stream().filter(Leaf::isCertain).map(Leaf::toPlace).toList();
     }
 
+    /**
+     * どちらかに、同じかどうかを比べられない部分があれば、その最初のものの場所と理由。なければ null。
+     *
+     * <p>項目にある、遅延読込みの関連などは数えない。
+     */
+    public static @Nullable String unknown(@Nullable ValueSnapshot base, @Nullable ValueSnapshot target) {
+        String reason = base == null ? null : unknown("", base);
+        return reason != null || target == null ? reason : unknown("", target);
+    }
+
+    private static @Nullable String unknown(String path, ValueSnapshot value) {
+        return switch (value) {
+            case Omitted omitted -> !omitted.isUnknown() ? null
+                    : path.isEmpty() ? omitted.reason() : path + ": " + omitted.reason();
+            case OptionalValue(var _, var content) -> content == null ? null : unknown(path, content);
+            case Items(var _, var items) -> firstUnknown(items.stream().map(item -> unknown(path + "[]", item)));
+            case Entries entries -> firstUnknown(entries.entries().stream()
+                    .map(entry -> unknown(path + "[" + text(entry.key(), 0) + "]", entry.value())));
+            case Fields(var _, var values) -> firstUnknown(values.entrySet().stream()
+                    .map(field -> unknown(join(path, field.getKey()), field.getValue())));
+            default -> null;
+        };
+    }
+
+    private static @Nullable String firstUnknown(Stream<@Nullable String> reasons) {
+        return reasons.filter(Objects::nonNull).findFirst().orElse(null);
+    }
+
+    private static String join(String path, String name) {
+        return path.isEmpty() ? name : path + "." + name;
+    }
+
     private void compare(String path, ValueSnapshot base, ValueSnapshot target) {
         if (base.equals(target)) {
             return;
@@ -135,14 +192,19 @@ public final class ValueDifferences {
                     compareItems(path, items.items(), others.items());
                 }
             }
-            case Entries(var entries) when target instanceof Entries(var others) -> compareEntries(path, entries, others);
+            case Entries entries when target instanceof Entries others ->
+                compareEntries(path, entries.entries(), others.entries());
             case Fields(var type, var values) when target instanceof Fields(var other, var others) && type == other -> {
                 Set<String> names = new LinkedHashSet<>(values.keySet());
                 names.addAll(others.keySet());
-                names.forEach(name -> compareSides(path.isEmpty() ? name : path + "." + name, values.get(name),
-                        others.get(name)));
+                names.forEach(name -> compareSides(join(path, name), values.get(name), others.get(name)));
             }
-            default -> leaves.add(new Leaf(path, base, target));
+            default -> {
+                Leaf leaf = new Leaf(path, base, target);
+                if (!leaf.isSame()) {
+                    leaves.add(leaf);
+                }
+            }
         }
     }
 
@@ -225,9 +287,17 @@ public final class ValueDifferences {
             }
             case OptionalValue(var _, var content) -> content == null ? "Optional.empty" : "Optional[" + text(content, start) + "]";
             case Items items -> SummaryWriter.count(items.kind(), items.items().size());
-            case Entries(var entries) -> SummaryWriter.count("Map", entries.size());
-            case Omitted(var reason, var mark) -> mark == null ? reason : mark;
+            case Entries entries -> SummaryWriter.count("Map", entries.entries().size());
+            case Omitted omitted -> text(omitted);
             default -> value.kind();
         };
+    }
+
+    private static String text(Omitted omitted) {
+        if (omitted.mark() != null) {
+            return omitted.mark();
+        }
+        return omitted.digest() == null ? omitted.reason()
+                : (omitted.isSecret() ? "***" : omitted.reason()) + omitted.digest().mark();
     }
 }

@@ -768,6 +768,26 @@ describe('記録のタブ: 比較の結果', () => {
     expect(inRec().getByRole('button', { name: /^取消しのスタブを用意/ })).toBeInTheDocument()
   })
 
+  it('中身を比べられなかった呼出しと、記録の打切りを示す。候補がないときだけ、注意の色にする', async () => {
+    const uncompared = [{ index: 2, className: REPO, method: FIND, reason: 'lines: UnmodifiableRandomAccessList' }]
+    comparison = () => json(200, { base: 12, target: 13, differences: [], uncompared, truncated: true, rollbackPoints: [] })
+    const user = await openComparison()
+    const spots = () => inRec().getByRole('region', { name: '比べられなかったところ' })
+    expect(spots()).toHaveTextContent('途中から記録していません')
+    expect(within(spots()).getByRole('listitem')).toHaveTextContent('CustomerRepository#findByName(String) lines: UnmodifiableRandomAccessList')
+    expect(spots()).toHaveClass('warn')
+    expect(inRec().queryByRole('region', { name: '記録した呼出しの外での失敗' })).toBeNull()
+
+    comparison = () => json(200, { ...COMPARISON, uncompared })
+    await user.click(inRec().getByRole('button', { name: '比べる' }))
+    await waitFor(() => expect(spots()).not.toHaveClass('warn'))
+    expect(spots()).not.toHaveTextContent('途中から記録していません')
+
+    comparison = () => json(200, COMPARISON)
+    await user.click(inRec().getByRole('button', { name: '比べる' }))
+    await waitFor(() => expect(inRec().queryByRole('region', { name: '比べられなかったところ' })).toBeNull())
+  })
+
   it('outsideCalls のときは、候補より先に取消しのスタブを示す', async () => {
     comparison = () => json(200, { ...COMPARISON, differences: [{ ...diffPresence, kind: 'VALUE' }], outsideCalls: true })
     await openComparison()

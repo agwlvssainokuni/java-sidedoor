@@ -112,7 +112,7 @@ record ScriptWriter(boolean explicit, Set<Property> excluded, Set<Class<?>> dire
             case OptionalValue(var _, var content) -> content == null ? "null" : write(content, indent);
             case Items(var _, var items) ->
                 group("[", items.stream().map(item -> write(item, indent + INDENT)), "]", indent);
-            case Entries(var entries) -> write(entries, indent);
+            case Entries entries -> write(entries.entries(), indent);
             case Fields(var type, var values) -> {
                 String object = group("{", values.entrySet().stream()
                         .filter(field -> !(field.getValue() instanceof Omitted) && !excludes(type, field.getKey()))
@@ -120,7 +120,7 @@ record ScriptWriter(boolean explicit, Set<Property> excluded, Set<Class<?>> dire
                         indent);
                 yield direct.contains(type) ? "make(" + quote(type.getName()) + ", " + object + ")" : object;
             }
-            case Omitted(var reason, var _) -> throw new IllegalArgumentException(reason);
+            case Omitted omitted -> throw new IllegalArgumentException(omitted.reason());
         };
     }
 

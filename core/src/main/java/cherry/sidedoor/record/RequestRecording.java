@@ -25,6 +25,7 @@ import java.util.stream.IntStream;
 
 import org.jspecify.annotations.Nullable;
 
+import cherry.sidedoor.value.CapturedArguments;
 import cherry.sidedoor.value.SecretMask;
 import cherry.sidedoor.value.ThrownException;
 import cherry.sidedoor.value.ValueCapture;
@@ -57,6 +58,12 @@ public final class RequestRecording {
     private @Nullable CallRecording innermost;
 
     private int finishedCount;
+
+    /** コントローラに入ったときに、終わっていなかった呼出しのうち、最も内側のもの。フィルタそのものを横取りしているときにある。 */
+    private @Nullable CallRecording handler;
+
+    /** 残した {@link RequestInputs} の、値の数。 */
+    private int inputCount;
 
     /** コントローラに入る前の呼出しの数。まだ入っていなければ -1。 */
     private int beforeHandler = -1;
@@ -101,19 +108,28 @@ public final class RequestRecording {
         // 同じ名前のトランザクションの中から、オーバーロードしたメソッドなどが呼ばれても、始めたのは外側の呼出しである。
         boolean startsTransaction = ownTransaction.equals(transaction)
                 && !(innermost != null && ownTransaction.equals(innermost.transaction()));
-        List<Captured> captured = capture.arguments(target.className(), target.method(), parameters, arguments);
+        CapturedArguments captured = capture.arguments(target.className(), target.method(), parameters, arguments);
         boolean transactionActive = CurrentTransaction.isActive();
         boolean readOnly = CurrentTransaction.isReadOnly();
         if (transactionActive && !startsTransaction && innermost != null) {
             innermost.enteredInTransaction(readOnly);
         }
-        CallRecording call = new CallRecording(this, innermost, target,
-                captured.stream().map(each -> each.summary().text()).toList(),
-                captured.stream().map(Captured::snapshot).toList(), returnsVoid, transaction,
+        CallRecording call = new CallRecording(this, innermost, target, captured,
+                innermost == handler ? inputs(captured) : RequestInputs.NONE, returnsVoid, transaction,
                 startsTransaction, transactionActive, readOnly, stubbed);
         calls.add(call);
         innermost = call;
         return call;
+    }
+
+    /** コントローラから直に呼んだ処理の、引数の値の目印。 */
+    private RequestInputs inputs(CapturedArguments captured) {
+        if (inputCount >= RequestInputs.MAX_INPUTS) {
+            return RequestInputs.NONE;
+        }
+        RequestInputs inputs = RequestInputs.of(captured.summaries(), capture.contents(captured));
+        inputCount += inputs.values().size();
+        return inputs;
     }
 
     synchronized Captured captureResult(CallTarget target, @Nullable Object value) {
@@ -139,6 +155,8 @@ public final class RequestRecording {
     public synchronized void enterHandler() {
         if (beforeHandler < 0) {
             beforeHandler = calls.size();
+            handler = innermost;
+            inputCount = 0;
         }
     }
 

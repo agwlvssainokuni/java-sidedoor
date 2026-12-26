@@ -29,6 +29,9 @@ final class TypeNames {
     /** Hibernate が作る、遅延読込み用のプロキシの名前に入る。 */
     private static final String HIBERNATE_PROXY = "$HibernateProxy";
 
+    /** Hibernate が、関連のコレクションに使うクラスのパッケージ。 */
+    private static final String HIBERNATE_COLLECTION = "org.hibernate.collection.";
+
     private TypeNames() {
     }
 
@@ -43,6 +46,11 @@ final class TypeNames {
     /** 項目を読んでも意味のないものか。プロキシの項目は、元のオブジェクトの値を持たない。 */
     static boolean isOpaque(Class<?> type) {
         return isProxy(type) || type.isHidden();
+    }
+
+    /** 遅延読込みの関連など、まだ読み込んでいないかもしれないものか。 */
+    static boolean isLazy(Class<?> type) {
+        return isOpaque(type) || type.getName().startsWith(HIBERNATE_COLLECTION);
     }
 
     private static boolean isProxy(Class<?> type) {
