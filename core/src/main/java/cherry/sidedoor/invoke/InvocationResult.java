@@ -23,8 +23,8 @@ import org.jspecify.annotations.Nullable;
  *
  * @param className 対象クラスの名前
  * @param method 呼び出したメソッドの正規の表記
- * @param value 戻り値。例外を投げたとき、{@code void} のときは null
- * @param thrown 呼び出したメソッドが投げた例外。正常に戻ったときは null
+ * @param value 戻り値。非同期のメソッドでは、終わったときの値。例外を投げたとき、{@code void} のときは null
+ * @param thrown 呼び出したメソッドが投げた例外。非同期のメソッドでは、失敗の原因か、待っても終わらなかったことを含む。正常に戻ったときは null
  */
 public record InvocationResult(String className, String method, @Nullable Object value, @Nullable Throwable thrown) {
 }

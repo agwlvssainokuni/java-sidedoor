@@ -21,11 +21,22 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 
 import org.aopalliance.intercept.MethodInterceptor;
 import org.jspecify.annotations.Nullable;
@@ -131,6 +142,16 @@ class MethodInvokerTest {
     }
 
     static class SubService extends Service {
+    }
+
+    /** テストで決めたものを返す、非同期のメソッド。 */
+    static class AsyncService {
+
+        private Object returned = "";
+
+        public Object start() {
+            return returned;
+        }
     }
 
     static class BrokenClass {
@@ -304,6 +325,11 @@ class MethodInvokerTest {
         }
 
         @Bean
+        AsyncService async() {
+            return new AsyncService();
+        }
+
+        @Bean
         DtoHandler plainHandler() {
             return new DtoHandler();
         }
@@ -455,6 +481,89 @@ class MethodInvokerTest {
                 .isExactlyInstanceOf(IOException.class).hasMessage("checked").hasRootCauseMessage("cause");
         assertThat(invoke(Service.class, "throwError", "plain", null).thrown())
                 .isExactlyInstanceOf(AssertionError.class);
+    }
+
+    private InvocationResult start(Object returned) {
+        context.getBean(AsyncService.class).returned = returned;
+        InvocationResult result = invoke(AsyncService.class, "start", "", null);
+        assertThat(result.method()).isEqualTo("start()");
+        return result;
+    }
+
+    /** 別のスレッドで、少し後に終わる。 */
+    private static <T> CompletableFuture<T> later(Supplier<T> supplier) {
+        return CompletableFuture.supplyAsync(supplier, CompletableFuture.delayedExecutor(50, TimeUnit.MILLISECONDS));
+    }
+
+    private static <T> Future<T> run(Callable<T> callable) {
+        FutureTask<T> task = new FutureTask<>(callable);
+        Thread.ofVirtual().start(task);
+        return task;
+    }
+
+    @Test
+    void 非同期のメソッドは終わるのを待って値を返す() {
+        for (Object returned : List.of(CompletableFuture.completedFuture("x"), later(() -> "x"),
+                later(() -> "x").minimalCompletionStage(), run(() -> "x"))) {
+            assertThat(start(returned)).isEqualTo(
+                    new InvocationResult(AsyncService.class.getName(), "start()", "x", null));
+        }
+        InvocationResult nothing = start(later(() -> null));
+        assertThat(nothing.value()).isNull();
+        assertThat(nothing.thrown()).isNull();
+    }
+
+    @Test
+    void 非同期のメソッドの失敗はもとの例外を返す() {
+        IOException failure = new IOException("後で失敗");
+        CompletableFuture<Object> late = later(() -> {
+            throw new CompletionException(failure);
+        });
+        for (Object returned : List.of(CompletableFuture.failedFuture(failure), late, late.thenApply(value -> value),
+                late.minimalCompletionStage(), run(() -> {
+                    throw failure;
+                }), run(() -> {
+                    throw new ExecutionException(new CompletionException(failure));
+                }))) {
+            InvocationResult result = start(returned);
+            assertThat(result.thrown()).isSameAs(failure);
+            assertThat(result.value()).isNull();
+        }
+        // 原因のないものは、そのまま返す。
+        assertThat(start(CompletableFuture.failedFuture(new CompletionException("原因なし", null))).thrown())
+                .hasMessage("原因なし");
+    }
+
+    @Test
+    void 取り消された非同期のメソッドはCancellationExceptionになる() {
+        CompletableFuture<Object> cancelled = new CompletableFuture<>();
+        cancelled.cancel(false);
+        FutureTask<Object> task = new FutureTask<>(() -> "x");
+        task.cancel(false);
+        for (Object returned : List.of(cancelled, cancelled.thenApply(value -> value),
+                cancelled.minimalCompletionStage(), task)) {
+            assertThat(start(returned).thrown()).isInstanceOf(CancellationException.class);
+        }
+    }
+
+    @Test
+    void 非同期のメソッドが終わらなければ取り消さずに打ち切る() {
+        ClassLoader classLoader = getClass().getClassLoader();
+        invoker = new MethodInvoker(new ClassResolver(classLoader), new BeanResolver(context),
+                new ScriptEvaluator(context, classLoader), new ValueConverter(classLoader), Duration.ofSeconds(1));
+        for (Future<?> returned : List.of(new CompletableFuture<>(), new FutureTask<>(() -> "x"))) {
+            assertThat(start(returned).thrown()).isExactlyInstanceOf(TimeoutException.class)
+                    .hasMessage("1秒待っても終わりませんでした");
+            assertThat(returned.isDone()).isFalse();
+        }
+    }
+
+    @Test
+    void 非同期のメソッドを待つ間の割り込みはスレッドに残す() {
+        Thread.currentThread().interrupt();
+        InvocationResult result = start(new CompletableFuture<>());
+        assertThat(Thread.interrupted()).isTrue();
+        assertThat(result.thrown()).isInstanceOf(InterruptedException.class);
     }
 
     @Test

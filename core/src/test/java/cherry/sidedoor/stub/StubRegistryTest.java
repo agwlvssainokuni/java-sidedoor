@@ -121,6 +121,16 @@ class StubRegistryTest {
         assertThat(registry.list(null)).isEmpty();
     }
 
+    /** 違う名前が同じものになり、片方が黙って消えるため。 */
+    @Test
+    void 文字化けした名前は断る() {
+        assertThatExceptionOfType(SidedoorException.class)
+                .isThrownBy(() -> registry.register(A.class.getName(), "run()", "注文\uFFFD\uFFFD", "1"))
+                .withMessage("スタブの名前が文字化けしています: 注文\uFFFD\uFFFD。文字コードの設定を UTF-8 にしてください")
+                .satisfies(e -> assertThat(e.code()).isEqualTo(ErrorCode.INVALID_REQUEST));
+        assertThat(registry.list(null)).isEmpty();
+    }
+
     @Test
     void 名前には日本語や記号を使え長さに上限がある() {
         for (String name : List.of("注文 A-001", "01-更新を取り消す", "a@b.c", "(1)", "x".repeat(100))) {

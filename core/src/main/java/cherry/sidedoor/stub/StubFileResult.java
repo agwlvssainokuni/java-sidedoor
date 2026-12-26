@@ -26,7 +26,7 @@ import org.jspecify.annotations.Nullable;
  * @param className 親ディレクトリ名で指定されたクラス名
  * @param method ファイル名で指定されたメソッド
  * @param name ファイル名で指定されたスタブの名前。なければ空文字
- * @param error 登録に失敗した原因。成功したときは null
+ * @param error 登録に失敗した原因か、同じスタブを指すファイルが先にあって、それを置き換えたこと。成功したときは null
  */
 public record StubFileResult(Path file, String className, String method, String name, @Nullable Throwable error) {
 

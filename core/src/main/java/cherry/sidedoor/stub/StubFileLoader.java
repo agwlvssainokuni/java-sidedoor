@@ -18,12 +18,16 @@ package cherry.sidedoor.stub;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.CharacterCodingException;
 import java.nio.file.FileVisitOption;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
@@ -31,6 +35,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import cherry.sidedoor.AuditLog;
+import cherry.sidedoor.ErrorCode;
 import cherry.sidedoor.SidedoorException;
 
 /** {@code <クラス名>/<メソッドの指定>.js} か {@code <メソッドの指定>@<スタブの名前>.js} に置いたスクリプトを、スタブとして一括登録する。 */
@@ -39,6 +44,9 @@ public class StubFileLoader {
     private static final Logger LOG = LoggerFactory.getLogger(StubFileLoader.class);
 
     private static final String SUFFIX = ".js";
+
+    /** 読めなかった文字は、どれもこの文字になる。 */
+    private static final char UNREADABLE = '\uFFFD';
 
     private final StubRegistry registry;
 
@@ -49,14 +57,20 @@ public class StubFileLoader {
     /**
      * ディレクトリを再帰的に走査し、パスの辞書順に登録する。シンボリックリンクはたどる。登録できないファイルがあっても、残りを続ける。
      *
+     * <p>同じスタブを指すファイルが複数あれば、後のもので置き換えたうえで、後のものを失敗とする。
+     *
      * @return ファイルごとの結果
      * @throws IOException ディレクトリがない、リンクが循環しているなど、走査できないとき
      */
     public List<StubFileResult> load(Path directory) throws IOException {
-        List<StubFileResult> results = scan(directory).stream().map(this::register).toList();
+        Map<List<String>, Path> registered = new HashMap<>();
+        List<StubFileResult> results = new ArrayList<>();
+        for (Path file : scan(directory)) {
+            results.add(register(file, registered));
+        }
         LOG.info("スタブを一括登録しました: directory={} total={} ng={}", directory, results.size(),
                 results.stream().filter(result -> !result.succeeded()).count());
-        return results;
+        return List.copyOf(results);
     }
 
     private static List<Path> scan(Path directory) throws IOException {
@@ -72,7 +86,8 @@ public class StubFileLoader {
         }
     }
 
-    private StubFileResult register(Path file) {
+    /** @param registered この回に登録したスタブと、そのファイル。登録したら加える */
+    private StubFileResult register(Path file, Map<List<String>, Path> registered) {
         // "." のように名前のないディレクトリを渡されても、親ディレクトリ名が分かるようにする。
         Path parent = file.toAbsolutePath().normalize().getParent();
         String className = parent == null || parent.getFileName() == null ? "" : parent.getFileName().toString();
@@ -80,15 +95,35 @@ public class StubFileLoader {
         String specification = fileName.substring(0, fileName.length() - SUFFIX.length());
         StubFileName parsed = StubFileName.parse(specification);
         Throwable error = null;
+        Path replaced = null;
         try {
-            registry.register(className, parsed.method(), parsed.name(), Files.readString(file));
+            if ((className + specification).indexOf(UNREADABLE) >= 0) {
+                throw new SidedoorException(ErrorCode.INVALID_REQUEST,
+                        "ファイル名を読めません。文字コードの設定(LC_ALL など)を UTF-8 にしてください");
+            }
+            Stub stub = registry.register(className, parsed.method(), parsed.name(), read(file));
+            replaced = registered.put(List.of(stub.className(), stub.notation(), stub.name()), file);
         } catch (IOException | RuntimeException | LinkageError e) {
             error = e;
             LOG.warn("スタブを登録できません: {}: {}", file, describe(e));
             LOG.debug("登録に失敗した原因: {}", file, e);
         }
         AuditLog.record("STUB_PUT", className, specification, result(error), file.toString(), null);
+        if (replaced != null) {
+            // 登録はできているので、監査ログには成功として残す。
+            error = new SidedoorException(ErrorCode.INVALID_REQUEST,
+                    "%s と同じスタブを指すので、置き換えました。どちらかを消してください".formatted(replaced));
+            LOG.warn("スタブのファイルが重なっています: {}: {}", file, error.getMessage());
+        }
         return new StubFileResult(file, className, parsed.method(), parsed.name(), error);
+    }
+
+    private static String read(Path file) throws IOException {
+        try {
+            return Files.readString(file);
+        } catch (CharacterCodingException e) {
+            throw new SidedoorException(ErrorCode.INVALID_REQUEST, "UTF-8 として読み込めません", e);
+        }
     }
 
     private static String describe(Throwable e) {

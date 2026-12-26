@@ -37,8 +37,16 @@ abstract class FileCommand extends BaseCommand {
     @Parameters(arity = "1..*", paramLabel = "DIR", description = "スクリプトファイルのルートのディレクトリ(複数指定可)")
     List<Path> dirs;
 
-    /** 1件の結果。{@code response} は応答本文、{@code error} は応答が得られなかったときの説明。 */
+    /** 1件の結果。{@code response} は応答本文、{@code error} は応答が得られなかったか、応答だけでは分からない誤りがあるときの説明。 */
     record Result(ScriptFile file, boolean ok, @Nullable JsonNode response, @Nullable String error, List<String> details) {
+    }
+
+    /**
+     * 全件を処理した後に、ファイルにないスタブを外した結果。
+     *
+     * @param errors 外さなかったか、外せなかった理由
+     */
+    record Removal(List<StubCommand.Target> removed, List<String> errors) {
     }
 
     /**
@@ -53,7 +61,17 @@ abstract class FileCommand extends BaseCommand {
         return reply.ok();
     }
 
+    /** 成功の応答でも、失敗とする理由。なければ null。 */
+    @Nullable String problem(ScriptFile file, JsonNode body) {
+        return null;
+    }
+
     abstract List<String> successDetails(JsonNode body);
+
+    /** 全件を処理した後に、ファイルにないスタブを外す。外すように指定されていなければ、何もせずに null を返す。 */
+    @Nullable Removal removeOthers(Api api, List<Result> results) {
+        return null;
+    }
 
     @Override
     public Integer call() {
@@ -71,36 +89,45 @@ abstract class FileCommand extends BaseCommand {
         }
 
         List<Result> results = new ArrayList<>();
+        Removal removal;
         try (Api api = new Api(settings)) {
             for (ScriptFile f : files) {
                 results.add(process(api, f));
             }
+            removal = removeOthers(api, results);
         }
         long ng = results.stream().filter(r -> !r.ok()).count();
         if (settings.json()) {
-            printJson(results, ng);
+            printJson(results, ng, removal);
         } else {
-            printText(results, ng);
+            printText(results, ng, removal);
         }
-        return ng == 0 ? 0 : 1;
+        return ng == 0 && (removal == null || removal.errors().isEmpty()) ? 0 : 1;
     }
 
-    private Result process(Api api, ScriptFile f) {
+    Result process(Api api, ScriptFile f) {
+        if (f.garbled()) {
+            return failed(f, null, "ファイル名を読めません。文字コードの設定(LC_ALL など)を UTF-8 にしてください");
+        }
         Api.Reply reply;
         try {
             reply = send(api, f);
         } catch (IOException e) {
-            String msg = "読み込めません: " + e.getMessage();
-            return new Result(f, false, null, msg, List.of("error: " + msg));
+            return failed(f, null, "読み込めません: " + e.getMessage());
         }
         JsonNode body = reply.body();
         if (body != null && succeeded(reply)) {
-            return new Result(f, true, body, null, successDetails(body));
+            String problem = problem(f, body);
+            return problem == null ? new Result(f, true, body, null, successDetails(body)) : failed(f, body, problem);
         }
         return new Result(f, false, reply.body(), reply.error(), Render.failure(reply));
     }
 
-    private void printJson(List<Result> results, long ng) {
+    private static Result failed(ScriptFile f, @Nullable JsonNode response, String error) {
+        return new Result(f, false, response, error, List.of("error: " + error));
+    }
+
+    private void printJson(List<Result> results, long ng, @Nullable Removal removal) {
         ObjectNode doc = Json.MAPPER.createObjectNode();
         doc.put("total", results.size());
         doc.put("ok", results.size() - ng);
@@ -122,10 +149,20 @@ abstract class FileCommand extends BaseCommand {
                 o.put("error", r.error());
             }
         }
+        if (removal != null) {
+            var removed = doc.putArray("removed");
+            for (StubCommand.Target stub : removal.removed()) {
+                stub.query().forEach(removed.addObject()::put);
+            }
+            if (!removal.errors().isEmpty()) {
+                doc.put("error", String.join("\n", removal.errors()));
+            }
+            printErrors(removal);
+        }
         root().printJson(doc);
     }
 
-    private void printText(List<Result> results, long ng) {
+    private void printText(List<Result> results, long ng, @Nullable Removal removal) {
         var out = root().out();
         for (Result r : results) {
             out.println((r.ok() ? "OK " : "NG ") + r.file().path());
@@ -136,6 +173,16 @@ abstract class FileCommand extends BaseCommand {
                 out.println(Render.indent(d, "  "));
             }
         }
-        out.println("total=" + results.size() + " ok=" + (results.size() - ng) + " ng=" + ng);
+        String total = "total=" + results.size() + " ok=" + (results.size() - ng) + " ng=" + ng;
+        if (removal != null) {
+            removal.removed().forEach(stub -> out.println("REMOVED " + stub));
+            printErrors(removal);
+            total += " removed=" + removal.removed().size();
+        }
+        out.println(total);
+    }
+
+    private void printErrors(Removal removal) {
+        removal.errors().forEach(error -> root().err().println("エラー: " + error));
     }
 }

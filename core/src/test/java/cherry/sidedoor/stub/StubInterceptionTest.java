@@ -26,6 +26,7 @@ import java.lang.reflect.UndeclaredThrowableException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -91,10 +92,14 @@ public class StubInterceptionTest {
 
         List<Dto> dtos();
 
+        CompletableFuture<Dto> later();
+
         default String defaultMethod() {
             return "original";
         }
     }
+
+    private static final CompletableFuture<Dto> LATER = new CompletableFuture<>();
 
     abstract static class Base<T> implements Finder<T> {
 
@@ -141,6 +146,11 @@ public class StubInterceptionTest {
         @Override
         public List<Dto> dtos() {
             return List.of();
+        }
+
+        @Override
+        public CompletableFuture<Dto> later() {
+            return LATER;
         }
     }
 
@@ -372,6 +382,19 @@ public class StubInterceptionTest {
         assertThat(calculator.decimal(BigDecimal.ONE)).isNull();
         register(Service.class, "nothing", "'捨てられる値'");
         calculator.nothing();
+    }
+
+    @Test
+    void 非同期のメソッドの戻り値は値だけを書けばよくproceedの値は変えない() {
+        register(Service.class, "later", "({id: 1})");
+        assertThat(calculator.later()).isCompletedWithValue(new Dto(1L));
+        register(Service.class, "later", "null");
+        assertThat(calculator.later()).isCompletedWithValue(null);
+        register(Service.class, "later", "proceed()");
+        assertThat(calculator.later()).isSameAs(LATER);
+        register(Service.class, "later", "if (false) null");
+        assertThatExceptionOfType(StubExecutionException.class).isThrownBy(() -> calculator.later())
+                .withMessageContaining("スクリプトが値を返していません");
     }
 
     /** 条件に合わないときの proceed() の書き忘れに、気付けるようにする。 */

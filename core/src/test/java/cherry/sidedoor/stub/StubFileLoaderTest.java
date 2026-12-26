@@ -21,18 +21,26 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.IOException;
-import java.nio.charset.CharacterCodingException;
+import java.nio.file.FileSystem;
 import java.nio.file.FileSystemLoopException;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.support.StaticApplicationContext;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import cherry.sidedoor.ErrorCode;
 import cherry.sidedoor.SidedoorException;
 import cherry.sidedoor.resolve.ClassResolver;
@@ -64,6 +72,27 @@ class StubFileLoaderTest {
             new ScriptEvaluator(new StaticApplicationContext(), getClass().getClassLoader()));
 
     private final StubFileLoader loader = new StubFileLoader(registry);
+
+    /** 一括登録のログと、監査ログ。 */
+    private final ListAppender<ILoggingEvent> events = new ListAppender<>();
+
+    private final List<Logger> loggers = List.of((Logger) LoggerFactory.getLogger(StubFileLoader.class),
+            (Logger) LoggerFactory.getLogger("cherry.sidedoor.audit"));
+
+    @BeforeEach
+    void captureLogs() {
+        events.start();
+        loggers.forEach(logger -> logger.addAppender(events));
+    }
+
+    @AfterEach
+    void releaseLogs() {
+        loggers.forEach(logger -> logger.detachAppender(events));
+    }
+
+    private List<String> logs() {
+        return events.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+    }
 
     private Path write(String path, String content) throws IOException {
         Path file = root.resolve(path);
@@ -105,10 +134,55 @@ class StubFileLoaderTest {
                 .extracting(result -> ((SidedoorException) result.error()).code())
                 .containsExactlyInAnyOrder(ErrorCode.CLASS_NOT_FOUND, ErrorCode.CLASS_NOT_FOUND,
                         ErrorCode.METHOD_NOT_FOUND, ErrorCode.METHOD_AMBIGUOUS, ErrorCode.INVALID_REQUEST,
-                        ErrorCode.INVALID_REQUEST, ErrorCode.SCRIPT_ERROR);
-        assertThat(results).filteredOn(result -> result.method().equals("broken")).singleElement()
-                .extracting(StubFileResult::error).isInstanceOf(CharacterCodingException.class);
+                        ErrorCode.INVALID_REQUEST, ErrorCode.INVALID_REQUEST, ErrorCode.SCRIPT_ERROR);
         assertThat(registry.list(null)).hasSize(1);
+    }
+
+    @Test
+    void UTF8でない中身は理由が分かる失敗にする() throws IOException {
+        Path file = write(NAME + "/text.js", "");
+        Files.write(file, new byte[] { '\'', (byte) 0x82, (byte) 0xa0, '\'' });
+        assertThat(loader.load(root)).singleElement().extracting(StubFileResult::error)
+                .isInstanceOf(SidedoorException.class).hasToString(SidedoorException.class.getName() + ": UTF-8 として読み込めません");
+        assertThat(logs()).contains("スタブを登録できません: " + file + ": INVALID_REQUEST: UTF-8 として読み込めません");
+    }
+
+    /** 片方が黙って効かなくなるのを防ぐ。 */
+    @Test
+    void 同じスタブを指すファイルは後のものを失敗にする() throws IOException {
+        Path first = write("a/" + NAME + "/text.js", "'先'");
+        Path second = write("b/" + NAME + "/text(String).js", "'後'");
+        write("b/" + NAME + "/text(String)@別の名前.js", "'別'");
+        write("c/" + NAME + "/text.js", "var x = ;");
+
+        List<StubFileResult> results = loader.load(root);
+
+        assertThat(results).extracting(StubFileResult::succeeded).containsExactly(true, false, true, false);
+        assertThat(results.get(1).error()).isInstanceOf(SidedoorException.class)
+                .hasMessage("%s と同じスタブを指すので、置き換えました。どちらかを消してください", first);
+        assertThat(results.get(3).error()).as("置き換えていない").extracting(e -> ((SidedoorException) e).code())
+                .isEqualTo(ErrorCode.SCRIPT_ERROR);
+        assertThat(registry.get(NAME, "text").script()).isEqualTo("'後'");
+        // 監査ログには、スタブが置き換わったことが残る。
+        assertThat(logs()).contains("STUB_PUT class=" + NAME + " method=text(String) result=OK from=" + second,
+                "スタブのファイルが重なっています: " + second + ": " + results.get(1).error().getMessage());
+        assertThat(loader.load(root.resolve("b"))).as("別の回の登録との重なりは、失敗にしない").allMatch(StubFileResult::succeeded);
+    }
+
+    /** 文字化けした名前のファイルを作れない環境でも試せるよう、ZIP の中に作る。 */
+    @Test
+    void 文字化けしたファイル名は登録せずに失敗にする() throws IOException {
+        try (FileSystem zip = FileSystems.newFileSystem(root.resolve("stubs.zip"), Map.of("create", "true"))) {
+            for (String name : List.of(NAME + "/text@\uFFFD\uFFFD.js", NAME + "/number(\uFFFD).js", "a.\uFFFD/text.js")) {
+                Path file = zip.getPath("/stubs/" + name);
+                Files.createDirectories(file.getParent());
+                Files.writeString(file, "'x'");
+            }
+            assertThat(loader.load(zip.getPath("/stubs"))).hasSize(3).allSatisfy(result -> assertThat(result.error())
+                    .isInstanceOf(SidedoorException.class)
+                    .hasMessage("ファイル名を読めません。文字コードの設定(LC_ALL など)を UTF-8 にしてください"));
+        }
+        assertThat(registry.list(null)).isEmpty();
     }
 
     @Test

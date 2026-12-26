@@ -72,6 +72,11 @@ record ScriptFile(Path path, String className, String method, String name) {
                 : new ScriptFile(path, className, specification.substring(0, at), specification.substring(at + 1));
     }
 
+    /** 読めなかった文字のある名前か。文字コードの設定が合わないと、違う名前が、どれも同じ文字の並びになる。 */
+    boolean garbled() {
+        return (className + method + name).indexOf('\uFFFD') >= 0;
+    }
+
     /** 名前があれば、{@code @名前} を付ける。 */
     String named(String method) {
         return name.isEmpty() ? method : method + "@" + name;

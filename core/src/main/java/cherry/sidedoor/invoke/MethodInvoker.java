@@ -19,9 +19,17 @@ package cherry.sidedoor.invoke;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
@@ -45,6 +53,9 @@ import cherry.sidedoor.script.ValueConverter;
 /** 名前で指定されたメソッドを、スクリプトで作った引数で呼び出す。 */
 public class MethodInvoker {
 
+    /** 終わらない処理を呼び出しても、いつかは結果を返せるようにする。 */
+    private static final Duration TIMEOUT = Duration.ofSeconds(60);
+
     private final ClassResolver classResolver;
 
     private final BeanResolver beanResolver;
@@ -53,16 +64,25 @@ public class MethodInvoker {
 
     private final ValueConverter valueConverter;
 
+    private final Duration timeout;
+
     public MethodInvoker(ClassResolver classResolver, BeanResolver beanResolver, ScriptEvaluator scriptEvaluator,
             ValueConverter valueConverter) {
+        this(classResolver, beanResolver, scriptEvaluator, valueConverter, TIMEOUT);
+    }
+
+    /** @param timeout 非同期のメソッドが終わるのを待つ上限 */
+    MethodInvoker(ClassResolver classResolver, BeanResolver beanResolver, ScriptEvaluator scriptEvaluator,
+            ValueConverter valueConverter, Duration timeout) {
         this.classResolver = classResolver;
         this.beanResolver = beanResolver;
         this.scriptEvaluator = scriptEvaluator;
         this.valueConverter = valueConverter;
+        this.timeout = timeout;
     }
 
     /**
-     * メソッドを呼び出す。
+     * メソッドを呼び出す。非同期のメソッドなら、終わるのを待ち、その値か例外を結果とする。
      *
      * @param method メソッドの指定
      * @param beanName Bean 名。null または空白なら、型だけで決める
@@ -78,9 +98,10 @@ public class MethodInvoker {
 
         String notation = MethodNotation.canonical(resolved);
         InvocationTarget target = InvocationTarget.select(resolved, bean);
+        Object returned;
         try {
             target.method().trySetAccessible();
-            return new InvocationResult(type.getName(), notation, target.method().invoke(target.object(), args), null);
+            returned = target.method().invoke(target.object(), args);
         } catch (InvocationTargetException e) {
             return new InvocationResult(type.getName(), notation, null, e.getTargetException());
         } catch (LinkageError e) {
@@ -90,6 +111,58 @@ public class MethodInvoker {
         } catch (IllegalAccessException e) {
             throw new IllegalStateException("メソッドにアクセスできません: %s#%s".formatted(type.getName(), notation), e);
         }
+        Future<?> future = toFuture(returned);
+        return future == null ? new InvocationResult(type.getName(), notation, returned, null)
+                : await(type.getName(), notation, future);
+    }
+
+    /** 非同期のメソッドの戻り値なら、終わるのを待てるものにする。そうでなければ null。 */
+    private static @Nullable Future<?> toFuture(@Nullable Object returned) {
+        if (returned instanceof CompletionStage<?> stage) {
+            // get や toCompletableFuture を使えないものもあるので、終わったことを知らせてもらう。
+            CompletableFuture<@Nullable Object> future = new CompletableFuture<>();
+            stage.whenComplete((value, thrown) -> {
+                if (thrown == null) {
+                    future.complete(value);
+                } else {
+                    future.completeExceptionally(thrown);
+                }
+            });
+            return future;
+        }
+        return returned instanceof Future<?> future ? future : null;
+    }
+
+    /** 非同期のメソッドが終わるのを待つ。待たずに返すと、後で失敗しても、成功したように見える。 */
+    private InvocationResult await(String className, String notation, Future<?> future) {
+        Throwable thrown;
+        try {
+            return new InvocationResult(className, notation, future.get(timeout.toNanos(), TimeUnit.NANOSECONDS), null);
+        } catch (ExecutionException e) {
+            thrown = original(e);
+        } catch (TimeoutException e) {
+            thrown = new TimeoutException("%d秒待っても終わりませんでした".formatted(timeout.toSeconds()));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            thrown = e;
+        } catch (RuntimeException e) {
+            // 取り消されたとき(CancellationException)など。
+            thrown = e;
+        }
+        return new InvocationResult(className, notation, null, thrown);
+    }
+
+    /** 非同期の処理の仕組みが包んだ例外から、もとの例外を取り出す。 */
+    private static Throwable original(ExecutionException e) {
+        Throwable original = e;
+        while (original instanceof ExecutionException || original instanceof CompletionException) {
+            Throwable cause = original.getCause();
+            if (cause == null) {
+                break;
+            }
+            original = cause;
+        }
+        return original;
     }
 
     /** スクリプトを評価し、引数の並びにする。 */

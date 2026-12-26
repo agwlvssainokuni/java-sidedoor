@@ -99,6 +99,32 @@ for (const keyed of [false, true]) {
       expect(await stubbed1()).toBe('1235')
     })
 
+    test('stub put --replace は、ファイルの中身と同じにし、失敗があれば外さない', async () => {
+      const file = (name: string) => `${SAMPLE}/toBeStubbed1(Integer,Integer)${name}.js`
+      const dir = scriptDir({ [file('@a')]: 'proceed() + 1', [file('')]: '5' })
+      expect((await stack.runCli(['stub', 'put', dir])).code).toBe(0)
+      expect(await stubbed1()).toBe('6')
+
+      // 名前を替え、1つ消す。
+      rmSync(path.join(dir, file('@a')))
+      rmSync(path.join(dir, file('')))
+      scriptDir({ [file('@b')]: 'proceed() + 2' })
+      expect((await stack.runCli(['stub', 'put', dir])).stdout).toContain('total=1 ok=1 ng=0\n')
+      expect(await stubbed1(), '--replace がなければ、前のものが残る').toBe('8')
+      scriptDir({ [file('@誤り')]: '1 +' })
+      const failed = await stack.runCli(['stub', 'put', dir, '--replace'])
+      expect(failed.code).toBe(1)
+      expect(failed.stderr).toContain('失敗したファイルがあるので、ほかのスタブを外しませんでした')
+      expect(await stubbed1()).toBe('8')
+
+      rmSync(path.join(dir, file('@誤り')))
+      const replaced = await stack.runCli(['stub', 'put', dir, '--replace'])
+      expect(replaced.code, replaced.stderr).toBe(0)
+      expect(replaced.stdout).toMatch(/REMOVED .*#toBeStubbed1\(.*\)@a\n/)
+      expect(replaced.stdout).toContain('total=1 ok=1 ng=0 removed=2\n')
+      expect(await stubbed1()).toBe('1236')
+    })
+
     test('stub list と clear', async () => {
       expect((await stack.runCli(['stub', 'put', samples('stub-samples')])).code).toBe(0)
 
