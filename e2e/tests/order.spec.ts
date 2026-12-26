@@ -17,6 +17,7 @@
 import path from 'node:path'
 import { expect, test } from '../helpers/fixtures'
 import { root, startStack, type Stack } from '../helpers/stack'
+import { register } from '../helpers/ui'
 
 const SHOP = 'cherry.sidedoor.demo.shop'
 const SHOP_STUBS = path.join(root, 'demo', 'shop-stubs')
@@ -76,8 +77,7 @@ test.describe('注文のシナリオ', () => {
       await prepare.click()
       await expect(page.getByText('記録と同じ結果になることを確かめたスクリプトを入れました。')).toBeVisible()
       await expect(page.getByText('続きとして読まれます')).toHaveCount(0)
-      await page.getByRole('button', { name: '登録' }).click()
-      await expect(page.getByText('登録しました。')).toBeVisible()
+      await register(page)
     }
     expect(await order('E-001', 'P001')).toBe(201)
 
@@ -120,8 +120,7 @@ test.describe('注文のシナリオ', () => {
       await expect(editor).toContainText(`if (arg0 === "${orderNo}"`)
       if (orderNo === 'F-001') await expect(addTo).toHaveCount(0)
       else await expect(addTo).toBeChecked()
-      await page.getByRole('button', { name: '登録' }).click()
-      await expect(page.getByText('登録しました。')).toBeVisible()
+      await register(page)
     }
     await expect(editor).toContainText('if (arg0 === "F-001"')
 
@@ -135,12 +134,7 @@ test.describe('注文のシナリオ', () => {
 
   test('取消しのスタブを当てた成功には、更新を取り消した印が付く。外部への作用は別に差し替える', async ({ page }) => {
     await stack.clearStubs()
-    expect((await stack.demoFetch('/sidedoor/v1/records', { method: 'DELETE' })).status).toBe(200)
-    expect((await stack.demoFetch('/sidedoor/v1/recording', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: true }),
-    })).status).toBe(200)
+    await stack.startRecording()
     expect(await order('G-001', 'P002')).toBe(201)
     expect(await order('G-001', 'P002')).toBe(409)
 
@@ -154,8 +148,7 @@ test.describe('注文のシナリオ', () => {
     // 登録する場面でも、外部への作用は取り消せないことが分かる。
     await expect(page.getByText('更新だけを取り消すスクリプトを入れました。')).toBeInViewport({ ratio: 1 })
     await expect(page.getByText('データベースの外への作用は取り消せないので、別に差し替えてください。「登録」を押すと効きます。')).toBeVisible()
-    await page.getByRole('button', { name: '登録' }).click()
-    await expect(page.getByText('登録しました。')).toBeVisible()
+    await register(page)
 
     // 1回目は成功と返るが、注文は残らない。
     expect(await order('G-002', 'P002')).toBe(201)
@@ -175,8 +168,7 @@ test.describe('注文のシナリオ', () => {
     await expect(candidate).toContainText('PaymentGateway#charge(String,BigDecimal)')
     await expect(candidate).toContainText('"G-002"')
     await candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
-    await page.getByRole('button', { name: '登録' }).click()
-    await expect(page.getByText('登録しました。')).toBeVisible()
+    await register(page)
     for (let i = 0; i < 2; i++) expect(await order('G-002', 'P002')).toBe(201)
     await page.getByRole('tab', { name: '記録' }).click()
     await expect(placed).toHaveCount(4)
@@ -187,18 +179,8 @@ test.describe('注文のシナリオ', () => {
 
   test('スタブの値の誤りで失敗したとき、記録の内容の先頭で理由が分かる', async ({ page }) => {
     await stack.clearStubs()
-    const target = new URLSearchParams({ className: `${SHOP}.external.PaymentGateway`, method: 'charge' })
-    const stubbed = await stack.demoFetch(`/sidedoor/v1/stub?${target}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ script: "({paymentNo: 'T-1', orderNo: arg0, amount: arg1, paidAt: 'today'})" }),
-    })
-    expect(stubbed.status).toBe(200)
-    expect((await stack.demoFetch('/sidedoor/v1/recording', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: true }),
-    })).status).toBe(200)
+    await stack.putStub(`${SHOP}.external.PaymentGateway`, 'charge', "({paymentNo: 'T-1', orderNo: arg0, amount: arg1, paidAt: 'today'})")
+    await stack.startRecording()
     expect(await order('H-001', 'P002')).toBe(500)
 
     await page.goto(stack.consoleUrl)
@@ -215,12 +197,7 @@ test.describe('注文のシナリオ', () => {
 
   test('別の注文を基準にしてスタブを用意すると、ほかの注文にも効くことを知らせる', async ({ page }) => {
     await stack.clearStubs()
-    expect((await stack.demoFetch('/sidedoor/v1/records', { method: 'DELETE' })).status).toBe(200)
-    expect((await stack.demoFetch('/sidedoor/v1/recording', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: true }),
-    })).status).toBe(200)
+    await stack.startRecording()
     for (const [no, status] of [['J-001', 201], ['J-002', 201], ['J-002', 409]] as const) expect(await order(no, 'P002')).toBe(status)
 
     await page.goto(stack.consoleUrl)
@@ -253,12 +230,7 @@ test.describe('注文のシナリオ', () => {
 
   test('ログインのような呼出しが先に動いても、同じ注文の成功を基準に選ぶ', async ({ page }) => {
     await stack.clearStubs()
-    expect((await stack.demoFetch('/sidedoor/v1/records', { method: 'DELETE' })).status).toBe(200)
-    expect((await stack.demoFetch('/sidedoor/v1/recording', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: true }),
-    })).status).toBe(200)
+    await stack.startRecording()
     // 操作する人は、どの注文でも同じ。
     for (const [orderNo, status] of [['K-001', 201], ['K-002', 201], ['K-001', 409]] as const) {
       expect((await stack.demoFetch('/api/orders', {
@@ -286,13 +258,7 @@ test.describe('注文のシナリオ', () => {
   test('スタブ一覧で、スタブが動いた回数が分かる', async ({ page }) => {
     await stack.clearStubs()
     for (const [className, script] of [['external.MailClient', 'undefined'], ['admin.ShopAdmin', '({customers: [], stocks: [], orders: []})']] as const) {
-      const target = new URLSearchParams({ className: `${SHOP}.${className}`, method: className.endsWith('Admin') ? 'snapshot' : 'send' })
-      const stubbed = await stack.demoFetch(`/sidedoor/v1/stub?${target}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ script }),
-      })
-      expect(stubbed.status).toBe(200)
+      await stack.putStub(`${SHOP}.${className}`, className.endsWith('Admin') ? 'snapshot' : 'send', script)
     }
     await page.goto(stack.consoleUrl)
     const list = page.getByRole('region', { name: 'スタブ一覧' })
@@ -310,12 +276,7 @@ test.describe('注文のシナリオ', () => {
     const cancel = (orderNo: string) => post(`/api/orders/${orderNo}/cancellation`, undefined)
     await stack.clearStubs()
     for (const orderNo of ['N-001', 'N-002']) expect(await order(orderNo, 'P002')).toBe(201)
-    expect((await stack.demoFetch('/sidedoor/v1/records', { method: 'DELETE' })).status).toBe(200)
-    expect((await stack.demoFetch('/sidedoor/v1/recording', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: true }),
-    })).status).toBe(200)
+    await stack.startRecording()
     expect(await cancel('N-001')).toBe(200)
     expect(await cancel('N-001')).toBe(409)
 
@@ -331,8 +292,7 @@ test.describe('注文のシナリオ', () => {
     await points.getByRole('button', { name: '取消しのスタブを用意: CancellationService#cancel(String)' }).click()
     await expect(editor).toContainText('new Template(manager).execute(tx => {')
     await expect(page.getByText('メソッドの中で始まるトランザクションを、外側の1つにまとめて取り消します。')).toBeInViewport()
-    await page.getByRole('button', { name: '登録' }).click()
-    await expect(page.getByText('登録しました。')).toBeVisible()
+    await register(page)
 
     // 注文は取り消されないが、返金は外への作用なので、2回目は失敗する。
     expect(await cancel('N-002')).toBe(200)
@@ -344,8 +304,7 @@ test.describe('注文のシナリオ', () => {
     await page.getByRole('button', { name: '比べる' }).click()
     await expect(candidate).toContainText('PaymentGateway#refund(String)')
     await candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
-    await page.getByRole('button', { name: '登録' }).click()
-    await expect(page.getByText('登録しました。')).toBeVisible()
+    await register(page)
     for (let i = 0; i < 2; i++) expect(await cancel('N-002')).toBe(200)
     expect((await (await stack.demoFetch('/api/orders/N-002')).json()).status).toBe('ACCEPTED')
   })
@@ -353,12 +312,7 @@ test.describe('注文のシナリオ', () => {
   test('失敗を結果の型で返す処理でも、記録と同じ結果のスタブを用意できる', async ({ page }) => {
     const review = (customerId: string) => post('/api/reviews', { customerId, productCode: 'P002', rating: 4 })
     await stack.clearStubs()
-    expect((await stack.demoFetch('/sidedoor/v1/records', { method: 'DELETE' })).status).toBe(200)
-    expect((await stack.demoFetch('/sidedoor/v1/recording', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: true }),
-    })).status).toBe(200)
+    await stack.startRecording()
     expect(await review('C001')).toBe(201)
     expect(await review('C001')).toBe(409)
 
@@ -371,8 +325,7 @@ test.describe('注文のシナリオ', () => {
     await candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
     await expect(page.getByRole('textbox', { name: '戻り値のスクリプト' })).toContainText('return make("cherry.sidedoor.demo.shop.repository.ReviewResult$Posted"')
     await expect(page.getByText('記録と同じ結果になることを確かめたスクリプトを入れました。')).toBeVisible()
-    await page.getByRole('button', { name: '登録' }).click()
-    await expect(page.getByText('登録しました。')).toBeVisible()
+    await register(page)
     for (let i = 0; i < 2; i++) expect(await review('C001')).toBe(201)
     // 別の顧客の評価は、本当に登録される。
     expect(await review('C002')).toBe(201)
@@ -383,20 +336,10 @@ test.describe('注文のシナリオ', () => {
   test('スタブの値が基準と違うために失敗したら、候補にそのことを示す', async ({ page }) => {
     await stack.clearStubs()
     expect(await order('P-001', 'P002')).toBe(201)
-    expect((await stack.demoFetch('/sidedoor/v1/records', { method: 'DELETE' })).status).toBe(200)
-    expect((await stack.demoFetch('/sidedoor/v1/recording', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: true }),
-    })).status).toBe(200)
+    await stack.startRecording()
     expect(await ship('P-001')).toBe(201)
     // 状態を戻し忘れたスタブ。
-    const target = new URLSearchParams({ className: `${SHOP}.repository.OrderRepository`, method: 'findByOrderNo' })
-    expect((await stack.demoFetch(`/sidedoor/v1/stub?${target}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ script: "({orderNo: arg0, customerId: 'C001', productCode: 'P002', quantity: 1, amount: 800, status: 'SHIPPED', paymentNo: 'x', orderedAt: '2026-01-02T03:04:05'})" }),
-    })).status).toBe(200)
+    await stack.putStub(`${SHOP}.repository.OrderRepository`, 'findByOrderNo', "({orderNo: arg0, customerId: 'C001', productCode: 'P002', quantity: 1, amount: 800, status: 'SHIPPED', paymentNo: 'x', orderedAt: '2026-01-02T03:04:05'})")
     expect(await ship('P-001')).toBe(409)
 
     await page.goto(stack.consoleUrl)
@@ -453,8 +396,7 @@ test.describe('注文のシナリオ', () => {
     // 長いスクリプトでも、「登録」と、形の切替えが画面の中にある。
     await expect(page.getByRole('button', { name: '登録' })).toBeInViewport({ ratio: 1 })
     await expect(page.getByRole('radio', { name: 'いつも返す' })).toBeInViewport({ ratio: 1 })
-    await page.getByRole('button', { name: '登録' }).click()
-    await expect(page.getByText('登録しました。')).toBeVisible()
+    await register(page)
     // 注文の状態の確認は通り、次は配送業者への二重の依頼で失敗する。
     expect(await ship('E-004')).toBe(409)
     await page.getByRole('tab', { name: '記録' }).click()
@@ -463,8 +405,7 @@ test.describe('注文のシナリオ', () => {
     await expect(candidate).toContainText('CarrierClient#book(String,String)')
     await candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
     await expect(page.getByLabel('クラス')).toHaveValue(`${SHOP}.external.CarrierClient`)
-    await page.getByRole('button', { name: '登録' }).click()
-    await expect(page.getByText('登録しました。')).toBeVisible()
+    await register(page)
     expect(await ship('E-004')).toBe(201)
 
     // スタブを残したまま別の注文を出荷しても、その注文の内容になる。

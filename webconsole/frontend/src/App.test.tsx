@@ -14,9 +14,11 @@
  * limitations under the License.
  */
 
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from './App'
+import { type FakeServer, installFakeServer } from './testing/fakeServer'
+import { type User, flush, json, settle, tick, typeClass, useTimers } from './testing/helpers'
 import { reveal } from './reveal'
 
 // スクロールの量は reveal.test.ts で確かめる。ここでは、呼ばれるかどうかだけを見る。
@@ -30,95 +32,67 @@ const DUP = 'cherry.sidedoor.demo.Overloaded'
 const DUP_A = 'convert(a.Foo)'
 const DUP_B = 'convert(b.Foo)'
 
-interface Call { method: string; path: string; params: URLSearchParams; body?: any }
-let calls: Call[]
-let stubs: { className: string; method: string; script: string }[]
+let server: FakeServer
 let classDown = false
 let invokeHandler: (body: any) => Response | Promise<Response>
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
-
-function installFetch() {
-  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-    const u = new URL(url, 'http://x')
-    const call: Call = {
-      method: init?.method ?? 'GET',
-      path: u.pathname.replace('/sidedoor/v1', ''),
-      params: u.searchParams,
-      body: init?.body ? JSON.parse(init.body as string) : undefined,
+/** 知らないクラスは 404。単純名が同じオーバーロードを持つクラス(DUP)もある。 */
+function installServer() {
+  server = installFakeServer()
+  const classNotFound = (cn: string | null) => json(404, { code: 'CLASS_NOT_FOUND', message: `not found: ${cn}` })
+  const down = () => json(502, { code: 'BACKEND_UNAVAILABLE', message: 'down' })
+  server.handlers['GET /beans'] = ({ params }) => {
+    const cn = params.get('className')
+    if (classDown && cn) return down()
+    if (!cn) return json(200, { beans: [{ beanName: 'sampleService', className: SS }] })
+    return cn === SS || cn === DUP
+      ? json(200, { beans: [{ beanName: 'sampleService', className: cn }] })
+      : classNotFound(cn)
+  }
+  server.handlers['GET /methods'] = ({ params }) => {
+    const cn = params.get('className')
+    if (classDown && cn) return down()
+    if (cn === DUP) {
+      return json(200, { methods: [
+        { method: DUP_A, shortMethod: DUP_A, returnType: 'void', declaringClass: DUP },
+        { method: DUP_B, shortMethod: DUP_B, returnType: 'void', declaringClass: DUP },
+      ] })
     }
-    calls.push(call)
-    const cn = u.searchParams.get('className')
-    if (classDown && cn && /^(GET \/beans|GET \/methods)$/.test(`${call.method} ${call.path}`)) {
-      return json(502, { code: 'BACKEND_UNAVAILABLE', message: 'down' })
-    }
-    switch (`${call.method} ${call.path}`) {
-      case 'GET /beans':
-        if (!cn) return json(200, { beans: [{ beanName: 'sampleService', className: SS }] })
-        return cn === SS || cn === DUP
-          ? json(200, { beans: [{ beanName: 'sampleService', className: cn }] })
-          : json(404, { code: 'CLASS_NOT_FOUND', message: `not found: ${cn}` })
-      case 'GET /methods':
-        if (cn === DUP) {
-          return json(200, { methods: [
-            { method: DUP_A, shortMethod: DUP_A, returnType: 'void', declaringClass: DUP },
-            { method: DUP_B, shortMethod: DUP_B, returnType: 'void', declaringClass: DUP },
-          ] })
-        }
-        return cn === SS
-          ? json(200, { methods: [
-              { method: 'toBeInvoked0()', shortMethod: 'toBeInvoked0()', returnType: 'void', declaringClass: SS },
-              { method: M2, shortMethod: 'toBeInvoked2(Long,Long)', returnType: 'java.lang.Long', declaringClass: SS },
-              { method: FIND, shortMethod: 'findById(Object)', returnType: 'java.util.Optional', declaringClass: SS, actualMethod: 'findById(Long)' },
-            ] })
-          : json(404, { code: 'CLASS_NOT_FOUND', message: `not found: ${cn}` })
-      case 'GET /stubs':
-        return json(200, { stubs })
-      case 'DELETE /stubs': {
-        const n = stubs.length
-        stubs = []
-        return json(200, { removed: n })
-      }
-      case 'GET /stub': {
-        const s = stubs.find((x) => x.className === cn && x.method === u.searchParams.get('method'))
-        return s ? json(200, s) : json(404, { code: 'STUB_NOT_FOUND', message: 'none' })
-      }
-      case 'PUT /stub': {
-        const s = { className: cn!, method: u.searchParams.get('method')!, script: call.body.script }
-        stubs = [...stubs.filter((x) => x.method !== s.method), s]
-        return json(200, s)
-      }
-      case 'DELETE /stub': {
-        const before = stubs.length
-        stubs = stubs.filter((x) => !(x.className === cn && x.method === u.searchParams.get('method')))
-        return json(200, { removed: before - stubs.length })
-      }
-      case 'POST /invocations':
-        return invokeHandler(call.body)
-    }
-    return json(404, { code: 'X', message: call.path })
-  }))
+    return cn === SS
+      ? json(200, { methods: [
+          { method: 'toBeInvoked0()', shortMethod: 'toBeInvoked0()', returnType: 'void', declaringClass: SS },
+          { method: M2, shortMethod: 'toBeInvoked2(Long,Long)', returnType: 'java.lang.Long', declaringClass: SS },
+          { method: FIND, shortMethod: 'findById(Object)', returnType: 'java.util.Optional', declaringClass: SS, actualMethod: 'findById(Long)' },
+        ] })
+      : classNotFound(cn)
+  }
+  server.handlers['POST /invocations'] = (c) => invokeHandler(c.body)
 }
 
 const returned = (text: string) =>
   json(200, { outcome: 'RETURNED', className: SS, method: M2, type: 'java.lang.Long', value: 1, text })
 
 beforeEach(() => {
-  calls = []
-  stubs = []
   classDown = false
   invokeHandler = () => returned('7')
   vi.mocked(reveal).mockClear()
-  installFetch()
+  installServer()
 })
 afterEach(() => vi.unstubAllGlobals())
 
-async function selectTarget(user: ReturnType<typeof userEvent.setup>) {
+async function selectTarget(user: User) {
   await user.type(screen.getByLabelText('クラス'), SS)
   await user.tab() // blur で確定
   await waitFor(() => expect(screen.getByRole('option', { name: /toBeInvoked2/ })).toBeInTheDocument())
   await user.selectOptions(screen.getByLabelText('メソッド'), M2)
+}
+
+/** 対象(クラスとメソッド)を選ぶところまで進める。 */
+async function openTarget() {
+  const user = userEvent.setup()
+  render(<App />)
+  await selectTarget(user)
+  return user
 }
 
 describe('App', () => {
@@ -132,14 +106,12 @@ describe('App', () => {
     await user.click(run)
     const region = screen.getByRole('region', { name: '結果' })
     await within(region).findByText('7')
-    const body = calls.find((c) => c.path === '/invocations')!.body
+    const body = server.calls.find((c) => c.path === '/invocations')!.body
     expect(body).toEqual({ className: SS, method: M2 })
   })
 
   it('実際の型がある候補はそれを添えて表示し、ない候補は今までどおりに表示する', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await selectTarget(user)
+    await openTarget()
     const withActual = screen.getByRole('option', { name: 'findById(Object) [実際の型: Long] → Optional' })
     expect(withActual).toHaveValue(FIND)
     const without = screen.getByRole('option', { name: 'toBeInvoked2(Long,Long) → Long' })
@@ -148,13 +120,11 @@ describe('App', () => {
   })
 
   it('実際の型がある候補を選んでも、正規の method を送る', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await selectTarget(user)
+    const user = await openTarget()
     await user.selectOptions(screen.getByLabelText('メソッド'), FIND)
     await user.click(screen.getByRole('button', { name: '実行' }))
     await within(screen.getByRole('region', { name: '結果' })).findByText('7')
-    expect(calls.find((c) => c.path === '/invocations')!.body).toEqual({ className: SS, method: FIND })
+    expect(server.calls.find((c) => c.path === '/invocations')!.body).toEqual({ className: SS, method: FIND })
   })
 
   it('Bean を選ぶと beanName を送り、結果は text を表示する', async () => {
@@ -165,13 +135,11 @@ describe('App', () => {
     await user.selectOptions(screen.getByLabelText('Bean'), 'sampleService')
     await user.click(screen.getByRole('button', { name: '実行' }))
     await within(screen.getByRole('region', { name: '結果' })).findByText('9007199254740993')
-    expect(calls.find((c) => c.path === '/invocations')!.body.beanName).toBe('sampleService')
+    expect(server.calls.find((c) => c.path === '/invocations')!.body.beanName).toBe('sampleService')
   })
 
   it('CLASS_NOT_FOUND を入力欄の近くに表示し、クラスを変えると選択を消す', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await selectTarget(user)
+    const user = await openTarget()
     const input = screen.getByLabelText('クラス')
     await user.clear(input)
     await user.type(input, 'no.Such')
@@ -199,7 +167,7 @@ describe('App', () => {
     await within(region).findByText('java.lang.IllegalStateException')
     expect(within(region).getByText('java.io.IOException')).toBeInTheDocument()
     expect(within(region).getByText(/スタックトレース/)).toBeInTheDocument()
-    expect(calls.filter((c) => c.path === '/invocations')).toHaveLength(1)
+    expect(server.calls.filter((c) => c.path === '/invocations')).toHaveLength(1)
 
     invokeHandler = () => json(422, { code: 'SCRIPT_ERROR', message: 'bad syntax' })
     await user.click(screen.getByRole('button', { name: '実行' }))
@@ -208,9 +176,7 @@ describe('App', () => {
   })
 
   it('行末の ; がなく、次の行が続きとして読まれるときは注意し、直すと消える。実行と登録は止めない', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await selectTarget(user)
+    const user = await openTarget()
     const notice = (panel: string) => document.querySelector(`#op-panel-${panel} [aria-live] .notice.warn`)
 
     // user-event では [ と { を重ねて打つ。
@@ -231,9 +197,7 @@ describe('App', () => {
   })
 
   it('エラーのメッセージは改行を保って示し、同じ内容を例外のメッセージとして繰り返さない', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await selectTarget(user)
+    const user = await openTarget()
     const run = async (message: string, exception: object) => {
       invokeHandler = () => json(422, { code: 'X_ERROR', message, exception })
       await user.click(screen.getByRole('button', { name: '実行' }))
@@ -261,9 +225,7 @@ describe('App', () => {
   })
 
   it('JSON でない応答と 401 を区別する', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await selectTarget(user)
+    const user = await openTarget()
     invokeHandler = () => new Response('<html>x</html>', { status: 200, headers: { 'Content-Type': 'text/html' } })
     await user.click(screen.getByRole('button', { name: '実行' }))
     const region = screen.getByRole('region', { name: '結果' })
@@ -275,7 +237,7 @@ describe('App', () => {
 
   it('スタブ一覧から選ぶと対象とスクリプトに反映し、スタブのタブを開く', async () => {
     const user = userEvent.setup()
-    stubs = [{ className: SS, method: M2, script: '9999' }]
+    server.stubs = [{ className: SS, method: M2, script: '9999' }]
     render(<App />)
     const list = screen.getByRole('region', { name: 'スタブ一覧' })
     await user.click(await within(list).findByRole("button", { name: /^toBeInvoked2/ }))
@@ -290,9 +252,7 @@ describe('App', () => {
   })
 
   it('登録・解除の結果を表示し、一覧を更新する。全解除は画面内で確認する', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await selectTarget(user)
+    const user = await openTarget()
     await user.click(screen.getByRole('tab', { name: 'スタブ' }))
     await user.click(within(screen.getByRole('tabpanel')).getByRole('textbox', { name: '戻り値のスクリプト' }))
     await user.keyboard('42')
@@ -306,18 +266,18 @@ describe('App', () => {
     expect(await screen.findByText('解除しました。')).toBeInTheDocument()
     await waitFor(() => expect(within(list).getByText('登録済みのスタブはありません。')).toBeInTheDocument())
 
-    stubs = [{ className: SS, method: M2, script: '1' }]
+    server.stubs = [{ className: SS, method: M2, script: '1' }]
     await user.click(within(list).getByRole('button', { name: '再読込み' }))
     await within(list).findByText('toBeInvoked2(Long,Long)') // 届くまでは「全解除」を押せない
     await user.click(within(list).getByRole('button', { name: '全解除' }))
-    expect(stubs).toHaveLength(1) // 確認するまでは解除しない
+    expect(server.stubs).toHaveLength(1) // 確認するまでは解除しない
     await user.click(within(list).getByRole('button', { name: 'すべて解除する' }))
-    await waitFor(() => expect(stubs).toHaveLength(0))
+    await waitFor(() => expect(server.stubs).toHaveLength(0))
   })
 
   it('登録済みの対象を選んでも、編集中のスクリプトを黙って上書きしない', async () => {
     const user = userEvent.setup()
-    stubs = [{ className: SS, method: M2, script: '9999' }]
+    server.stubs = [{ className: SS, method: M2, script: '9999' }]
     render(<App />)
     await user.click(screen.getByRole('tab', { name: 'スタブ' }))
     await user.click(screen.getByRole('textbox', { name: '戻り値のスクリプト' }))
@@ -330,9 +290,7 @@ describe('App', () => {
   })
 
   it('履歴に残り、選ぶと反映され、消去できる', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await selectTarget(user)
+    const user = await openTarget()
     await user.click(screen.getByRole('textbox', { name: '引数のスクリプト' }))
     await user.keyboard('[[1, 2]')
     await user.click(screen.getByRole('button', { name: '実行' }))
@@ -397,8 +355,8 @@ describe('App', () => {
     expect(screen.getByRole('textbox', { name: '引数のスクリプト' })).toHaveTextContent('[5, 6]')
     expect(screen.getByRole('tab', { name: '呼出し' })).toHaveAttribute('aria-selected', 'true')
     await user.click(screen.getByRole('button', { name: '実行' }))
-    await waitFor(() => expect(calls.find((c) => c.path === '/invocations')).toBeDefined())
-    expect(calls.find((c) => c.path === '/invocations')!.body).toEqual({
+    await waitFor(() => expect(server.calls.find((c) => c.path === '/invocations')).toBeDefined())
+    expect(server.calls.find((c) => c.path === '/invocations')!.body).toEqual({
       className: SS, method: M2, beanName: 'sampleService', script: '[5, 6]',
     })
   })
@@ -417,9 +375,7 @@ describe('App', () => {
     afterEach(() => vi.restoreAllMocks())
 
     it('呼出し: <shortMethod>.js に、Bean を選んでいれば // @bean: を付けて保存する', async () => {
-      const user = userEvent.setup()
-      render(<App />)
-      await selectTarget(user)
+      const user = await openTarget()
       await user.selectOptions(screen.getByLabelText('Bean'), 'sampleService')
       await user.click(screen.getByRole('textbox', { name: '引数のスクリプト' }))
       await user.keyboard('[[1, 2]')
@@ -431,9 +387,7 @@ describe('App', () => {
     })
 
     it('実際の型がある候補でも、ファイル名は shortMethod にする', async () => {
-      const user = userEvent.setup()
-      render(<App />)
-      await selectTarget(user)
+      const user = await openTarget()
       await user.selectOptions(screen.getByLabelText('メソッド'), FIND)
       await user.click(screen.getByRole('textbox', { name: '引数のスクリプト' }))
       await user.keyboard('[[1]')
@@ -455,9 +409,7 @@ describe('App', () => {
     })
 
     it('スタブ: Bean の指定は付けず、戻り値のスクリプトをそのまま保存する', async () => {
-      const user = userEvent.setup()
-      render(<App />)
-      await selectTarget(user)
+      const user = await openTarget()
       await user.selectOptions(screen.getByLabelText('Bean'), 'sampleService')
       await user.click(screen.getByRole('tab', { name: 'スタブ' }))
       await user.click(screen.getByRole('textbox', { name: '戻り値のスクリプト' }))
@@ -479,7 +431,6 @@ describe('App', () => {
 })
 
 describe('App: 画面の構成', () => {
-  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 25)) })
   const follows = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
 
   it('「呼出し」のタブでは、結果が「実行」のすぐ下にあり、保存はその下にある', async () => {
@@ -510,9 +461,7 @@ describe('App: 画面の構成', () => {
   })
 
   it('「記録」のタブでは対象の欄が見えず、戻ると入力した内容・選択が残っている', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await selectTarget(user)
+    const user = await openTarget()
     const tabs = screen.getByRole('tablist')
     const top = tabs.getBoundingClientRect().top
     expect(screen.getByLabelText('クラス')).toBeVisible()
@@ -541,7 +490,6 @@ describe('App: 画面の構成', () => {
 
 describe('App: 結果を見える位置へ寄せる', () => {
   // 結果の文字が出てから effect が動くまでには間がある。動いたあとに、余分に動かないことまで見る。
-  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 25)) })
   const revealedOnce = async () => {
     await waitFor(() => expect(reveal).toHaveBeenCalled())
     await settle()
@@ -549,9 +497,7 @@ describe('App: 結果を見える位置へ寄せる', () => {
   }
 
   it('呼出しの結果が出たときに、結果の欄を対象にして1回だけ動く', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await selectTarget(user)
+    const user = await openTarget()
     expect(reveal).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: '実行' }))
     await within(screen.getByRole('region', { name: '結果' })).findByText('7')
@@ -562,9 +508,7 @@ describe('App: 結果を見える位置へ寄せる', () => {
 
   it('呼出しが失敗したときにも動く', async () => {
     invokeHandler = () => json(422, { code: 'SCRIPT_ERROR', message: 'bad syntax' })
-    const user = userEvent.setup()
-    render(<App />)
-    await selectTarget(user)
+    const user = await openTarget()
     await user.click(screen.getByRole('button', { name: '実行' }))
     await within(screen.getByRole('region', { name: '結果' })).findByText('bad syntax')
     await revealedOnce()
@@ -573,9 +517,7 @@ describe('App: 結果を見える位置へ寄せる', () => {
   it('結果が出る前(実行中)や、タブを移って戻っただけでは動かない', async () => {
     let release!: () => void
     invokeHandler = () => new Promise((resolve) => { release = () => resolve(returned('7')) })
-    const user = userEvent.setup()
-    render(<App />)
-    await selectTarget(user)
+    const user = await openTarget()
     await user.click(screen.getByRole('button', { name: '実行' }))
     expect(reveal).not.toHaveBeenCalled()
     release()
@@ -590,9 +532,7 @@ describe('App: 結果を見える位置へ寄せる', () => {
   it('応答を待つ間に別のタブへ移っていたら動かさない', async () => {
     let release!: () => void
     invokeHandler = () => new Promise((resolve) => { release = () => resolve(returned('7')) })
-    const user = userEvent.setup()
-    render(<App />)
-    await selectTarget(user)
+    const user = await openTarget()
     await user.click(screen.getByRole('button', { name: '実行' }))
     await user.click(screen.getByRole('tab', { name: 'スタブ' }))
     release()
@@ -604,28 +544,13 @@ describe('App: 結果を見える位置へ寄せる', () => {
 
 describe('クラス欄の入力による自動の確定', () => {
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    useTimers()
   })
   afterEach(() => vi.useRealTimers())
 
   // userEvent は実の setTimeout を待つので、偽物の間は fireEvent で操作する。
-  const flush = () =>
-    act(async () => {
-      for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r))
-    })
-  const tick = (ms: number) =>
-    act(async () => {
-      await vi.advanceTimersByTimeAsync(ms)
-      for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r))
-    })
   const input = () => screen.getByLabelText('クラス')
-  // 打鍵と同じ inputType の input イベントを送る(inputType なしは、候補の選択として即座に確定する)。
-  const typeClass = (v: string) => {
-    const el = input() as HTMLInputElement
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, v)
-    fireEvent(el, new InputEvent('input', { bubbles: true, inputType: 'insertText' }))
-  }
-  const classCalls = () => calls.filter((c) => c.params.get('className') && /^\/(beans|methods)$/.test(c.path))
+  const classCalls = () => server.calls.filter((c) => c.params.get('className') && /^\/(beans|methods)$/.test(c.path))
   const status = () => document.getElementById('class-status')!
   const runButton = () => screen.getByRole('button', { name: '実行' })
 
@@ -644,13 +569,13 @@ describe('クラス欄の入力による自動の確定', () => {
     await tick(399)
     expect(classCalls()).toHaveLength(0)
     await tick(1)
-    expect(calls.filter((c) => c.path === '/beans' && c.params.get('className') === SS)).toHaveLength(1)
-    expect(calls.filter((c) => c.path === '/methods')).toHaveLength(1)
+    expect(server.calls.filter((c) => c.path === '/beans' && c.params.get('className') === SS)).toHaveLength(1)
+    expect(server.calls.filter((c) => c.path === '/methods')).toHaveLength(1)
     fireEvent.change(screen.getByLabelText('メソッド'), { target: { value: M2 } })
     expect(runButton()).toBeEnabled()
     fireEvent.click(runButton())
     await flush()
-    expect(calls.find((c) => c.path === '/invocations')!.body).toEqual({ className: SS, method: M2 })
+    expect(server.calls.find((c) => c.path === '/invocations')!.body).toEqual({ className: SS, method: M2 })
     expect(classCalls()).toHaveLength(2)
   })
 
@@ -750,6 +675,6 @@ describe('クラス欄の入力による自動の確定', () => {
     typeClass(SS)
     fireEvent.keyDown(input(), { key: 'Enter' })
     await tick(1000)
-    expect(calls.filter((c) => c.path === '/methods')).toHaveLength(1)
+    expect(server.calls.filter((c) => c.path === '/methods')).toHaveLength(1)
   })
 })

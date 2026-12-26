@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 
 export const SAMPLE = 'cherry.sidedoor.demo.SampleService'
 
@@ -35,6 +35,12 @@ export async function setScript(page: Page, label: string, text: string) {
   await page.keyboard.press('ControlOrMeta+a')
   await page.keyboard.press('Delete')
   await page.keyboard.insertText(text)
+}
+
+/** 「登録」を押して、登録できたことを待つ。 */
+export async function register(page: Page) {
+  await page.getByRole('button', { name: '登録' }).click()
+  await expect(page.getByText('登録しました。')).toBeVisible()
 }
 
 /** セキュリティヘッダ(docs/architecture.md §5.1)。 */

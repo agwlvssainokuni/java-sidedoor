@@ -193,6 +193,13 @@ describe('基準になる成功の優先順', () => {
     expect(suggestPair([rec(4, 500, '"A"'), legacy, rec(2, 201, '"A"')])).toEqual({ baseId: 2, targetId: 4 })
   })
 
+  it('rolledBack があっても、選ぶ記録と注意は変わらない', () => {
+    const rolledBack = { ...rec(3, 201, '"A"'), rolledBack: true }
+    const list = [rec(4, 500, '"A"'), rolledBack, rec(2, 201, '"A"')]
+    expect(suggestPair(list)).toEqual({ baseId: 3, targetId: 4 })
+    expect(pairWarnings(rolledBack, list[0]!)).toEqual({ argumentsDiffer: false, baseReplaced: false })
+  })
+
   it('同順位なら新しいものを選ぶ', () => {
     expect(suggestPair([rec(4, 500, '"A"'), rec(3, 201, '"A"'), rec(2, 201, '"A"')])).toEqual({ baseId: 3, targetId: 4 })
     expect(suggestPair([rec(4, 500, '"A"'), rec(3, 201, '"B"', true), rec(2, 201, '"C"', true)])).toEqual({ baseId: 3, targetId: 4 })

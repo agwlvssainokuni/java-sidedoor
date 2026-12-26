@@ -28,12 +28,7 @@ test.describe('demo の注文の画面', () => {
   })
 
   test('注文・送り直し・出荷ができ、初期の状態に戻せる。一覧の取得は記録に残らない', async ({ page }) => {
-    const enabled = await stack.demoFetch('/sidedoor/v1/recording', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: true }),
-    })
-    expect(enabled.status).toBe(200)
+    await stack.setRecording(true)
 
     // Web コンソールと左右に並べたくらいの幅でも、結果が送ったボタンと一緒に見える。
     await page.setViewportSize({ width: 720, height: 800 })
@@ -102,13 +97,7 @@ test.describe('demo の注文の画面', () => {
     await expect(page.getByRole('region', { name: '注文の一覧' }).locator('tbody tr')).toHaveCount(1)
     await expect(first).not.toContainText(note)
 
-    const target = new URLSearchParams({ className: 'cherry.sidedoor.demo.shop.service.ShipmentService', method: 'ship' })
-    const stubbed = await stack.demoFetch(`/sidedoor/v1/stub?${target}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ script: "appctx.getBean('orderService').find(arg0)" }),
-    })
-    expect(stubbed.status).toBe(200)
+    await stack.putStub('cherry.sidedoor.demo.shop.service.ShipmentService', 'ship', "appctx.getBean('orderService').find(arg0)")
     await page.getByRole('button', { name: '出荷する' }).click()
     await expect(first).toContainText('出荷 A-002')
     await expect(first).toContainText(`${note}、注文の一覧では出荷済みになっていません`)
@@ -117,13 +106,7 @@ test.describe('demo の注文の画面', () => {
   test('スタブの誤りで失敗したときは、原因の確かめ方を示す', async ({ page }) => {
     await stack.demoFetch('/api/shop/reset', { method: 'POST' })
     await stack.clearStubs()
-    const target = new URLSearchParams({ className: 'cherry.sidedoor.demo.shop.repository.StockRepository', method: 'decrease' })
-    const stubbed = await stack.demoFetch(`/sidedoor/v1/stub?${target}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ script: "'abc'" }),
-    })
-    expect(stubbed.status).toBe(200)
+    await stack.putStub('cherry.sidedoor.demo.shop.repository.StockRepository', 'decrease', "'abc'")
 
     await page.goto(stack.demoUrl)
     await expect(page.locator('#order-no')).toHaveValue('A-001')

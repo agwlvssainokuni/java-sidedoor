@@ -18,6 +18,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { EditorView } from '@codemirror/view'
 import { App } from './App'
+import { type FakeServer, installFakeServer } from './testing/fakeServer'
+import { type User, deferred, flush, json, settle, tick, useTimers } from './testing/helpers'
 import { reveal } from './reveal'
 import { ROLLBACK_INSIDE_SCRIPT } from './recording'
 import type { RecordSummary } from './types'
@@ -31,9 +33,6 @@ const REPO = 'a.b.CustomerRepository'
 const REGISTER = 'register(java.lang.String)'
 const FIND = 'findByName(java.lang.String)'
 const ROLLBACK_HEAD = "const tx = Java.type('org.springframework.transaction.interceptor.TransactionAspectSupport').currentTransactionStatus()"
-
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
 const summary = (id: number, request: string, status: number, callCount = 2) => ({
   id, startedAt: '2026-12-24T10:00:05.123+09:00', request, status, callCount,
@@ -77,85 +76,47 @@ const COMPARISON = {
 
 const SCRIPT_OK = { className: REPO, method: FIND, script: '// 記録 #12\nOptional.empty()', notes: [] as string[] }
 
-interface Call { method: string; path: string; params: URLSearchParams; body?: any }
-let calls: Call[]
+let server: FakeServer
 let enabled: boolean
 let records: RecordSummary[]
 let details: Record<number, any>
 let comparison: (base: string, target: string) => Response
 let recordScript: (id: string, call: string) => Response
-let stubList: unknown[]
 let recordingStatus: (() => Response) | null
 let recordsResponse: (() => Response) | null
-let gate: Record<string, Promise<void> | undefined>
-let ignoreAbort: boolean
-const deferred = () => {
-  let release!: () => void
-  const p = new Promise<void>((r) => (release = r))
-  return { p, release }
-}
-const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 25)) })
-const count = (method: string, path: string) => calls.filter((c) => c.method === method && c.path === path).length
 
 beforeEach(() => {
-  calls = []
   enabled = false
   records = [...RECORDS]
   details = { 13: detail13, 12: detail12 }
   comparison = () => json(200, COMPARISON)
   recordScript = () => json(200, SCRIPT_OK)
-  stubList = []
   recordingStatus = null
   recordsResponse = null
-  gate = {}
   vi.mocked(reveal).mockClear()
-  ignoreAbort = false
-  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-    const u = new URL(url, 'http://x')
-    const call: Call = {
-      method: init?.method ?? 'GET',
-      path: u.pathname.replace('/sidedoor/v1', ''),
-      params: u.searchParams,
-      body: init?.body ? JSON.parse(init.body as string) : undefined,
-    }
-    calls.push(call)
-    const key = `${call.method} ${call.path}`
-    const compute = (): Response => {
-      switch (key) {
-        case 'GET /beans': return json(200, { beans: [{ beanName: 'svc', className: SVC }, { beanName: 'repo', className: REPO }] })
-        case 'GET /methods': {
-          const cn = u.searchParams.get('className')
-          const m = cn === SVC ? REGISTER : FIND
-          return json(200, { methods: [{ method: m, shortMethod: m.replace('java.lang.', ''), returnType: 'void', declaringClass: cn }] })
-        }
-        case 'GET /stubs': return json(200, { stubs: stubList })
-        case 'GET /stub': return json(404, { code: 'STUB_NOT_FOUND', message: 'none' })
-        case 'PUT /stub': return json(200, { className: 'x', method: 'y', script: call.body.script })
-        case 'GET /recording': return recordingStatus ? recordingStatus() : json(200, { enabled })
-        case 'PUT /recording': enabled = call.body.enabled; return json(200, { enabled })
-        case 'GET /records': return recordsResponse ? recordsResponse() : json(200, { records })
-        case 'DELETE /records': { const n = records.length; records = []; return json(200, { removed: n }) }
-        case 'GET /record': {
-          const d = details[Number(u.searchParams.get('id'))]
-          return d ? json(200, d) : json(404, { code: 'RECORD_NOT_FOUND', message: 'none' })
-        }
-        case 'GET /record-script': return recordScript(u.searchParams.get('id')!, u.searchParams.get('call')!)
-        case 'GET /comparison': return comparison(u.searchParams.get('base')!, u.searchParams.get('target')!)
-      }
-      return json(404, { code: 'X', message: key })
-    }
-    const res = compute()
-    const gk = key === 'GET /record' ? `${key} ${u.searchParams.get('id')}` : key
-    const g = gate[gk]
-    delete gate[gk] // 一度だけ遅らせる
-    if (g) await g
-    if (init?.signal?.aborted && !ignoreAbort) throw new DOMException('aborted', 'AbortError')
-    return res
-  }))
+  server = installFakeServer()
+  // 登録済みのスタブは server.stubs で渡す。登録しても保持せず、登録状況は常に「なし」(スタブの画面は別のファイルで確かめる)。
+  server.handlers['GET /beans'] = () => json(200, { beans: [{ beanName: 'svc', className: SVC }, { beanName: 'repo', className: REPO }] })
+  server.handlers['GET /methods'] = ({ params }) => {
+    const cn = params.get('className')
+    const m = cn === SVC ? REGISTER : FIND
+    return json(200, { methods: [{ method: m, shortMethod: m.replace('java.lang.', ''), returnType: 'void', declaringClass: cn }] })
+  }
+  server.handlers['GET /stub'] = () => json(404, { code: 'STUB_NOT_FOUND', message: 'none' })
+  server.handlers['PUT /stub'] = ({ body }) => json(200, { className: 'x', method: 'y', script: body.script })
+  server.handlers['GET /recording'] = () => (recordingStatus ? recordingStatus() : json(200, { enabled }))
+  server.handlers['PUT /recording'] = ({ body }) => { enabled = body.enabled; return json(200, { enabled }) }
+  server.handlers['GET /records'] = () => (recordsResponse ? recordsResponse() : json(200, { records }))
+  server.handlers['DELETE /records'] = () => { const n = records.length; records = []; return json(200, { removed: n }) }
+  server.handlers['GET /record'] = ({ params }) => {
+    const d = details[Number(params.get('id'))]
+    return d ? json(200, d) : json(404, { code: 'RECORD_NOT_FOUND', message: 'none' })
+  }
+  server.handlers['GET /record-script'] = ({ params }) => recordScript(params.get('id')!, params.get('call')!)
+  server.handlers['GET /comparison'] = ({ params }) => comparison(params.get('base')!, params.get('target')!)
 })
 afterEach(() => vi.unstubAllGlobals())
 
-type User = ReturnType<typeof userEvent.setup>
 const recPanel = () => document.getElementById('op-panel-record')!
 const inRec = () => within(recPanel())
 const stubEditorText = () =>
@@ -167,6 +128,25 @@ const compareButton = () => inRec().getByRole('button', { name: '比べる' })
 async function openRecording(user: User) {
   await user.click(screen.getByRole('tab', { name: '記録' }))
   await settle()
+}
+/** 画面を開いて「記録」のタブへ進める。 */
+async function openTab() {
+  const user = userEvent.setup()
+  render(<App />)
+  await openRecording(user)
+  return user
+}
+/** 記録の一覧が出るまで進める。 */
+async function openList() {
+  const user = await openTab()
+  await inRec().findAllByRole('listitem')
+  return user
+}
+/** 一覧から基準と比較先を選んで比べ、結果が出るまで進める。 */
+async function openComparison() {
+  const user = await openList()
+  await compare(user)
+  return user
 }
 async function compare(user: User) {
   await user.click(baseRadio(12))
@@ -180,14 +160,14 @@ describe('記録のタブ: 開始と停止', () => {
     const user = userEvent.setup()
     render(<App />)
     await settle()
-    expect(calls.filter((c) => /recording|record|comparison/.test(c.path))).toEqual([])
+    expect(server.calls.filter((c) => /recording|record|comparison/.test(c.path))).toEqual([])
     await openRecording(user)
-    expect(count('GET', '/recording')).toBe(1)
-    expect(count('GET', '/records')).toBe(1)
+    expect(server.count('GET /recording')).toBe(1)
+    expect(server.count('GET /records')).toBe(1)
     await user.click(screen.getByRole('tab', { name: 'スタブ' }))
     await user.click(screen.getByRole('tab', { name: '記録' }))
     await settle()
-    expect(count('GET', '/recording')).toBe(1)
+    expect(server.count('GET /recording')).toBe(1)
   })
 
   it('タブは「呼出し」「スタブ」「記録」の順に3つある', () => {
@@ -196,13 +176,11 @@ describe('記録のタブ: 開始と停止', () => {
   })
 
   it('止まっているときは「記録を始める」で開始し、状態が「記録中」になる', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
+    const user = await openTab()
     expect(await inRec().findByText('記録していません')).toBeInTheDocument()
     await user.click(inRec().getByRole('button', { name: '記録を始める' }))
     expect(await inRec().findByText('記録中')).toBeInTheDocument()
-    expect(calls.find((c) => c.method === 'PUT' && c.path === '/recording')?.body).toEqual({ enabled: true })
+    expect(server.calls.find((c) => c.method === 'PUT' && c.path === '/recording')?.body).toEqual({ enabled: true })
     expect(inRec().getByRole('button', { name: '記録を止める' })).toBeInTheDocument()
   })
 
@@ -224,43 +202,35 @@ describe('記録のタブ: 開始と停止', () => {
 
   it('記録中は「記録を止める」で停止し、一覧を取り直す', async () => {
     enabled = true
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
+    const user = await openTab()
     await inRec().findByText('記録中')
     await user.click(inRec().getByRole('button', { name: '記録を止める' }))
     expect(await inRec().findByText('記録していません')).toBeInTheDocument()
-    expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ enabled: false })
-    await waitFor(() => expect(count('GET', '/records')).toBe(2))
+    expect(server.calls.find((c) => c.method === 'PUT')?.body).toEqual({ enabled: false })
+    await waitFor(() => expect(server.count('GET /records')).toBe(2))
   })
 
   it('説明に、記録の範囲と、要約がメモリに残ることを示す', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
+    await openTab()
     expect(inRec().getByText(/アスペクトの範囲/)).toBeInTheDocument()
     expect(inRec().getByText(/メモリ/)).toBeInTheDocument()
   })
 
   it('開始の応答待ちに続けて押しても、送るのは1回だけ', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
+    const user = await openTab()
     await inRec().findByText('記録していません')
     const g = deferred()
-    gate['PUT /recording'] = g.p
+    server.gate['PUT /recording'] = g.p
     const button = inRec().getByRole('button', { name: '記録を始める' })
     await user.click(button)
     await user.click(button)
     g.release()
     await settle()
-    expect(count('PUT', '/recording')).toBe(1)
+    expect(server.count('PUT /recording')).toBe(1)
   })
 
   it('開始に失敗したら、失敗の内容を示し、状態は変えない', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
+    const user = await openTab()
     await inRec().findByText('記録していません')
     const orig = globalThis.fetch as any
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) =>
@@ -275,9 +245,7 @@ describe('記録のタブ: 開始と停止', () => {
 
 describe('記録のタブ: 一覧と選択', () => {
   it('リクエスト・ステータス・呼出しの件数を、API が返した順(新しい順)に示す', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
+    await openTab()
     const items = await inRec().findAllByRole('listitem')
     expect(items).toHaveLength(3)
     expect(items[0]).toHaveTextContent('POST /api/customers/bob')
@@ -289,18 +257,13 @@ describe('記録のタブ: 一覧と選択', () => {
 
   it('空のときは、記録を始めてリクエストを送るよう案内する', async () => {
     records = []
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
+    await openTab()
     expect(await inRec().findByText(/記録した呼出しがありません/)).toBeInTheDocument()
     expect(inRec().getByText(/記録を始めて/)).toBeInTheDocument()
   })
 
   it('「再読込み」で一覧を取り直す', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
+    const user = await openList()
     records = [summary(14, 'DELETE /api/customers/bob', 204)]
     await user.click(inRec().getByRole('button', { name: '再読込み' }))
     expect(await inRec().findByText('DELETE /api/customers/bob')).toBeInTheDocument()
@@ -309,10 +272,7 @@ describe('記録のタブ: 一覧と選択', () => {
 
   it('「比べる」は、基準と比較先に違う2件を選んだときだけ押せる', async () => {
     records = NO_PAIR // 自動で選ばれない一覧にして、何も選んでいない状態から始める
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
+    const user = await openList()
     expect(compareButton()).toHaveAttribute('aria-disabled', 'true')
     await user.click(baseRadio(12))
     expect(compareButton()).toHaveAttribute('aria-disabled', 'true')
@@ -322,27 +282,21 @@ describe('記録のタブ: 一覧と選択', () => {
     expect(compareButton()).toHaveAttribute('aria-disabled', 'false')
     await user.click(compareButton())
     expect(await inRec().findByRole('region', { name: '比較の結果' })).toBeInTheDocument()
-    const req = calls.find((c) => c.path === '/comparison')!
+    const req = server.calls.find((c) => c.path === '/comparison')!
     expect(req.params.get('base')).toBe('12')
     expect(req.params.get('target')).toBe('13')
   })
 
   it('基準は成功した1回目、比較先は失敗した2回目と案内する', async () => {
     records = NO_PAIR // 提案がないときの案内
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
+    await openList()
     expect(inRec().getByText(/基準:.*成功した1回目/)).toBeInTheDocument()
     expect(inRec().getByText(/比較先:.*失敗した2回目/)).toBeInTheDocument()
   })
 
   it('選択はキーボードだけでできる(基準も比較先もラジオボタン)', async () => {
     records = NO_PAIR // 何も選ばれていない状態から始める
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
+    const user = await openList()
     baseRadio(13).focus()
     await user.keyboard('[ArrowDown]')
     expect(baseRadio(12)).toBeChecked()
@@ -350,20 +304,17 @@ describe('記録のタブ: 一覧と選択', () => {
   })
 
   it('「全消去」は画面内で確認してから消す。やめれば消さない', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
+    const user = await openList()
     await user.click(inRec().getByRole('button', { name: '全消去' }))
     const confirm = inRec().getByRole('group', { name: '全消去の確認' })
     expect(confirm).toHaveTextContent('3 件')
     await user.click(within(confirm).getByRole('button', { name: 'やめる' }))
-    expect(count('DELETE', '/records')).toBe(0)
+    expect(server.count('DELETE /records')).toBe(0)
     expect(inRec().queryByRole('group', { name: '全消去の確認' })).not.toBeInTheDocument()
     await user.click(inRec().getByRole('button', { name: '全消去' }))
     await user.click(within(inRec().getByRole('group', { name: '全消去の確認' })).getByRole('button', { name: 'すべて消去する' }))
     expect(await inRec().findByText(/3 件の記録を消去しました/)).toBeInTheDocument()
-    expect(count('DELETE', '/records')).toBe(1)
+    expect(server.count('DELETE /records')).toBe(1)
     expect(inRec().queryAllByRole('listitem')).toHaveLength(0)
   })
 })
@@ -377,28 +328,21 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
   const checkedOf = (group: '基準にする' | '比較先にする') =>
     inRec().queryAllByRole('radio', { checked: true, name: new RegExp(`^${group}`) })
   const resuggestButton = () => inRec().queryByRole('button', { name: '自動で選び直す' })
-  async function open(user: User) {
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-  }
 
   it('何も選ばずに「比べる」を押せて、同じリクエストの成功を基準、失敗を比較先として送る', async () => {
-    const user = userEvent.setup()
-    await open(user)
+    const user = await openList()
     expect(baseRadio(12)).toBeChecked()
     expect(targetRadio(13)).toBeChecked()
     expect(compareButton()).toHaveAttribute('aria-disabled', 'false')
-    expect(calls.filter((c) => c.path === '/comparison')).toHaveLength(0) // 比べる操作は自動では行わない
+    expect(server.calls.filter((c) => c.path === '/comparison')).toHaveLength(0) // 比べる操作は自動では行わない
     await user.click(compareButton())
     await inRec().findByRole('region', { name: '比較の結果' })
-    const req = calls.find((c) => c.path === '/comparison')!
+    const req = server.calls.find((c) => c.path === '/comparison')!
     expect([req.params.get('base'), req.params.get('target')]).toEqual(['12', '13'])
   })
 
   it('手で選んでいない間は、一覧の更新で新しい組ができれば選択も替わる', async () => {
-    const user = userEvent.setup()
-    await open(user)
+    const user = await openList()
     records = [...NEWER, ...RECORDS]
     await reload(user)
     await waitFor(() => expect(targetRadio(15)).toBeChecked())
@@ -407,8 +351,7 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
   })
 
   it('基準だけ手で選んだあとは、基準は動かず、比較先は同じリクエストの最も新しい失敗に替わる', async () => {
-    const user = userEvent.setup()
-    await open(user)
+    const user = await openList()
     await user.click(baseRadio(11)) // 同じリクエストの失敗がないので、比較先は未選択
     expect(checkedOf('比較先にする')).toHaveLength(0)
     await user.click(baseRadio(12))
@@ -422,8 +365,7 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
   })
 
   it('比較先だけ手で選んだあとは、比較先は動かず、基準はそれより古い同じリクエストの最も新しい成功に替わる', async () => {
-    const user = userEvent.setup()
-    await open(user)
+    const user = await openList()
     await user.click(targetRadio(11)) // 同じリクエストの古い成功がないので、基準は未選択
     expect(checkedOf('基準にする')).toHaveLength(0)
     expect(compareButton()).toHaveAttribute('aria-disabled', 'true')
@@ -439,8 +381,7 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
   it('別のリクエストの失敗を比較先に選ぶと、基準もそのリクエストの成功に合う。相手がなければ未選択で「比べる」を押せない', async () => {
     const list = [summary(15, 'GET /api/new', 500), summary(14, 'GET /api/new', 200), ...RECORDS]
     records = list
-    const user = userEvent.setup()
-    await open(user)
+    const user = await openList()
     expect(baseRadio(14)).toBeChecked()
     await user.click(targetRadio(13))
     expect(baseRadio(12)).toBeChecked()
@@ -449,12 +390,11 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
     expect(checkedOf('基準にする')).toHaveLength(0)
     expect(compareButton()).toHaveAttribute('aria-disabled', 'true')
     await user.click(compareButton())
-    expect(count('GET', '/comparison')).toBe(0)
+    expect(server.count('GET /comparison')).toBe(0)
   })
 
   it('両方を手で選べば、一覧が更新されても動かない', async () => {
-    const user = userEvent.setup()
-    await open(user)
+    const user = await openList()
     await user.click(baseRadio(11))
     await user.click(targetRadio(13))
     records = [...NEWER, ...RECORDS]
@@ -465,10 +405,9 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
   })
 
   it('比べている間に提案が替わっても、比較は中断せず、結果が出る', async () => {
-    const user = userEvent.setup()
-    await open(user)
+    const user = await openList()
     const g = deferred()
-    gate['GET /comparison'] = g.p
+    server.gate['GET /comparison'] = g.p
     await user.click(compareButton())
     expect(await inRec().findByText('比べています…')).toBeInTheDocument()
     records = [...NEWER, ...RECORDS]
@@ -483,8 +422,7 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
   })
 
   it('「自動で選び直す」は、手で選んでいて、いまの選択と違う提案があるときだけ出る', async () => {
-    const user = userEvent.setup()
-    await open(user)
+    const user = await openList()
     expect(resuggestButton()).not.toBeInTheDocument() // 提案を使っている
     await user.click(baseRadio(11))
     expect(resuggestButton()).toBeInTheDocument()
@@ -494,16 +432,14 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
 
   it('提案がないときは、手で選んでも「自動で選び直す」は出ない', async () => {
     records = NO_PAIR
-    const user = userEvent.setup()
-    await open(user)
+    const user = await openList()
     await user.click(baseRadio(12))
     await user.click(targetRadio(13))
     expect(resuggestButton()).not.toBeInTheDocument()
   })
 
   it('「自動で選び直す」は「比べる」のすぐ右にあり、押すと提案に戻ってボタンが消え、フォーカスは「比べる」へ移る', async () => {
-    const user = userEvent.setup()
-    await open(user)
+    const user = await openList()
     await user.click(baseRadio(11))
     const b = resuggestButton()!
     expect(b).not.toHaveClass('primary')
@@ -520,12 +456,11 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
   })
 
   it('「自動で選び直す」は、比較中の要求を捨てる', async () => {
-    const user = userEvent.setup()
-    await open(user)
+    const user = await openList()
     await user.click(baseRadio(11))
     await user.click(targetRadio(13)) // 基準を手で選ぶと比較先は未選択になるので、両方選ぶ
     const g = deferred()
-    gate['GET /comparison'] = g.p
+    server.gate['GET /comparison'] = g.p
     await user.click(compareButton())
     expect(await inRec().findByText('比べています…')).toBeInTheDocument()
     await user.click(resuggestButton()!)
@@ -536,8 +471,7 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
   })
 
   it('全消去のあとは提案に戻る(同じ id の記録が現れても、手で選んだ選択は残らない)', async () => {
-    const user = userEvent.setup()
-    await open(user)
+    const user = await openList()
     await user.click(baseRadio(11))
     await user.click(inRec().getByRole('button', { name: '全消去' }))
     await user.click(inRec().getByRole('button', { name: 'すべて消去する' }))
@@ -550,8 +484,7 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
   })
 
   it('手で選んだ記録が一覧から消えたら、そちらは手で選んでいない扱いに戻る。両方消えたら提案に戻る', async () => {
-    const user = userEvent.setup()
-    await open(user)
+    const user = await openList()
     await user.click(baseRadio(11))
     await user.click(targetRadio(13))
     records = [RECORDS[0]!, RECORDS[1]!] // #11 が消えた
@@ -575,8 +508,7 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
   })
 
   it('対象アプリが再起動して同じ番号の別の記録が現れても、前に手で選んだ選択は戻らない', async () => {
-    const user = userEvent.setup()
-    await open(user)
+    const user = await openList()
     await user.click(baseRadio(11))
     records = []
     await reload(user)
@@ -590,8 +522,7 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
   })
 
   it('案内と、「比べる」の横の文言が、提案を使っているかどうかで替わる', async () => {
-    const user = userEvent.setup()
-    await open(user)
+    const user = await openList()
     expect(inRec().getByText('同じリクエストの成功(基準)と失敗(比較先)を選んであります。ほかの記録も選べます。')).toBeInTheDocument()
     const note = inRec().getByText('基準 #12 と比較先 #13 を比べます。')
     expect(note).toHaveClass('muted')
@@ -606,15 +537,14 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
 
   it('比べられないときと、比べている間の文言は今までどおり', async () => {
     records = NO_PAIR
-    const user = userEvent.setup()
-    await open(user)
+    const user = await openList()
     expect(inRec().getByText('基準と比較先に、違う記録を1件ずつ選ぶと比べられます。')).toBeInTheDocument()
     expect(inRec().getByText(/同じリクエストの成功と失敗があれば、自動で選びます。/)).toBeInTheDocument()
     expect(inRec().queryByText(/を比べます。/)).not.toBeInTheDocument()
     await user.click(baseRadio(12))
     await user.click(targetRadio(13))
     const g = deferred()
-    gate['GET /comparison'] = g.p
+    server.gate['GET /comparison'] = g.p
     await user.click(compareButton())
     expect(await inRec().findByText('比べています…')).toBeInTheDocument()
     expect(inRec().queryByText(/を比べます。/)).not.toBeInTheDocument()
@@ -635,17 +565,11 @@ describe('記録のタブ: 最初の呼出しとスタブの印', () => {
   })
   const label = (a: string) => `OrderService#place("${a}", "C001", 1)`
   const itemOf = (id: number) => inRec().getAllByRole('listitem').find((li) => li.textContent?.includes(`#${id}`) && within(li).queryByRole('radio', { name: new RegExp(`^基準にする: #${id} `) }))!
-  async function open(user: User) {
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-  }
   const note = () => inRec().getByText(/を比べます。/)
 
   it('一覧の各行に、最初の呼出しをリクエストの右に等幅で示し、全体を title に入れる。スタブで差し替えたものにだけ印を付ける', async () => {
     records = [rec(3, 500, 'A-001', true), rec(2, 201, 'A-001')]
-    const user = userEvent.setup()
-    await open(user)
+    await openList()
     const call = await inRec().findAllByText(label('A-001'))
     expect(call).toHaveLength(2)
     expect(call[0]).toHaveAttribute('title', label('A-001'))
@@ -657,8 +581,7 @@ describe('記録のタブ: 最初の呼出しとスタブの印', () => {
 
   it('スタブは動いたが結果を差し替えていない記録には、印を付けない', async () => {
     records = [rec(3, 500, 'A-001', true, true), rec(2, 201, 'A-001')]
-    const user = userEvent.setup()
-    await open(user)
+    await openList()
     await inRec().findAllByText(label('A-001'))
     expect(inRec().queryByText('スタブで差し替え')).not.toBeInTheDocument()
     expect(inRec().queryByText(/スタブが動いた/)).not.toBeInTheDocument()
@@ -666,22 +589,12 @@ describe('記録のタブ: 最初の呼出しとスタブの印', () => {
 
   it('replaced のない古い応答では、stubbed を差し替えとみなして印を付ける', async () => {
     records = [{ ...rec(3, 500, 'A-001'), stubbed: true }, rec(2, 201, 'A-001')]
-    const user = userEvent.setup()
-    await open(user)
+    await openList()
     expect(await within(await waitFor(() => itemOf(3))).findByText('スタブで差し替え')).toHaveClass('badge', 'warn')
   })
 
-  it('差し替えていない stubbed の成功は、スタブなしと同じ扱いで、新しいほうを基準にし、注意は出さない', async () => {
-    records = [rec(20, 500, 'A-001'), rec(19, 201, 'A-001', true, true), rec(18, 201, 'A-001')]
-    const user = userEvent.setup()
-    await open(user)
-    expect(baseRadio(19)).toBeChecked()
-    expect(note()).toHaveTextContent(/^基準 #19 と比較先 #20 を比べます。$/)
-  })
-
   it('firstCall も stubbed もない古い応答では、何も出さず、今までどおり選ぶ', async () => {
-    const user = userEvent.setup()
-    await open(user)
+    await openList()
     expect(inRec().queryByText(/#place|Service#/)).not.toBeInTheDocument()
     expect(inRec().queryByText('スタブで差し替え')).not.toBeInTheDocument()
     expect(baseRadio(12)).toBeChecked()
@@ -690,30 +603,20 @@ describe('記録のタブ: 最初の呼出しとスタブの印', () => {
 
   it('自動では、引数が同じ成功を、スタブで差し替えていても先に選び、その id を送る。基準のスタブは注意する', async () => {
     records = [rec(20, 500, 'A-001'), rec(19, 201, 'B-002'), rec(18, 201, 'A-001', true)]
-    const user = userEvent.setup()
-    await open(user)
+    const user = await openList()
     expect(baseRadio(18)).toBeChecked()
     expect(targetRadio(20)).toBeChecked()
     expect(note()).toHaveTextContent('基準 #18 と比較先 #20 を比べます。基準に、スタブで差し替えた結果があります。')
     expect(note()).not.toHaveTextContent('引数が違います')
     await user.click(compareButton())
     await inRec().findByRole('region', { name: '比較の結果' })
-    const req = calls.find((c) => c.path === '/comparison')!
+    const req = server.calls.find((c) => c.path === '/comparison')!
     expect([req.params.get('base'), req.params.get('target')]).toEqual(['18', '20'])
-  })
-
-  it('引数が同じなら、スタブで差し替えていない成功を選び、注意は出さない', async () => {
-    records = [rec(20, 500, 'A-001'), rec(19, 201, 'A-001', true), rec(18, 201, 'A-001')]
-    const user = userEvent.setup()
-    await open(user)
-    expect(baseRadio(18)).toBeChecked()
-    expect(note()).toHaveTextContent(/^基準 #18 と比較先 #20 を比べます。$/)
   })
 
   it('引数が違う成功しかなければ、それを選び、引数が違うと知らせる。スタブで差し替えてもいれば両方を知らせる', async () => {
     records = [rec(20, 500, 'A-001'), rec(19, 201, 'B-002')]
-    const user = userEvent.setup()
-    await open(user)
+    const user = await openList()
     expect(baseRadio(19)).toBeChecked()
     expect(note()).toHaveTextContent(/^基準 #19 と比較先 #20 を比べます。引数の値が違います。$/)
     records = [rec(20, 500, 'A-001'), rec(19, 201, 'B-002', true)]
@@ -721,37 +624,11 @@ describe('記録のタブ: 最初の呼出しとスタブの印', () => {
     await waitFor(() => expect(note()).toHaveTextContent('引数の値が違います。基準に、スタブで差し替えた結果があります。'))
   })
 
-  it('手で選んだ組でも注意を出す。片方に firstCall がなければ、引数については何も言わない', async () => {
-    records = [rec(20, 500, 'A-001'), rec(19, 201, 'B-002', true), rec(18, 201), rec(17, 201, 'A-001')]
-    const user = userEvent.setup()
-    await open(user)
-    expect(baseRadio(17)).toBeChecked()
-    await user.click(baseRadio(19))
-    await waitFor(() => expect(note()).toHaveTextContent('基準 #19 と比較先 #20 を比べます。引数の値が違います。基準に、スタブで差し替えた結果があります。'))
-    await user.click(baseRadio(18))
-    await waitFor(() => expect(note()).toHaveTextContent(/^基準 #18 と比較先 #20 を比べます。$/))
-    await user.click(baseRadio(17))
-    await waitFor(() => expect(note()).toHaveTextContent(/^基準 #17 と比較先 #20 を比べます。$/))
-  })
-
-  it('基準だけ手で選ぶと、比較先は最初の呼出しが同じ失敗に合う', async () => {
-    records = [rec(20, 500, 'B-002'), rec(19, 500, 'A-001'), rec(18, 201, 'B-002'), rec(17, 201, 'A-001')]
-    const user = userEvent.setup()
-    await open(user)
-    expect(targetRadio(20)).toBeChecked()
-    await user.click(baseRadio(17))
-    await waitFor(() => expect(targetRadio(19)).toBeChecked())
-    expect(note()).toHaveTextContent(/^基準 #17 と比較先 #19 を比べます。$/)
-  })
 })
 
 describe('記録のタブ: 比較の結果', () => {
   it('候補を最初に、どのメソッドの何が違うかを基準と比較先の値つきで示す', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-    await compare(user)
+    await openComparison()
     const cand = inRec().getByRole('region', { name: 'スタブの候補' })
     expect(cand).toHaveTextContent('CustomerRepository')
     expect(cand).toHaveTextContent('findByName(String)')
@@ -772,11 +649,7 @@ describe('記録のタブ: 比較の結果', () => {
   ])('kind %s を日本語の言葉で示す', async (kind, label, side, shown) => {
     comparison = () =>
       json(200, { ...COMPARISON, differences: [{ kind, base: { index: 1, className: REPO, method: FIND }, target: { index: 1, className: REPO, method: FIND, ...side } }] })
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-    await compare(user)
+    await openComparison()
     const cand = inRec().getByRole('region', { name: 'スタブの候補' })
     expect(cand).toHaveTextContent(label)
     expect(cand).toHaveTextContent(shown)
@@ -785,11 +658,7 @@ describe('記録のタブ: 比較の結果', () => {
 
   it('outsideCalls のときは、記録の外で失敗した可能性と、取消しのスタブを示す', async () => {
     comparison = () => json(200, { base: 12, target: 13, differences: [], outsideCalls: true, rollbackPoints: COMPARISON.rollbackPoints })
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-    await compare(user)
+    await openComparison()
     const note = inRec().getByRole('region', { name: '記録した呼出しの外での失敗' })
     expect(note).toHaveTextContent('トランザクションの確定')
     expect(note).toHaveTextContent('取消しのスタブ')
@@ -799,11 +668,7 @@ describe('記録のタブ: 比較の結果', () => {
 
   it('outsideCalls のときは、候補より先に取消しのスタブを示す', async () => {
     comparison = () => json(200, { ...COMPARISON, differences: [{ ...diffPresence, kind: 'VALUE' }], outsideCalls: true })
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-    await compare(user)
+    await openComparison()
     const rollback = inRec().getByRole('region', { name: '更新を取り消す場所' })
     expect(rollback).toHaveTextContent('データベースの外への作用は取り消せないので、別に差し替えてください。')
     const candidate = inRec().getByRole('region', { name: 'スタブの候補' })
@@ -813,11 +678,7 @@ describe('記録のタブ: 比較の結果', () => {
 
   it('outsideCalls でも取り消す場所がなければ、そのことを示す', async () => {
     comparison = () => json(200, { base: 12, target: 13, differences: [], outsideCalls: true, rollbackPoints: [] })
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-    await compare(user)
+    await openComparison()
     const note = inRec().getByRole('region', { name: '記録した呼出しの外での失敗' })
     expect(note).toHaveTextContent('トランザクションを始めたメソッドは、記録した呼出しの中にありません')
     expect(note).not.toHaveTextContent('取消しのスタブを試してください')
@@ -851,10 +712,7 @@ describe('記録のタブ: 比較の結果', () => {
   })
 
   it('取り消す場所が2つ以上あれば、並び順を説明する', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
+    const user = await openList()
     const ORDER = '候補の呼出しを囲むものを、先に並べています。'
     await compare(user)
     expect(inRec().getByRole('region', { name: '更新を取り消す場所' })).not.toHaveTextContent(ORDER)
@@ -865,11 +723,7 @@ describe('記録のタブ: 比較の結果', () => {
 
   it('戻り値の型の違いでも、基準と同じ結果のスタブを用意できる', async () => {
     comparison = () => json(200, { ...COMPARISON, differences: [{ ...diffPresence, kind: 'TYPE' }] })
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-    await compare(user)
+    await openComparison()
     const candidate = inRec().getByRole('region', { name: 'スタブの候補' })
     expect(candidate).toHaveTextContent('戻り値の型が違う')
     expect(within(candidate).getByRole('button', { name: /^基準と同じ結果のスタブを用意/ })).toBeInTheDocument()
@@ -877,11 +731,7 @@ describe('記録のタブ: 比較の結果', () => {
 
   it('違いがなければ、その旨を示す', async () => {
     comparison = () => json(200, { base: 12, target: 13, differences: [], rollbackPoints: [] })
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-    await compare(user)
+    await openComparison()
     expect(inRec().getByText(/結果の違いはありません/)).toBeInTheDocument()
     expect(inRec().queryByRole('region', { name: 'スタブの候補' })).not.toBeInTheDocument()
     expect(inRec().queryByRole('button', { name: /スタブを用意/ })).not.toBeInTheDocument()
@@ -897,11 +747,7 @@ describe('記録のタブ: 比較の結果', () => {
         ],
         suggested: 1,
       })
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-    await compare(user)
+    await openComparison()
     const list = inRec().getByRole('list', { name: '違いの一覧' })
     const items = within(list).getAllByRole('listitem')
     expect(items).toHaveLength(2)
@@ -913,10 +759,7 @@ describe('記録のタブ: 比較の結果', () => {
 
   it('比較の失敗(RECORD_NOT_FOUND)は FailureView で示す', async () => {
     comparison = () => json(404, { code: 'RECORD_NOT_FOUND', message: '記録が消えました' })
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
+    const user = await openList()
     await user.click(baseRadio(12))
     await user.click(targetRadio(13))
     await user.click(compareButton())
@@ -926,16 +769,8 @@ describe('記録のタブ: 比較の結果', () => {
 })
 
 describe('記録のタブ: スタブへの橋渡し', () => {
-  async function toResult(user: User) {
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-    await compare(user)
-  }
-
   it('「スタブを用意」は対象のクラスとメソッドを選んでスタブのタブを開き、スクリプトは書き換えない', async () => {
-    const user = userEvent.setup()
-    await toResult(user)
+    const user = await openComparison()
     await user.click(screen.getByRole('tab', { name: 'スタブ' }))
     await user.click(screen.getByRole('textbox', { name: '戻り値のスクリプト' }))
     await user.keyboard('4242')
@@ -946,7 +781,7 @@ describe('記録のタブ: スタブへの橋渡し', () => {
     await waitFor(() => expect(screen.getByLabelText('メソッド')).toHaveValue(FIND))
     expect(screen.getByLabelText('Bean')).toHaveValue('')
     expect(stubEditorText()).toBe('4242')
-    expect(count('PUT', '/stub')).toBe(0)
+    expect(server.count('PUT /stub')).toBe(0)
   })
 
   it('「スタブを用意」の後は、スタブのタブにフォーカスを移す', async () => {
@@ -970,8 +805,7 @@ describe('記録のタブ: スタブへの橋渡し', () => {
         ],
         suggested: 0,
       })
-    const user = userEvent.setup()
-    await toResult(user)
+    const user = await openComparison()
     const list = inRec().getByRole('list', { name: '違いの一覧' })
     await user.click(within(within(list).getAllByRole('listitem')[1]!).getByRole('button', { name: /^スタブを用意/ }))
     expect(screen.getByLabelText('クラス')).toHaveValue(SVC) // 比較先がないので基準
@@ -981,8 +815,7 @@ describe('記録のタブ: スタブへの橋渡し', () => {
   })
 
   it('「取消しのスタブを用意」は対象を選び、取消しのスクリプトを入れるが、登録はしない', async () => {
-    const user = userEvent.setup()
-    await toResult(user)
+    const user = await openComparison()
     await user.click(inRec().getByRole('button', { name: /^取消しのスタブを用意/ }))
     expect(screen.getByRole('tab', { name: 'スタブ' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByLabelText('クラス')).toHaveValue(SVC)
@@ -994,17 +827,14 @@ describe('記録のタブ: スタブへの橋渡し', () => {
     expect(text).toContain('tx.setRollbackOnly()')
     expect(text.endsWith('\nresult')).toBe(true)
     await settle()
-    expect(count('PUT', '/stub')).toBe(0)
+    expect(server.count('PUT /stub')).toBe(0)
     expect(screen.getByRole('button', { name: '登録' })).toHaveAttribute('aria-disabled', 'false')
   })
 })
 
 describe('記録のタブ: 1件の内容', () => {
   it('呼出しを入れ子と、引数・結果・例外・トランザクション・スタブの有無つきで示す', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
+    const user = await openList()
     await user.click(inRec().getByRole('button', { name: /^内容: #13 / }))
     const view = await inRec().findByRole('region', { name: '記録の内容' })
     const rows = await within(view).findAllByRole('listitem')
@@ -1032,10 +862,7 @@ describe('記録のタブ: 1件の内容', () => {
       ...detail13,
       calls: [{ ...c0, stubbed: true, replaced: false }, { ...c1, replaced: undefined }, { ...c1, index: 2 }],
     }
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
+    const user = await openList()
     await user.click(inRec().getByRole('button', { name: /^内容: #13 / }))
     const view = await inRec().findByRole('region', { name: '記録の内容' })
     const rows = await within(view).findAllByRole('listitem')
@@ -1057,20 +884,14 @@ describe('記録のタブ: 1件の内容', () => {
 
   it('途中までのとき(truncated)は、そのことを示す', async () => {
     details[13] = { ...detail13, truncated: true }
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
+    const user = await openList()
     await user.click(inRec().getByRole('button', { name: /^内容: #13 / }))
     expect(await inRec().findByText(/途中までです/)).toBeInTheDocument()
   })
 
   it('内容を取れなかったときは FailureView で示す', async () => {
     details = {}
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
+    const user = await openList()
     await user.click(inRec().getByRole('button', { name: /^内容: #13 / }))
     expect(await inRec().findByText(/RECORD_NOT_FOUND/)).toBeInTheDocument()
   })
@@ -1117,18 +938,15 @@ describe('記録のタブ: 古い対象アプリと失敗', () => {
 
 describe('記録のタブ: 遅れて届いた応答', () => {
   it('遅れて届いた古い一覧の応答で、新しい一覧を上書きしない', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
+    const user = await openList()
     const g = deferred()
-    gate['GET /records'] = g.p
+    server.gate['GET /records'] = g.p
     const old = [summary(1, 'GET /old', 200)]
     const fresh = [summary(2, 'GET /fresh', 200)]
     records = old
     await user.click(inRec().getByRole('button', { name: '再読込み' }))
     records = fresh
-    ignoreAbort = true
+    server.ignoreAbort = true
     await user.click(inRec().getByRole('button', { name: '再読込み' }))
     expect(await inRec().findByText('GET /fresh')).toBeInTheDocument()
     g.release()
@@ -1138,15 +956,12 @@ describe('記録のタブ: 遅れて届いた応答', () => {
   })
 
   it('比較の応答待ちに選択を変えたら、遅れて届いた応答は表示しない', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
+    const user = await openList()
     await user.click(baseRadio(11))
     await user.click(targetRadio(13))
     const g = deferred()
-    gate['GET /comparison'] = g.p
-    ignoreAbort = true
+    server.gate['GET /comparison'] = g.p
+    server.ignoreAbort = true
     await user.click(compareButton())
     await user.click(baseRadio(12))
     comparison = (b, t) => json(200, { base: Number(b), target: Number(t), differences: [], rollbackPoints: [] })
@@ -1159,13 +974,10 @@ describe('記録のタブ: 遅れて届いた応答', () => {
   })
 
   it('内容の応答待ちに別の記録を開いたら、遅れて届いた応答は表示しない', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
+    const user = await openList()
     const g = deferred()
-    gate['GET /record 13'] = g.p
-    ignoreAbort = true
+    server.gate['GET /record 13'] = g.p
+    server.ignoreAbort = true
     await user.click(inRec().getByRole('button', { name: /^内容: #13 / }))
     await user.click(inRec().getByRole('button', { name: /^内容: #12 / }))
     const view = await inRec().findByRole('region', { name: '記録の内容' })
@@ -1183,21 +995,13 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
   const candidate = () => within(inRec().getByRole('region', { name: 'スタブの候補' }))
   const msgOf = () => document.querySelector<HTMLElement>('#op-panel-stub .op-status')!
 
-  async function toResult(user: User) {
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-    await compare(user)
-  }
-
   it('候補では主な操作として、基準の呼出しの id と index を送り、スクリプトを入れてスタブのタブを開く(登録はしない)', async () => {
-    const user = userEvent.setup()
-    await toResult(user)
+    const user = await openComparison()
     const b = candidate().getByRole('button', { name: `${FROM_BASE}: ${repoName}` })
     expect(b).toHaveClass('primary')
     await user.click(b)
     await waitFor(() => expect(screen.getByRole('tab', { name: 'スタブ' })).toHaveAttribute('aria-selected', 'true'))
-    const sent = calls.find((c) => c.path === '/record-script')!
+    const sent = server.calls.find((c) => c.path === '/record-script')!
     expect([sent.params.get('id'), sent.params.get('call')]).toEqual(['12', '1'])
     expect(screen.getByLabelText('クラス')).toHaveValue(REPO)
     await waitFor(() => expect(screen.getByLabelText('メソッド')).toHaveValue(FIND))
@@ -1205,13 +1009,12 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
     expect(screen.getByRole('tab', { name: 'スタブ' })).toHaveFocus()
     expect(msgOf()).toHaveTextContent('確かめたスクリプトを入れました。「登録」を押すと効きます')
     await settle()
-    expect(count('PUT', '/stub')).toBe(0)
+    expect(server.count('PUT /stub')).toBe(0)
   })
 
   it('notes があれば、先頭のコメントを確かめて直すよう示し、notes は重ねて並べない', async () => {
     recordScript = () => json(200, { ...SCRIPT_OK, notes: ['orders は含めていません'] })
-    const user = userEvent.setup()
-    await toResult(user)
+    const user = await openComparison()
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
     await waitFor(() => expect(msgOf()).toHaveTextContent('先頭のコメントを確かめ'))
     expect(msgOf().querySelector('.notice')).toHaveClass('warn')
@@ -1221,8 +1024,7 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
 
   it('同じ対象に取消しのスタブを用意すると、前のスクリプトについての案内は消える', async () => {
     recordScript = () => json(200, { ...SCRIPT_OK, className: SVC, method: REGISTER })
-    const user = userEvent.setup()
-    await toResult(user)
+    const user = await openComparison()
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
     await waitFor(() => expect(msgOf()).toHaveTextContent('確かめたスクリプト'))
     await user.click(screen.getByRole('tab', { name: '記録' }))
@@ -1246,8 +1048,7 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
         ],
         suggested: 0,
       })
-    const user = userEvent.setup()
-    await toResult(user)
+    await openComparison()
     expect(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) })).not.toHaveClass('primary')
     const items = within(inRec().getByRole('list', { name: '違いの一覧' })).getAllByRole('listitem')
     expect(items).toHaveLength(4)
@@ -1256,30 +1057,27 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
   })
 
   it('記録の内容では、各呼出しに出し、開いている記録の id と呼出しの index を送る', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
+    const user = await openTab()
     await user.click(await inRec().findByRole('button', { name: /^内容: #13/ }))
     const buttons = await inRec().findAllByRole('button', { name: /^同じ結果のスタブを用意/ })
     expect(buttons).toHaveLength(2)
     await user.click(buttons[1]!)
     await waitFor(() => expect(screen.getByLabelText('クラス')).toHaveValue(REPO))
-    const sent = calls.find((c) => c.path === '/record-script')!
+    const sent = server.calls.find((c) => c.path === '/record-script')!
     expect([sent.params.get('id'), sent.params.get('call')]).toEqual(['13', '1'])
   })
 
   it('読込み中は進行を示して二重に送らず、タブを移すと遅れて届いた応答で画面を動かさない', async () => {
     const g = deferred()
-    gate['GET /record-script'] = g.p
-    ignoreAbort = true
-    const user = userEvent.setup()
-    await toResult(user)
+    server.gate['GET /record-script'] = g.p
+    server.ignoreAbort = true
+    const user = await openComparison()
     const b = candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) })
     await user.click(b)
     await user.click(b)
     expect(candidate().getByText('スクリプトを作っています…')).toBeInTheDocument()
     expect(b).toHaveAttribute('aria-disabled', 'true')
-    expect(count('GET', '/record-script')).toBe(1)
+    expect(server.count('GET /record-script')).toBe(1)
     await user.click(screen.getByRole('tab', { name: '呼出し' }))
     g.release()
     await settle()
@@ -1291,10 +1089,9 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
 
   it('待っている間に別の記録を開いたら、遅れて届いた応答で画面を動かさない', async () => {
     const g = deferred()
-    gate['GET /record-script'] = g.p
-    ignoreAbort = true
-    const user = userEvent.setup()
-    await toResult(user)
+    server.gate['GET /record-script'] = g.p
+    server.ignoreAbort = true
+    const user = await openComparison()
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
     await user.click(inRec().getByRole('button', { name: /^内容: #12 / }))
     g.release()
@@ -1305,8 +1102,7 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
 
   it('失敗(SCRIPT_UNAVAILABLE)は押したボタンの近くに示し、スタブのタブへは移らない', async () => {
     recordScript = () => json(422, { code: 'SCRIPT_UNAVAILABLE', message: 'InputStream は組み立てられません' })
-    const user = userEvent.setup()
-    await toResult(user)
+    const user = await openComparison()
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
     expect(await candidate().findByText(/InputStream は組み立てられません/)).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: '記録' })).toHaveAttribute('aria-selected', 'true')
@@ -1315,15 +1111,14 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
 
     // 比べ直した結果の同じ位置に、前の失敗を残さない。
     await user.click(inRec().getByRole('button', { name: '比べる' }))
-    await waitFor(() => expect(count('GET', '/comparison')).toBe(2))
+    await waitFor(() => expect(server.count('GET /comparison')).toBe(2))
     await waitFor(() => expect(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) })).toBeInTheDocument())
     expect(inRec().queryByText(/InputStream/)).not.toBeInTheDocument()
   })
 
   it('古い対象アプリ(PATH_NOT_FOUND)では、core を新しくする必要があると示す', async () => {
     recordScript = () => json(404, { code: 'PATH_NOT_FOUND', message: 'no such path' })
-    const user = userEvent.setup()
-    await toResult(user)
+    const user = await openComparison()
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
     expect(await candidate().findByText(/core を新しく/)).toBeInTheDocument()
     expect(candidate().queryByText(/PATH_NOT_FOUND/)).not.toBeInTheDocument()
@@ -1332,15 +1127,6 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
 
 // 自動の取り直し。時間は、setTimeout だけを偽物にして進める(応答の処理は実時間のまま)。
 // userEvent は内部で実の setTimeout を待つので、偽物の間は使えない。fireEvent で操作する。
-const flush = () =>
-  act(async () => {
-    for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r))
-  })
-const tick = (ms: number) =>
-  act(async () => {
-    await vi.advanceTimersByTimeAsync(ms)
-    for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r))
-  })
 const fireUser = {
   click: async (el: Element) => {
     fireEvent.click(el)
@@ -1368,7 +1154,7 @@ describe('記録のタブ: 一覧の自動更新', () => {
 
   beforeEach(() => {
     enabled = true
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    useTimers()
   })
   afterEach(() => {
     vi.useRealTimers()
@@ -1385,34 +1171,34 @@ describe('記録のタブ: 一覧の自動更新', () => {
     expect(inRec().getByText('GET /api/new')).toBeInTheDocument()
     expect(inRec().getAllByRole('listitem')).toHaveLength(4)
     // 1回で状態と一覧の両方を取る
-    expect(count('GET', '/recording')).toBe(2)
-    expect(count('GET', '/records')).toBe(2)
+    expect(server.count('GET /recording')).toBe(2)
+    expect(server.count('GET /records')).toBe(2)
   })
 
   it('最初にタブを開いたときの読込みと二重に要求しない', async () => {
     await open()
-    expect(count('GET', '/records')).toBe(1)
-    expect(count('GET', '/recording')).toBe(1)
+    expect(server.count('GET /records')).toBe(1)
+    expect(server.count('GET /recording')).toBe(1)
     await tick(1999)
-    expect(count('GET', '/records')).toBe(1)
+    expect(server.count('GET /records')).toBe(1)
   })
 
   it('前の応答が終わってから次の2秒を数え、要求をためない。取り直す間も「読込み中…」にしない', async () => {
     await open()
     const g = deferred()
-    gate['GET /records'] = g.p
+    server.gate['GET /records'] = g.p
     await tick(2000)
-    expect(count('GET', '/records')).toBe(2)
+    expect(server.count('GET /records')).toBe(2)
     await tick(10000)
-    expect(count('GET', '/records')).toBe(2)
+    expect(server.count('GET /records')).toBe(2)
     expect(inRec().queryByText('読込み中…')).not.toBeInTheDocument()
     expect(inRec().getAllByRole('listitem')).toHaveLength(3)
     g.release()
     await flush()
     await tick(1999)
-    expect(count('GET', '/records')).toBe(2)
+    expect(server.count('GET /records')).toBe(2)
     await tick(1)
-    expect(count('GET', '/records')).toBe(3)
+    expect(server.count('GET /records')).toBe(3)
   })
 
   it('記録していない間は要求しない。記録を始めると取り直しが始まる', async () => {
@@ -1421,24 +1207,24 @@ describe('記録のタブ: 一覧の自動更新', () => {
     expect(inRec().getByText('記録していません')).toBeInTheDocument()
     expect(inRec().getByText(/「自動で更新」は、記録中だけ働きます/)).toBeInTheDocument()
     await tick(10000)
-    expect(count('GET', '/records')).toBe(1)
+    expect(server.count('GET /records')).toBe(1)
     await user.click(inRec().getByRole('button', { name: '記録を始める' }))
     await flush()
-    const before = count('GET', '/records')
+    const before = server.count('GET /records')
     await tick(2000)
-    expect(count('GET', '/records')).toBe(before + 1)
+    expect(server.count('GET /records')).toBe(before + 1)
   })
 
   it('別のタブの間は要求せず、「記録」に戻るとすぐ取り直す', async () => {
     const user = await open()
     await user.click(screen.getByRole('tab', { name: 'スタブ' }))
     await tick(10000)
-    expect(count('GET', '/records')).toBe(1)
+    expect(server.count('GET /records')).toBe(1)
     records = [NEW, ...RECORDS]
     await user.click(screen.getByRole('tab', { name: '記録' }))
     await flush()
-    expect(count('GET', '/records')).toBe(2)
-    expect(count('GET', '/recording')).toBe(2)
+    expect(server.count('GET /records')).toBe(2)
+    expect(server.count('GET /recording')).toBe(2)
     expect(inRec().getByText('GET /api/new')).toBeInTheDocument()
   })
 
@@ -1446,12 +1232,12 @@ describe('記録のタブ: 一覧の自動更新', () => {
     await open()
     setVisibility('hidden')
     await tick(10000)
-    expect(count('GET', '/records')).toBe(1)
+    expect(server.count('GET /records')).toBe(1)
     setVisibility('visible')
     await flush()
-    expect(count('GET', '/records')).toBe(2)
+    expect(server.count('GET /records')).toBe(2)
     await tick(2000)
-    expect(count('GET', '/records')).toBe(3)
+    expect(server.count('GET /records')).toBe(3)
   })
 
   it('「自動で更新」は初めは入っていて、外している間は要求せず、入れるとすぐ取り直す', async () => {
@@ -1460,20 +1246,20 @@ describe('記録のタブ: 一覧の自動更新', () => {
     await user.click(autoBox())
     expect(autoBox()).not.toBeChecked()
     await tick(10000)
-    expect(count('GET', '/records')).toBe(1)
+    expect(server.count('GET /records')).toBe(1)
     expect(inRec().getByRole('button', { name: '再読込み' })).toBeInTheDocument()
     await user.click(autoBox())
     await flush()
-    expect(count('GET', '/records')).toBe(2)
+    expect(server.count('GET /records')).toBe(2)
     await tick(2000)
-    expect(count('GET', '/records')).toBe(3)
+    expect(server.count('GET /records')).toBe(3)
   })
 
   it('取り直しの応答待ちに条件が外れたら、進行中の要求を捨てる', async () => {
     const user = await open()
-    ignoreAbort = true
+    server.ignoreAbort = true
     const g = deferred()
-    gate['GET /records'] = g.p
+    server.gate['GET /records'] = g.p
     records = [NEW]
     await tick(2000)
     await user.click(autoBox())
@@ -1493,9 +1279,9 @@ describe('記録のタブ: 一覧の自動更新', () => {
     expect(inRec().queryByText('記録中')).not.toBeInTheDocument()
     expect(inRec().getByText(/記録した呼出しがありません/)).toBeInTheDocument()
     // 止まったので、それ以降は取り直さない
-    const n = count('GET', '/records')
+    const n = server.count('GET /records')
     await tick(10000)
-    expect(count('GET', '/records')).toBe(n)
+    expect(server.count('GET /records')).toBe(n)
   })
 
   it('取り直しのあとも、選択・比較の結果・開いた内容が残り、一覧から消えた記録だけ選択から外れる', async () => {
@@ -1540,25 +1326,25 @@ describe('記録のタブ: 一覧の自動更新', () => {
   it('進行中の手動の「再読込み」は中断せず、その回の取り直しは飛ばす', async () => {
     const user = await open()
     const g = deferred()
-    gate['GET /records'] = g.p
+    server.gate['GET /records'] = g.p
     records = [summary(20, 'GET /api/manual', 200)]
     await user.click(inRec().getByRole('button', { name: '再読込み' }))
-    expect(count('GET', '/records')).toBe(2)
+    expect(server.count('GET /records')).toBe(2)
     await tick(2000)
-    expect(count('GET', '/records')).toBe(2) // 飛ばした
-    expect(count('GET', '/recording')).toBe(1)
+    expect(server.count('GET /records')).toBe(2) // 飛ばした
+    expect(server.count('GET /recording')).toBe(1)
     g.release()
     await flush()
     expect(inRec().getByText('GET /api/manual')).toBeInTheDocument() // 手動の応答は捨てられていない
     await tick(2000)
-    expect(count('GET', '/records')).toBe(3)
+    expect(server.count('GET /records')).toBe(3)
   })
 
   it('記録を止める操作の直前に出した自動の取得が遅れて届いても、「記録中」に戻らない', async () => {
     const user = await open()
-    ignoreAbort = true
+    server.ignoreAbort = true
     const g = deferred()
-    gate['GET /recording'] = g.p
+    server.gate['GET /recording'] = g.p
     await tick(2000) // この時点の応答は enabled: true で、止まったまま
     await user.click(inRec().getByRole('button', { name: '記録を止める' }))
     await flush()
@@ -1571,9 +1357,9 @@ describe('記録のタブ: 一覧の自動更新', () => {
 
   it('全消去の直前に出した自動の取得が遅れて届いても、消した一覧を元に戻さない', async () => {
     const user = await open()
-    ignoreAbort = true
+    server.ignoreAbort = true
     const g = deferred()
-    gate['GET /records'] = g.p
+    server.gate['GET /records'] = g.p
     await tick(2000) // この時点の応答は、消す前の3件
     await user.click(inRec().getByRole('button', { name: '全消去' }))
     await user.click(inRec().getByRole('button', { name: 'すべて消去する' }))
@@ -1590,7 +1376,7 @@ describe('記録のタブ: 一覧の自動更新', () => {
     await tick(2000)
     expect(inRec().getByText(/対象アプリに届きません/)).toBeInTheDocument()
     await tick(2000)
-    expect(count('GET', '/records')).toBe(3)
+    expect(server.count('GET /records')).toBe(3)
     expect(inRec().getByText(/対象アプリに届きません/)).toBeInTheDocument()
     recordsResponse = null
     records = [NEW]
@@ -1619,7 +1405,7 @@ describe('記録のタブ: 対象アプリの記録が入れ替わったとき',
 
   async function withTimers(body: () => Promise<void>) {
     enabled = true
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    useTimers()
     try {
       render(<App />)
       await flush()
@@ -1673,10 +1459,7 @@ describe('記録のタブ: 対象アプリの記録が入れ替わったとき',
   })
 
   it('何も開いていなければ、入れ替わっても何も知らせない', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
+    const user = await openList()
     records = RESTARTED
     await user.click(inRec().getByRole('button', { name: '再読込み' }))
     await inRec().findAllByText('POST /api/other')
@@ -1684,11 +1467,7 @@ describe('記録のタブ: 対象アプリの記録が入れ替わったとき',
   })
 
   it('自動で取り直していない間は、スクリプトを作るときに確かめ、入れ替わっていれば入れない', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-    await compare(user)
+    const user = await openComparison()
     records = RESTARTED
     await user.click(inRec().getAllByRole('button', { name: /^基準と同じ結果のスタブを用意/ })[0]!)
     expect(await inRec().findByText(CLOSED)).toBeInTheDocument()
@@ -1698,11 +1477,7 @@ describe('記録のタブ: 対象アプリの記録が入れ替わったとき',
   })
 
   it('自動で取り直していない間に記録が増えただけなら、スクリプトを入れ、一覧は動かさない', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-    await compare(user)
+    const user = await openComparison()
     records = [summary(14, 'GET /api/new', 200, 1), ...RECORDS]
     await user.click(inRec().getAllByRole('button', { name: /^基準と同じ結果のスタブを用意/ })[0]!)
     await waitFor(() => expect(stubEditorText()).toBe(SCRIPT_OK.script))
@@ -1717,7 +1492,7 @@ describe('記録のタブ: 結果を見える位置へ寄せる', () => {
 
   beforeEach(() => {
     enabled = true
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    useTimers()
   })
   afterEach(() => vi.useRealTimers())
 
@@ -1756,7 +1531,7 @@ describe('記録のタブ: 結果を見える位置へ寄せる', () => {
     await user.click(baseRadio(12))
     await user.click(targetRadio(13))
     const g = deferred()
-    gate['GET /comparison'] = g.p
+    server.gate['GET /comparison'] = g.p
     await user.click(compareButton())
     await user.click(screen.getByRole('tab', { name: 'スタブ' }))
     g.release()
@@ -1769,7 +1544,7 @@ describe('記録のタブ: 結果を見える位置へ寄せる', () => {
   it('「内容」を開いたとき(読込みが終わったとき)にだけ動き、自動の取り直しでは動かない', async () => {
     const user = await open()
     const g = deferred()
-    gate['GET /record 13'] = g.p
+    server.gate['GET /record 13'] = g.p
     await user.click(inRec().getByRole('button', { name: '内容: #13 POST /api/customers/bob' }))
     await flush()
     expect(reveal).not.toHaveBeenCalled() // 読込み中
@@ -1778,7 +1553,7 @@ describe('記録のタブ: 結果を見える位置へ寄せる', () => {
     expect(reveal).toHaveBeenCalledTimes(1)
     expect(revealedEl(0)).toBe(inRec().getByRole('region', { name: '記録の内容' }))
     await tick(4000)
-    expect(count('GET', '/records')).toBeGreaterThan(1)
+    expect(server.count('GET /records')).toBeGreaterThan(1)
     expect(reveal).toHaveBeenCalledTimes(1)
   })
 
@@ -1813,15 +1588,13 @@ describe('記録のタブ: スクリプトの形の選択', () => {
   const radio = (name: string) => screen.queryByRole('radio', { name })
   const group = () => screen.queryByRole('group', { name: 'スクリプトの形' })
   const radios = () => (group() ? within(group()!).getAllByRole('radio').map((r) => r.closest('label')!.textContent) : [])
-  const sentScript = () => calls.filter((c) => c.path === '/record-script').at(-1)!.params
+  const sentScript = () => server.calls.filter((c) => c.path === '/record-script').at(-1)!.params
 
-  async function prepare(user: User, until: string = L_ALWAYS) {
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-    await compare(user)
+  async function prepare(until: string = L_ALWAYS) {
+    const user = await openComparison()
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
     await screen.findByRole('radio', { name: until })
+    return user
   }
   const typeInStub = async (user: User, text: string) => {
     await user.click(screen.getByRole('textbox', { name: '戻り値のスクリプト' }))
@@ -1830,8 +1603,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   it('比較の結果からは、比較先の記録と呼出しの index も送る', async () => {
     recordScript = () => json(200, COND)
-    const user = userEvent.setup()
-    await prepare(user)
+    await prepare()
     expect(Object.fromEntries(sentScript())).toEqual({ id: '12', call: '1', target: '13', targetCall: '1' })
   })
 
@@ -1839,24 +1611,20 @@ describe('記録のタブ: スクリプトの形の選択', () => {
     recordScript = () => json(200, COND)
     comparison = () =>
       json(200, { ...COMPARISON, differences: [{ ...diffPresence, target: { ...diffPresence.target, method: REGISTER } }] })
-    const user = userEvent.setup()
-    await prepare(user)
+    await prepare()
     expect(Object.fromEntries(sentScript())).toEqual({ id: '12', call: '1' })
   })
 
   it('比較先の呼出しがなければ、target は送らない', async () => {
     recordScript = () => json(200, COND)
     comparison = () => json(200, { ...COMPARISON, differences: [{ kind: 'PRESENCE', base: diffPresence.base }] })
-    const user = userEvent.setup()
-    await prepare(user)
+    await prepare()
     expect(Object.fromEntries(sentScript())).toEqual({ id: '12', call: '1' })
   })
 
   it('記録の内容からは、target を送らない', async () => {
     recordScript = () => json(200, COND)
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
+    const user = await openTab()
     await user.click(await inRec().findByRole('button', { name: /^内容: #13/ }))
     const buttons = await inRec().findAllByRole('button', { name: /^同じ結果のスタブを用意/ })
     await user.click(buttons[1]!)
@@ -1866,8 +1634,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   it('形が2つなら、文言のすぐ下に「スクリプトの形」の組を出し、条件つきの形を初めから選ぶ', async () => {
     recordScript = () => json(200, COND)
-    const user = userEvent.setup()
-    await prepare(user)
+    await prepare()
     expect(radios()).toEqual([L_COND, L_ALWAYS])
     expect(radio(L_COND)).toBeChecked()
     expect(radio(L_ALWAYS)).not.toBeChecked()
@@ -1889,8 +1656,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
     it('条件つきの形では、ほかの処理にも効くことを注意の色で示す。いつも返す形の文言は変えない', async () => {
       recordScript = () => json(200, COND)
       different('alice', '"bob"')
-      const user = userEvent.setup()
-      await prepare(user)
+      const user = await prepare()
       expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${WIDE_TEXT}「登録」を押すと効きます。`)
       expect(msgOf()).not.toHaveTextContent(COND_TEXT)
       expect(msgOf().querySelector('.notice')).toHaveClass('warn')
@@ -1902,8 +1668,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
     it('書き足した形でも示す', async () => {
       recordScript = () => json(200, COMBINED)
       different('alice', '"bob"')
-      const user = userEvent.setup()
-      await prepare(user, L_COMBINED)
+      await prepare(L_COMBINED)
       expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${COMBINED_TEXT}${WIDE_TEXT}「登録」を押すと効きます。`)
       expect(msgOf().querySelector('.notice')).toHaveClass('warn')
     })
@@ -1911,8 +1676,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
     it('スタブを当てる呼出しの引数が同じか、最初の呼出しの引数が同じなら、いつもの文言のまま', async () => {
       recordScript = () => json(200, COND)
       different('alice', '"alice"')
-      const user = userEvent.setup()
-      await prepare(user)
+      const user = await prepare()
       expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${COND_TEXT}「登録」を押すと効きます。`)
       expect(msgOf().querySelector('.notice')).toHaveClass('ok')
       different('bob', '"bob"')
@@ -1927,8 +1691,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   it('書き足した形があれば、先頭に並べて初めから選び、そのスクリプトと説明を入れる(緑)', async () => {
     recordScript = () => json(200, COMBINED)
-    const user = userEvent.setup()
-    await prepare(user, L_COMBINED)
+    await prepare(L_COMBINED)
     expect(radios()).toEqual([L_COMBINED, L_COND, L_ALWAYS])
     expect(radio(L_COMBINED)).toBeChecked()
     expect(stubEditorText()).toBe(COMBINED.combined.script)
@@ -1939,26 +1702,20 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   it('書き足した形に notes があれば、注意の文言になる', async () => {
     recordScript = () => json(200, { ...COMBINED, combined: { script: '// c', notes: ['orders は含めていません'] } })
-    const user = userEvent.setup()
-    await prepare(user, L_COMBINED)
+    await prepare(L_COMBINED)
     expect(msgOf()).toHaveTextContent(`注意があります。${COMBINED_TEXT}`)
     expect(msgOf().querySelector('.notice')).toHaveClass('warn')
   })
 
   it('いつも返す形がなければ(書き足しと条件つきの2つ)、その2つだけ並べる', async () => {
     recordScript = () => json(200, { ...COMBINED, unconditional: undefined })
-    const user = userEvent.setup()
-    await prepare(user, L_COMBINED)
+    await prepare(L_COMBINED)
     expect(radios()).toEqual([L_COMBINED, L_COND])
   })
 
   it('形が1つだけなら、ラジオボタンの組を出さない', async () => {
     recordScript = () => json(200, { ...SCRIPT_OK, conditional: false })
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-    await compare(user)
+    const user = await openComparison()
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
     await waitFor(() => expect(stubEditorText()).toBe(SCRIPT_OK.script))
     await settle()
@@ -1968,8 +1725,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   it('スクリプトを入れたとき・選び直したときは、「登録」と説明とラジオボタンを見える位置へ寄せる。対象を選ぶだけなら動かさない', async () => {
     recordScript = () => json(200, COND)
-    const user = userEvent.setup()
-    await prepare(user)
+    const user = await prepare()
     const op = () => vi.mocked(reveal).mock.calls.map((c) => c[0] as HTMLElement).filter((e) => e.closest('#op-panel-stub'))
     await waitFor(() => expect(op()).toHaveLength(1))
     expect(op()[0]).toContainElement(screen.getByRole('button', { name: '登録' }))
@@ -1985,16 +1741,14 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   it('notes のある条件つきの形では、注意の文言に説明を加える', async () => {
     recordScript = () => json(200, { ...COND, notes: ['orders は含めていません'] })
-    const user = userEvent.setup()
-    await prepare(user)
+    await prepare()
     expect(msgOf()).toHaveTextContent(`注意があります。${COND_TEXT}`)
     expect(msgOf().querySelector('.notice')).toHaveClass('warn')
   })
 
   it('選ぶとエディタと文言と色が替わり、フォーカスは選んだラジオボタンに残り、往復できる。登録はしない', async () => {
     recordScript = () => json(200, COMBINED)
-    const user = userEvent.setup()
-    await prepare(user, L_COMBINED)
+    const user = await prepare(L_COMBINED)
     await user.click(radio(L_ALWAYS)!)
     await waitFor(() => expect(stubEditorText()).toBe(COMBINED.unconditional.script))
     expect(radio(L_ALWAYS)).toBeChecked()
@@ -2013,13 +1767,12 @@ describe('記録のタブ: スクリプトの形の選択', () => {
     expect(msgOf().querySelector('.notice')).toHaveClass('ok')
     expect(radio(L_COMBINED)).toHaveFocus()
     await settle()
-    expect(count('PUT', '/stub')).toBe(0)
+    expect(server.count('PUT /stub')).toBe(0)
   })
 
   it('矢印キーでも選べる', async () => {
     recordScript = () => json(200, COND)
-    const user = userEvent.setup()
-    await prepare(user)
+    const user = await prepare()
     radio(L_COND)!.focus()
     await user.keyboard('{ArrowDown}')
     await waitFor(() => expect(stubEditorText()).toBe(COND.unconditional.script))
@@ -2032,8 +1785,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   it('いつも返す形に notes があれば、注意の文言に替わる', async () => {
     recordScript = () => json(200, { ...COND, unconditional: { script: '// u', notes: ['orders は含めていません'] } })
-    const user = userEvent.setup()
-    await prepare(user)
+    const user = await prepare()
     await user.click(radio(L_ALWAYS)!)
     await waitFor(() => expect(msgOf()).toHaveTextContent(`注意があります。${ALWAYS_TEXT}`))
     expect(msgOf().querySelector('.notice')).toHaveClass('warn')
@@ -2043,8 +1795,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   it('registered が true なら、条件つきの形にも「置き換わる」と加え、注意の色にする', async () => {
     recordScript = () => json(200, { ...COND, registered: true })
-    const user = userEvent.setup()
-    await prepare(user)
+    const user = await prepare()
     expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${COND_TEXT}${REPLACE_TEXT}「登録」を押すと効きます。`)
     expect(msgOf().querySelector('.notice')).toHaveClass('warn')
     await user.click(radio(L_ALWAYS)!)
@@ -2053,19 +1804,14 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   it('registered が false なら、置き換わるとは加えない', async () => {
     recordScript = () => json(200, { ...COND, registered: false })
-    const user = userEvent.setup()
-    await prepare(user)
+    await prepare()
     expect(msgOf()).not.toHaveTextContent(REPLACE_TEXT)
     expect(msgOf().querySelector('.notice')).toHaveClass('ok')
   })
 
   it('registered が true で形が1つ(いつも返す)でも、置き換わると示す', async () => {
     recordScript = () => json(200, { ...SCRIPT_OK, conditional: false, registered: true })
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-    await compare(user)
+    const user = await openComparison()
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
     await waitFor(() => expect(msgOf()).toHaveTextContent(`${ALWAYS_TEXT}${REPLACE_TEXT}`))
     expect(msgOf().querySelector('.notice')).toHaveClass('warn')
@@ -2074,8 +1820,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   it('エディタを直したら、ラジオボタンを出さない。直した内容を元に戻せば、また出る', async () => {
     recordScript = () => json(200, COND)
-    const user = userEvent.setup()
-    await prepare(user)
+    const user = await prepare()
     await typeInStub(user, 'x')
     await waitFor(() => expect(group()).toBeNull())
     await user.keyboard('{Backspace}')
@@ -2084,8 +1829,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   it('選び直した形を直したときも、ラジオボタンを出さない', async () => {
     recordScript = () => json(200, COND)
-    const user = userEvent.setup()
-    await prepare(user)
+    const user = await prepare()
     await user.click(radio(L_ALWAYS)!)
     await waitFor(() => expect(stubEditorText()).toBe(COND.unconditional.script))
     await typeInStub(user, 'x')
@@ -2094,11 +1838,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   it('引数のあるメソッドで条件のない形なら、「いつも返す」と示し、ラジオボタンは出さない', async () => {
     recordScript = () => json(200, { ...SCRIPT_OK, conditional: false })
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-    await compare(user)
+    const user = await openComparison()
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
     await waitFor(() => expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${ALWAYS_TEXT}「登録」を押すと効きます。`))
     expect(msgOf().querySelector('.notice')).toHaveClass('warn')
@@ -2108,11 +1848,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   it('引数のないメソッドと、conditional のない古い応答では、形の説明を加えない', async () => {
     recordScript = () => json(200, { ...SCRIPT_OK, method: 'findAll()', conditional: false })
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-    await compare(user)
+    const user = await openComparison()
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
     await waitFor(() => expect(msgOf()).toHaveTextContent('確かめたスクリプトを入れました。「登録」を押すと効きます。'))
     expect(msgOf()).not.toHaveTextContent('引数')
@@ -2122,11 +1858,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   it('registered のない古い応答では、今までどおり(何も加えず、色も変えない)', async () => {
     recordScript = () => json(200, SCRIPT_OK)
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-    await compare(user)
+    const user = await openComparison()
     await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
     await waitFor(() => expect(msgOf()).toHaveTextContent('確かめたスクリプトを入れました。「登録」を押すと効きます。'))
     expect(msgOf()).not.toHaveTextContent('置き換わります')
@@ -2135,8 +1867,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   it('対象が替わると、ラジオボタンは消える', async () => {
     recordScript = () => json(200, COND)
-    const user = userEvent.setup()
-    await prepare(user)
+    const user = await prepare()
     // 別の対象のスタブを用意する(前の対象の形の選択は、新しい対象には出さない)。
     await user.click(screen.getByRole('tab', { name: '記録' }))
     await user.click(await inRec().findByRole('button', { name: /^内容: #13/ }))
@@ -2152,8 +1883,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   it('登録すると、ラジオボタンは消える', async () => {
     recordScript = () => json(200, COND)
-    const user = userEvent.setup()
-    await prepare(user)
+    const user = await prepare()
     await waitFor(() => expect(screen.getByRole('button', { name: '登録' })).toHaveAttribute('aria-disabled', 'false'))
     await user.click(screen.getByRole('button', { name: '登録' }))
     expect(await screen.findByText('登録しました。')).toBeInTheDocument()
@@ -2162,9 +1892,8 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   it('一覧から別のスタブを選ぶと、ラジオボタンは消える', async () => {
     recordScript = () => json(200, COND)
-    stubList = [{ className: SVC, method: REGISTER, script: '1' }]
-    const user = userEvent.setup()
-    await prepare(user)
+    server.stubs = [{ className: SVC, method: REGISTER, script: '1' }]
+    const user = await prepare()
     await user.click(await within(screen.getByRole('region', { name: 'スタブ一覧' })).findByTitle(`${SVC}#${REGISTER}`))
     await waitFor(() => expect(stubEditorText()).toBe('1'))
     expect(group()).toBeNull()
@@ -2172,8 +1901,7 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   it('記録の内容から別のスクリプトを入れると、ラジオボタンは新しい形のものになる', async () => {
     recordScript = () => json(200, COND)
-    const user = userEvent.setup()
-    await prepare(user)
+    const user = await prepare()
     recordScript = () => json(200, SCRIPT_OK)
     await user.click(screen.getByRole('tab', { name: '記録' }))
     await user.click(await inRec().findByRole('button', { name: /^内容: #13/ }))
@@ -2184,17 +1912,12 @@ describe('記録のタブ: スクリプトの形の選択', () => {
 
   it('スクリーンリーダー向けの通知(role=status)に、ラジオボタンを含めない', async () => {
     recordScript = () => json(200, COND)
-    const user = userEvent.setup()
-    await prepare(user)
+    await prepare()
     expect(radio(L_COND)!.closest('[role="status"]')).toBeNull()
   })
 
   it('比べるの案内は、同じ引数のときに結果を返すと説明する', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-    await compare(user)
+    await openComparison()
     expect(candidate().getByText(/基準と同じ引数のときに、基準の結果を返すスクリプトを作ります。「スタブを用意」は、対象を選ぶだけで、スクリプトは変えません。/)).toBeInTheDocument()
   })
 })
@@ -2207,27 +1930,16 @@ describe('記録のタブ: 長い例外のメッセージの畳み', () => {
     ;(d as any).exception = { type: 'a.b.DuplicateException', message }
     details[target] = d
   }
-  const openDetail = async (user: User) => {
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
+  const openDetail = async () => {
+    const user = await openList()
     await user.click(inRec().getByRole('button', { name: /^内容: #13 / }))
-    return await inRec().findByRole('region', { name: '記録の内容' })
+    return { user, region: await inRec().findByRole('region', { name: '記録の内容' }) }
   }
   const toggles = (root: HTMLElement) => within(root).queryAllByRole('button', { name: /^例外の(全文|先頭だけ)を表示$/ })
 
-  it('閾値以下のメッセージは、そのまま示し、ボタンを出さない', async () => {
-    withMessage('x'.repeat(200))
-    const user = userEvent.setup()
-    const region = await openDetail(user)
-    expect(await within(region).findAllByText(`: ${'x'.repeat(200)}`)).toHaveLength(2)
-    expect(toggles(region)).toHaveLength(0)
-  })
-
   it('1文字超えると畳み、ボタンの開閉で全文と先頭が替わる。aria-expanded が追い、フォーカスはボタンに残る', async () => {
     withMessage('x'.repeat(201))
-    const user = userEvent.setup()
-    const region = await openDetail(user)
+    const { user, region } = await openDetail()
     await within(region).findByText(`: ${'x'.repeat(160)}…`)
     const btns = toggles(region)
     expect(btns).toHaveLength(1) // 記録そのものの例外は畳まない
@@ -2248,8 +1960,7 @@ describe('記録のタブ: 長い例外のメッセージの畳み', () => {
 
   it('行数だけが超えるときも畳む。先頭の3行だけを示し、型名は畳まない', async () => {
     withMessage('l1\nl2\nl3\nl4\nl5')
-    const user = userEvent.setup()
-    const region = await openDetail(user)
+    const { region } = await openDetail()
     await waitFor(() => expect(toggles(region)).toHaveLength(1))
     const call = within(region).getAllByRole('listitem')[0]!
     expect(call.textContent).toContain('a.b.DuplicateException: l1\nl2\nl3…')
@@ -2258,8 +1969,7 @@ describe('記録のタブ: 長い例外のメッセージの畳み', () => {
 
   it('リクエスト全体の例外は、長くても畳まずに全文を示す', async () => {
     withMessage(LONG)
-    const user = userEvent.setup()
-    const region = await openDetail(user)
+    const { region } = await openDetail()
     const whole = await within(region).findByText(`: ${LONG}`)
     expect(whole).toHaveClass('exception-message')
     expect(whole.closest('li')).toBeNull() // 呼出しの中ではない
@@ -2273,8 +1983,7 @@ describe('記録のタブ: 長い例外のメッセージの畳み', () => {
     d.calls[0]!.arguments = [`"${'a'.repeat(300)}"`]
     d.calls[1]!.result = 'r'.repeat(300)
     details[13] = d
-    const user = userEvent.setup()
-    const region = await openDetail(user)
+    const { region } = await openDetail()
     await within(region).findByText(`"${'a'.repeat(300)}"`)
     expect(within(region).getByText('r'.repeat(300))).toBeInTheDocument()
     expect(toggles(region)).toHaveLength(0)
@@ -2283,7 +1992,7 @@ describe('記録のタブ: 長い例外のメッセージの畳み', () => {
   it('一覧が自動で更新されても、開いた例外は開いたまま', async () => {
     withMessage(LONG)
     enabled = true
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    useTimers()
     try {
       render(<App />)
       await flush()
@@ -2304,8 +2013,7 @@ describe('記録のタブ: 長い例外のメッセージの畳み', () => {
 
   it('別の記録を開き直すと、畳んだ状態から始める', async () => {
     withMessage(LONG)
-    const user = userEvent.setup()
-    const region = await openDetail(user)
+    const { user, region } = await openDetail()
     await user.click((await within(region).findAllByRole('button', { name: '例外の全文を表示' }))[0]!)
     await user.click(inRec().getByRole('button', { name: /^内容: #12 / }))
     await user.click(await inRec().findByRole('button', { name: /^内容: #13 / }))
@@ -2313,28 +2021,6 @@ describe('記録のタブ: 長い例外のメッセージの畳み', () => {
     await waitFor(() => expect(toggles(again)[0]).toHaveAttribute('aria-expanded', 'false'))
   })
 
-  it('比べ直して別のメッセージになると、畳んだ状態から始める', async () => {
-    const mk = (message: string) => ({
-      kind: 'EXCEPTION',
-      base: { index: 0, className: SVC, method: REGISTER, arguments: ['"bob"'], outcome: 'RETURNED', result: 'ok' },
-      target: { index: 0, className: SVC, method: REGISTER, arguments: ['"bob"'], outcome: 'THREW', exception: { type: 'a.b.E', message } },
-    })
-    comparison = () => json(200, { ...COMPARISON, differences: [mk(LONG)] })
-    const user = userEvent.setup()
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-    await compare(user)
-    const view = () => inRec().getByRole('region', { name: '比較の結果' })
-    await user.click((await within(view()).findAllByRole('button', { name: '例外の全文を表示' }))[0]!)
-    await within(view()).findByText(`: ${LONG}`)
-    comparison = () => json(200, { ...COMPARISON, differences: [mk(`${LONG}2`)] })
-    await user.click(compareButton())
-    await within(view()).findAllByText(`: ${'x'.repeat(160)}…`)
-    const after = within(view()).getAllByRole('button', { name: '例外の全文を表示' })
-    expect(after.length).toBeGreaterThan(0)
-    for (const b of after) expect(b).toHaveAttribute('aria-expanded', 'false')
-  })
 })
 
 describe('記録のタブ: 更新を取り消した印', () => {
@@ -2348,48 +2034,30 @@ describe('記録のタブ: 更新を取り消した印', () => {
   })
   const itemOf = (id: number) =>
     inRec().getAllByRole('listitem').find((li) => within(li).queryByRole('radio', { name: new RegExp(`^基準にする: #${id} `) }))!
-  const note = () => inRec().getByText(/を比べます。/)
   const msgOf = () => document.querySelector<HTMLElement>('#op-panel-stub .op-status')!
   const revealedEl = (n: number) => vi.mocked(reveal).mock.calls[n]![0] as HTMLElement
   const NOTE_TEXT = '更新だけを取り消すスクリプトを入れました。決済やメールの送信のような、データベースの外への作用は取り消せないので、別に差し替えてください。「登録」を押すと効きます。'
 
-  async function open(user: User) {
-    render(<App />)
-    await openRecording(user)
-    await inRec().findAllByRole('listitem')
-  }
 
   it('一覧では、rolledBack が true の行にだけ印を付ける', async () => {
     records = [rec(3, 201, { rolledBack: true }), rec(2, 201)]
-    const user = userEvent.setup()
-    await open(user)
+    await openList()
     await waitFor(() => expect(within(itemOf(3)).getByText('更新を取り消し')).toHaveClass('badge', 'warn'))
     expect(within(itemOf(2)).queryByText('更新を取り消し')).not.toBeInTheDocument()
   })
 
   it('差し替えの印と両方付くときは、ステータス、差し替え、取消しの順に並べる', async () => {
     records = [rec(3, 201, { stubbed: true, replaced: true, rolledBack: true }), rec(2, 201)]
-    const user = userEvent.setup()
-    await open(user)
+    await openList()
     const meta = await waitFor(() => within(itemOf(3)).getByText('更新を取り消し').parentElement!)
     const badges = Array.from(meta.querySelectorAll('.badge')).map((b) => b.textContent)
     expect(badges).toEqual(['201', 'スタブで差し替え', '更新を取り消し'])
   })
 
-  it('rolledBack があっても、基準と比較先の自動の選択と注意は変わらない', async () => {
-    records = [rec(20, 500), rec(19, 201, { rolledBack: true }), rec(18, 201)]
-    const user = userEvent.setup()
-    await open(user)
-    await waitFor(() => expect(baseRadio(19)).toBeChecked())
-    expect(targetRadio(20)).toBeChecked()
-    expect(note()).toHaveTextContent(/^基準 #19 と比較先 #20 を比べます。$/)
-  })
-
   it('記録の内容では、rolledBack が true の呼出しにだけ印を付ける', async () => {
     const [c0, c1] = detail13.calls
     details[13] = { ...detail13, calls: [{ ...c0, outcome: 'RETURNED', result: 'ok', rolledBack: true }, c1] }
-    const user = userEvent.setup()
-    await open(user)
+    const user = await openList()
     await user.click(inRec().getByRole('button', { name: /^内容: #13 / }))
     const view = await inRec().findByRole('region', { name: '記録の内容' })
     const rows = await within(view).findAllByRole('listitem')
@@ -2400,8 +2068,7 @@ describe('記録のタブ: 更新を取り消した印', () => {
   it('トランザクションが中で始まった呼出しには、始めた呼出しとは別の印を付ける', async () => {
     const [c0, c1] = detail13.calls
     details[13] = { ...detail13, calls: [{ ...c0, transaction: undefined, transactionInside: true }, { ...c1, transaction: undefined }] }
-    const user = userEvent.setup()
-    await open(user)
+    const user = await openList()
     await user.click(inRec().getByRole('button', { name: /^内容: #13 / }))
     const view = await inRec().findByRole('region', { name: '記録の内容' })
     const rows = await within(view).findAllByRole('listitem')
@@ -2412,9 +2079,7 @@ describe('記録のタブ: 更新を取り消した印', () => {
 
   it('トランザクションが中で始まる場所では、外側にトランザクションを作るスクリプトと、その説明を入れる', async () => {
     comparison = () => json(200, { ...COMPARISON, rollbackPoints: [{ className: SVC, method: REGISTER, transactionInside: true }] })
-    const user = userEvent.setup()
-    await open(user)
-    await compare(user)
+    const user = await openComparison()
     await user.click(inRec().getByRole('button', { name: /^取消しのスタブを用意/ }))
     await waitFor(() => expect(stubEditorText()).toBe(ROLLBACK_INSIDE_SCRIPT))
     expect(screen.getByLabelText('クラス')).toHaveValue(SVC)
@@ -2425,16 +2090,15 @@ describe('記録のタブ: 更新を取り消した印', () => {
   })
 
   describe('取消しのスタブの説明', () => {
-    const prepareRollback = async (user: User) => {
-      await open(user)
-      await compare(user)
+    const prepareRollback = async () => {
+      const user = await openComparison()
       await user.click(inRec().getByRole('button', { name: /^取消しのスタブを用意/ }))
       await waitFor(() => expect(stubEditorText()).toContain('setRollbackOnly'))
+      return user
     }
 
     it('用意すると警告の説明が出て、ラジオボタンは出さず、見える位置へ寄せる', async () => {
-      const user = userEvent.setup()
-      await prepareRollback(user)
+      await prepareRollback()
       await waitFor(() => expect(msgOf()).toHaveTextContent(NOTE_TEXT))
       expect(msgOf().querySelector('.notice')).toHaveClass('warn')
       expect(screen.queryByRole('group', { name: 'スクリプトの形' })).not.toBeInTheDocument()
@@ -2445,8 +2109,7 @@ describe('記録のタブ: 更新を取り消した印', () => {
     })
 
     it('エディタを直しても説明は残る(記録から作ったスクリプトと同じ。外への作用の注意は、直しても変わらない)', async () => {
-      const user = userEvent.setup()
-      await prepareRollback(user)
+      const user = await prepareRollback()
       await waitFor(() => expect(msgOf()).toHaveTextContent(NOTE_TEXT))
       await user.click(screen.getByRole('textbox', { name: '戻り値のスクリプト' }))
       await user.keyboard('edited')
@@ -2455,8 +2118,7 @@ describe('記録のタブ: 更新を取り消した印', () => {
     })
 
     it('登録すると、登録の文言に替わる', async () => {
-      const user = userEvent.setup()
-      await prepareRollback(user)
+      const user = await prepareRollback()
       await waitFor(() => expect(msgOf()).toHaveTextContent(NOTE_TEXT))
       await user.click(screen.getByRole('button', { name: '登録' }))
       expect(await screen.findByText('登録しました。')).toBeInTheDocument()

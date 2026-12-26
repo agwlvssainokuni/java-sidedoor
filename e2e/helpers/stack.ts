@@ -144,6 +144,34 @@ export class Stack {
     if (!r.ok) throw new Error(`スタブの全解除に失敗: ${r.status}`)
   }
 
+  /** 記録の ON/OFF を切り替える。 */
+  async setRecording(enabled: boolean) {
+    const r = await this.demoFetch('/sidedoor/v1/recording', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    })
+    if (!r.ok) throw new Error(`記録の切替えに失敗: ${r.status}`)
+  }
+
+  /** 記録を消してから、記録を始める。 */
+  async startRecording() {
+    const r = await this.demoFetch('/sidedoor/v1/records', { method: 'DELETE' })
+    if (!r.ok) throw new Error(`記録の削除に失敗: ${r.status}`)
+    await this.setRecording(true)
+  }
+
+  /** スタブを登録する。失敗したらその場で例外にする。 */
+  async putStub(className: string, method: string, script: string) {
+    const target = new URLSearchParams({ className, method })
+    const r = await this.demoFetch(`/sidedoor/v1/stub?${target}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ script }),
+    })
+    if (!r.ok) throw new Error(`スタブの登録に失敗: ${className}#${method} ${r.status}`)
+  }
+
   /** CLI を実プロセスで実行する(リポジトリのルートで)。 */
   runCli(args: string[], o: { url?: string; key?: string | null } = {}): Promise<CliResult> {
     const key = o.key === undefined ? this.opts.cliKey : (o.key ?? undefined)

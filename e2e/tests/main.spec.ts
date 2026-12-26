@@ -19,7 +19,7 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '../helpers/fixtures'
 import { root, startStack, type Stack } from '../helpers/stack'
-import { EXPECTED_SECURITY_HEADERS, SAMPLE, securityHeaders, selectTarget, setScript } from '../helpers/ui'
+import { EXPECTED_SECURITY_HEADERS, SAMPLE, register, securityHeaders, selectTarget, setScript } from '../helpers/ui'
 
 /** JDK の jar コマンド(ubuntu・macOS のどちらでも使える)。 */
 const jarCommand = () => (process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', 'jar') : 'jar')
@@ -170,8 +170,7 @@ for (const keyed of [false, true]) {
       await selectTarget(page, SAMPLE, INT_STUB)
       await page.getByRole('tab', { name: 'スタブ' }).click()
       await setScript(page, '戻り値のスクリプト', '9999')
-      await page.getByRole('button', { name: '登録' }).click()
-      await expect(page.getByText('登録しました。')).toBeVisible()
+      await register(page)
       expect(await stubbed1()).toBe('9999')
       await page.getByRole('button', { name: '解除', exact: true }).click()
       await expect(page.getByText('解除しました。')).toBeVisible()
@@ -179,11 +178,7 @@ for (const keyed of [false, true]) {
     })
 
     test('画面: 一覧から選んで反映し、全解除できる', async ({ page }) => {
-      await stack.demoFetch(`/sidedoor/v1/stub?className=${SAMPLE}&method=${INT_STUB}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ script: '9999' }),
-      })
+      await stack.putStub(SAMPLE, INT_STUB, '9999')
       expect(await stubbed1()).toBe('9999')
       await page.goto(stack.consoleUrl)
       const list = page.getByRole('region', { name: 'スタブ一覧' })
@@ -245,8 +240,7 @@ for (const keyed of [false, true]) {
       await selectTarget(page, SAMPLE, INT_STUB)
       await page.getByRole('tab', { name: 'スタブ' }).click()
       await setScript(page, '戻り値のスクリプト', "throw new (Java.type('java.lang.IllegalArgumentException'))('stub-boom')")
-      await page.getByRole('button', { name: '登録' }).click()
-      await expect(page.getByText('登録しました。')).toBeVisible()
+      await register(page)
 
       await page.getByRole('tab', { name: '呼出し' }).click()
       await setScript(page, '引数のスクリプト', '[1, 2]')
@@ -346,11 +340,7 @@ for (const keyed of [false, true]) {
     test('画面: まとめて保存した ZIP を展開し、CLI で登録し直すと元の一覧に戻る', async ({ page }) => {
       const samples = path.join(root, 'demo', 'stub-samples')
       expect((await stack.runCli(['stub', 'put', samples])).code).toBe(0)
-      await stack.demoFetch(`/sidedoor/v1/stub?className=${SAMPLE}&method=${INT_STUB}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ script: '// 日本語\r\n9999\r\n' }),
-      })
+      await stack.putStub(SAMPLE, INT_STUB, '// 日本語\r\n9999\r\n')
       const stubsOf = async () =>
         (JSON.parse((await stack.runCli(['stub', 'list', '--format', 'json'])).stdout).stubs as {
           className: string
