@@ -195,17 +195,19 @@ for (const keyed of [false, true]) {
       }
       expect(made.map((out) => /target: .*\.(\w+#\w+)\(/.exec(out)?.[1])).toEqual(['PaymentGateway#charge', 'OrderRepository#insert'])
 
-      // 別の注文の分は、登録済みのスクリプトに書き足す。直したファイルを消さないよう、上書きには --force が要る。
+      // 別の注文の分は、名前の違う別のファイルになるので、先の分も効いたまま。
       expect(await order('CLI-3')).toBe(201)
-      expect(await order('CLI-3')).toBe(409)
-      expect((await stack.runCli(['record', 'stub', dir])).stderr).toContain('--force')
-      expect(await cli('record', 'stub', dir, '--force')).toContain('form: COMBINED')
-      await cli('stub', 'put', dir)
-      expect(await order('CLI-3')).toBe(409)
-      await cli('record', 'stub', dir, '--force')
-      await cli('stub', 'put', dir)
+      for (let i = 0; i < 2; i++) {
+        expect(await order('CLI-3')).toBe(409)
+        await cli('record', 'stub', dir)
+        await cli('stub', 'put', dir)
+      }
       expect(await order('CLI-3')).toBe(201)
       expect(await order('CLI-2')).toBe(201)
+      const list = await cli('stub', 'list')
+      expect(list).toMatch(/PaymentGateway#charge\(.*\)@CLI-2,800\.00\n/)
+      expect(list).toMatch(/PaymentGateway#charge\(.*\)@CLI-3,800\.00\n/)
+      expect(list).toContain('total=4')
 
       // 更新だけを取り消すスタブ。
       await cli('stub', 'clear')

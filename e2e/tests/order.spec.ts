@@ -107,7 +107,8 @@ test.describe('注文のシナリオ', () => {
     await expect(page.getByText('記録中', { exact: true })).toBeVisible()
     const candidate = page.getByRole('region', { name: 'スタブの候補' })
     const editor = page.getByRole('textbox', { name: '戻り値のスクリプト' })
-    const addTo = page.getByRole('radio', { name: '登録済みのスクリプトに書き足す' })
+    const name = page.getByRole('textbox', { name: 'スタブの名前' })
+    const stubs = page.getByRole('region', { name: 'スタブ一覧' })
     for (const orderNo of ['F-001', 'F-002']) {
       expect(await order(orderNo, 'P002')).toBe(201)
       expect(await order(orderNo, 'P002')).toBe(409)
@@ -118,11 +119,13 @@ test.describe('注文のシナリオ', () => {
       await expect(candidate).toContainText(`"${orderNo}"`)
       await candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
       await expect(editor).toContainText(`if (arg0 === "${orderNo}"`)
-      if (orderNo === 'F-001') await expect(addTo).toHaveCount(0)
-      else await expect(addTo).toBeChecked()
+      await expect(name).toHaveValue(`${orderNo},800.00`)
       await register(page)
     }
-    await expect(editor).toContainText('if (arg0 === "F-001"')
+    // 別のスタブになるので、先の注文の分は、エディタには出ない。
+    await expect(editor).not.toContainText('F-001')
+    await expect(stubs).toContainText('@F-001,800.00')
+    await expect(stubs).toContainText('@F-002,800.00')
 
     // どちらの注文も、決済では失敗しなくなり、次の原因(注文番号の重複)に進む。
     for (const orderNo of ['F-001', 'F-002']) {
