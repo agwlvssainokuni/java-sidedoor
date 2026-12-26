@@ -19,11 +19,11 @@ import { toShortMethod } from '../targets'
 import type { TargetState } from '../useTarget'
 import { Button } from './Button'
 
-/** いまのスクリプトを、CLI で使える名前のファイルに保存する。body は、押したときの内容を返す。 */
-export function SaveRow({ target, body }: { target: TargetState; body: () => string }) {
+/** いまのスクリプトを、CLI で使える名前のファイルに保存する。body は、押したときの内容を返す。name は、スタブの名前。 */
+export function SaveRow({ target, body, name = '' }: { target: TargetState; body: () => string; name?: string }) {
   const { committed, method, methods, ready } = target
   // 同じ単純名の候補があるときは、サーバが shortMethod に正規の表記を入れる。案内と保存で同じ名前を使う。
-  const fileName = scriptFileName(methods.find((m) => m.method === method)?.shortMethod ?? toShortMethod(method))
+  const fileName = scriptFileName(methods.find((m) => m.method === method)?.shortMethod ?? toShortMethod(method), name)
   return (
     <div className="save-row">
       <Button onClick={() => downloadText(fileName, body())} disabled={!ready}>

@@ -66,6 +66,11 @@ export function simpleClassName(className: string): string {
   return className.slice(className.lastIndexOf('.') + 1)
 }
 
+/** スタブの名前があれば、メソッドの表記に `@<名前>` を付ける。ファイル名も同じ形。 */
+export function withStubName(method: string, name = ''): string {
+  return name === '' ? method : `${method}@${name}`
+}
+
 /** 例: OrderService#place(String)。クラスは単純名、メソッドは引数の型の単純名。 */
 export function shortName(className: string, method: string): string {
   return `${simpleClassName(className)}#${toShortMethod(method)}`

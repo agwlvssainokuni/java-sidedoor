@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { withStubName } from './targets'
+
 // cli の ScriptFile と同じ判定。名前が空白だけの指定は、指定とみなさない。
 const BEAN_COMMENT = /^\/\/\s*@bean:(.*)$/
 
@@ -35,8 +37,9 @@ export function buildScriptFile(script: string, beanName: string): string {
   return `// @bean: ${beanName}\n${script}`
 }
 
-export function scriptFileName(shortMethod: string): string {
-  return `${shortMethod}.js`
+/** 名前のあるスタブは `<メソッド>@<名前>.js`。 */
+export function scriptFileName(shortMethod: string, name = ''): string {
+  return `${withStubName(shortMethod, name)}.js`
 }
 
 export function downloadText(fileName: string, text: string) {

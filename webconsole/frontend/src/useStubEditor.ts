@@ -20,11 +20,14 @@ import { EMPTY_DOC, replaced, typed } from './components/Editor'
 import type { OpMessage, ScriptShape } from './components/OpStatus'
 import { reveal } from './reveal'
 import { sameJson } from './sameJson'
-import { toShortMethod } from './targets'
+import { toShortMethod, withStubName } from './targets'
 import type { ApiResult, Failure, ScriptForm, StubInfo } from './types'
 import { useLatest } from './useLatest'
 import { useStubs } from './useStubs'
 import type { TargetState } from './useTarget'
+
+/** 名前だけが替わったとき、打ち終わってから登録状況を確認するまでの待ち(ミリ秒)。 */
+export const NAME_LOOKUP_DELAY_MS = 300
 
 export type Registered =
   | { state: 'checking' }
@@ -32,7 +35,11 @@ export type Registered =
   | { state: 'found'; stub: StubInfo }
   | { state: 'error'; failure: Failure }
 
-const keyOf = (className: string, method: string) => `${className}#${method}`
+/** 名前のないスタブは「クラス#メソッド」、名前があれば「クラス#メソッド@名前」。 */
+const keyOf = (className: string, method: string, name = '') => withStubName(`${className}#${method}`, name)
+
+/** 画面に入力された名前。どの対象(クラス#メソッド)に付けたものかも持つ。 */
+interface NameInput { base: string; name: string }
 
 /** 登録されているスクリプト。未登録なら null、まだ分からなければ undefined。 */
 const scriptOf = (r: Registered): string | null | undefined =>
@@ -53,11 +60,20 @@ const NO_MSG: OpMessage = { kind: 'none' }
 /** 「スタブ」のタブとスタブ一覧の状態と操作。戻り値のスクリプト、選んでいる対象の登録状況、登録と解除を持つ。 */
 export function useStubEditor(target: TargetState) {
   const { committed, method, ready } = target
-  // 確定済みのクラスとメソッドがそろった対象。登録状況の確認の単位。
-  const targetKey = committed !== '' && method !== '' ? keyOf(committed, method) : null
+  const base = committed !== '' && method !== '' ? keyOf(committed, method) : ''
+  // 名前は、付けた対象と一緒に持つ。いまの対象と違えば空とみなすので、対象を替えたあとに前の名前が残らない。
+  const [nameInput, setNameInput] = useState<NameInput>({ base: '', name: '' })
+  const typedName = nameInput.base === base ? nameInput.name : ''
+  // 前後の空白は送るときに取り除く。使えない文字の判定はサーバに任せる。
+  const name = typedName.trim()
+  // 確定済みのクラスとメソッドがそろった対象(と名前)。登録状況の確認の単位。
+  const targetKey = base !== '' ? keyOf(committed, method, name) : null
   // 遅れて届いた応答を、いまの対象と比べるための参照。
-  const now = useRef({ committed, method, key: targetKey })
-  now.current = { committed, method, key: targetKey }
+  const now = useRef({ committed, method, name, key: targetKey })
+  now.current = { committed, method, name, key: targetKey }
+  // 別の対象になった名前は、戻ってきても出さない。
+  if (nameInput.base !== base && nameInput.name !== '') setNameInput({ base, name: '' })
+  const setName = (v: string) => setNameInput({ base, name: v })
 
   const [doc, setDoc] = useState(EMPTY_DOC)
   const script = doc.text
@@ -130,20 +146,20 @@ export function useStubEditor(target: TargetState) {
   function recheck() {
     recheckRef.current = busyRef.current
     if (busyRef.current) return
-    const { committed: cn, method: m } = now.current
-    if (cn && m) void lookup(cn, m, true)
+    const { committed: cn, method: m, name: nm } = now.current
+    if (cn && m) void lookup(cn, m, nm, true)
   }
 
   // ---- 対象の登録状況 ----
-  const lookup = useCallback(async (className: string, m: string, quiet = false) => {
-    const key = keyOf(className, m)
+  const lookup = useCallback(async (className: string, m: string, nm: string, quiet = false) => {
+    const key = keyOf(className, m, nm)
     // 手動の確認の最中は、その応答に任せる(取り直しで「確認中…」のまま残さない)。
     if (quiet && lookupReq.running && !looking.current.quiet) return
     looking.current = { key, quiet }
     // 同じ対象の取り直しでは、確かめた内容を引き継ぐ。
     const seen = () => (regRef.current?.key === key ? regRef.current.seen : undefined)
     if (!quiet) setReg({ key, status: { state: 'checking' }, seen: seen() })
-    const r = await lookupReq.run((signal) => api.fetchStub(className, m, signal))
+    const r = await lookupReq.run((signal) => api.fetchStub(className, m, nm, signal))
     if (!r) return
     let status: Registered
     if (r.ok) status = { state: 'found', stub: r.data }
@@ -160,9 +176,31 @@ export function useStubEditor(target: TargetState) {
     setReg({ key, status, seen: before === undefined ? scriptOf(status) : before })
   }, [lookupReq])
 
+  // 名前だけが替わる間(打っている途中)は、打ち終わってから確認する。対象が替わったときと、一覧から選んだときはすぐ確認する。
+  const lastBase = useRef('')
+  const immediate = useRef(false)
+  const lookupTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const lookupPending = useRef(false)
   useEffect(() => {
-    if (committed && method) void lookup(committed, method)
-  }, [committed, method, lookup])
+    const onlyName = lastBase.current === base
+    lastBase.current = base
+    if (!committed || !method) return
+    const atOnce = immediate.current || !onlyName
+    immediate.current = false
+    if (atOnce) {
+      void lookup(committed, method, name)
+      return
+    }
+    lookupPending.current = true
+    lookupTimer.current = setTimeout(() => {
+      lookupPending.current = false
+      void lookup(committed, method, name)
+    }, NAME_LOOKUP_DELAY_MS)
+    return () => {
+      clearTimeout(lookupTimer.current)
+      lookupPending.current = false
+    }
+  }, [committed, method, base, name, lookup])
 
   // 登録・解除の応答が確認の応答より先に届いても、あとから古い確認の結果で上書きしない。
   const invalidateLookup = (key?: string) => {
@@ -173,12 +211,12 @@ export function useStubEditor(target: TargetState) {
     if (now.current.key === key) setReg({ key, status, seen: scriptOf(status) })
   }
   /** 操作が失敗して状況が分からなくなったので、確認し直す。 */
-  const relookup = (className: string, m: string) => {
-    const key = keyOf(className, m)
+  const relookup = (className: string, m: string, nm: string) => {
+    const key = keyOf(className, m, nm)
     if (now.current.key !== key) return
     // 失敗と返っても、操作は届いているかもしれない。自分の変更を、ほかでの変更と取り違えない。
     setReg({ key, status: { state: 'checking' } })
-    void lookup(className, m)
+    void lookup(className, m, nm)
   }
 
   // ---- 登録・解除 ----
@@ -193,7 +231,7 @@ export function useStubEditor(target: TargetState) {
   async function changeStub<T>(
     setMsg: (m: OpMessage) => void,
     busyText: string,
-    stub: { className: string; method: string } | null,
+    stub: { className: string; method: string; name: string } | null,
     send: () => Promise<ApiResult<T>>,
     done: (data: T) => string,
   ) {
@@ -206,7 +244,13 @@ export function useStubEditor(target: TargetState) {
       lookupReq.cancel()
       recheckRef.current = true
     }
-    invalidateLookup(stub ? keyOf(stub.className, stub.method) : undefined)
+    // 待っている確認は、操作が終わってから行う(操作の前に出して、古い状況を返させない)。
+    const deferLookup = lookupPending.current
+    if (deferLookup) {
+      clearTimeout(lookupTimer.current)
+      lookupPending.current = false
+    }
+    invalidateLookup(stub ? keyOf(stub.className, stub.method, stub.name) : undefined)
     setMsg({ kind: 'busy', text: busyText })
     try {
       const r = await send()
@@ -215,20 +259,25 @@ export function useStubEditor(target: TargetState) {
         void reloadList()
       } else {
         setMsg({ kind: 'failed', failure: r.failure })
-        const changed = stub ?? { className: committed, method }
-        relookup(changed.className, changed.method)
+        const changed = stub ?? { className: committed, method, name }
+        relookup(changed.className, changed.method, changed.name)
       }
     } finally {
       busyRef.current = false
       setBusy(false)
-      if (recheckRef.current) recheck()
+      const t = now.current
+      if (deferLookup && t.key && regRef.current?.key !== t.key) {
+        // 操作で状況がわかった対象は、確認し直さない。
+        recheckRef.current = false
+        void lookup(t.committed, t.method, t.name)
+      } else if (recheckRef.current) recheck()
     }
   }
 
   const register = () => {
     if (!ready) return
     const key = targetKey!
-    return changeStub(tabMsg(key), '登録中…', { className: committed, method }, () => api.putStub(committed, method, text.current), (stub) => {
+    return changeStub(tabMsg(key), '登録中…', { className: committed, method, name }, () => api.putStub(committed, method, name, text.current), (stub) => {
       setRegFor(key, { state: 'found', stub })
       return '登録しました。'
     })
@@ -237,19 +286,20 @@ export function useStubEditor(target: TargetState) {
   const unregister = () => {
     if (!ready) return
     const key = targetKey!
-    return changeStub(tabMsg(key), '解除中…', { className: committed, method }, () => api.deleteStub(committed, method), ({ removed }) => {
+    return changeStub(tabMsg(key), '解除中…', { className: committed, method, name }, () => api.deleteStub(committed, method, name), ({ removed }) => {
       setRegFor(key, { state: 'none' })
       return removed > 0 ? '解除しました。' : '登録されていませんでした。'
     })
   }
 
   const removeFromList = (s: StubInfo) => {
-    const key = keyOf(s.className, s.method)
-    return changeStub(setListMessage, '解除中…', s, () => api.deleteStub(s.className, s.method), () => {
+    const nm = s.name ?? ''
+    const key = keyOf(s.className, s.method, nm)
+    return changeStub(setListMessage, '解除中…', { className: s.className, method: s.method, name: nm }, () => api.deleteStub(s.className, s.method, nm), () => {
       setRegFor(key, { state: 'none' })
       // その対象についてタブに残る「登録しました。」などは、もう事実と違う。
       setMessage((p) => (p.key === key ? { key: '', msg: NO_MSG } : p))
-      return `${toShortMethod(s.method)} を解除しました。`
+      return `${withStubName(toShortMethod(s.method), nm)} を解除しました。`
     })
   }
 
@@ -263,15 +313,21 @@ export function useStubEditor(target: TargetState) {
   // ---- 選択の反映 ----
   /** 一覧のスタブを、対象とエディタに反映する。 */
   function select(s: StubInfo) {
+    const nm = s.name ?? ''
+    // 名前は、打っている途中ではないので、待たずに確認する。
+    if (keyOf(s.className, s.method, nm) !== now.current.key) immediate.current = true
     // 一覧の値をそのまま使い、候補の取得を待たずに対象を確定させる。
     target.applyTarget({ className: s.className, method: s.method, beanName: '' })
+    setNameInput({ base: keyOf(s.className, s.method), name: nm })
     replaceStub(s.script)
-    setReg({ key: keyOf(s.className, s.method), status: { state: 'found', stub: s }, seen: s.script })
+    setReg({ key: keyOf(s.className, s.method, nm), status: { state: 'found', stub: s }, seen: s.script })
   }
 
   /** 記録から選んだ対象を反映する。shapes があるときだけ、先頭の形でエディタを置き換える。 */
   function prepare(className: string, m: string, shapes?: ScriptShape[]) {
+    if (keyOf(className, m) !== now.current.key) immediate.current = true
     target.applyTarget({ className, method: m, beanName: '' })
+    setNameInput({ base: keyOf(className, m), name: '' })
     if (shapes) {
       // いまの登録内容を踏まえて作ったもので、置き換わることも文言で示す。
       acknowledge(keyOf(className, m))
@@ -281,7 +337,7 @@ export function useStubEditor(target: TargetState) {
 
   /** 登録内容をエディタへ読み込む。 */
   function loadRegistered(s: StubInfo) {
-    acknowledge(keyOf(s.className, s.method))
+    acknowledge(keyOf(s.className, s.method, s.name ?? ''))
     replaceStub(s.script)
   }
 
@@ -289,7 +345,7 @@ export function useStubEditor(target: TargetState) {
     setListMessage(NO_MSG)
     void reloadList()
     // 選択中の対象の登録状況も、一覧と同じ時点のものにする。
-    if (committed && method) void lookup(committed, method)
+    if (committed && method) void lookup(committed, method, name)
   }
 
   const chosen = shapes?.find((s) => s.id === message.chosen)
@@ -298,6 +354,10 @@ export function useStubEditor(target: TargetState) {
     /** いまの戻り値のスクリプト。 */
     script: () => text.current,
     type,
+    /** 入力欄の名前(空白を含む)と、送る名前(前後の空白を除く)。 */
+    nameInput: typedName,
+    name,
+    setName,
     registered,
     changedElsewhere,
     loadRegistered,

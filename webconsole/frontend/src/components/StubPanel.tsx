@@ -37,11 +37,26 @@ export function StubPanel({ target, stub }: { target: TargetState; stub: StubEdi
         changedElsewhere={stub.changedElsewhere}
         onLoad={stub.loadRegistered}
       />
+      <div className="field stub-name">
+        <label htmlFor="stub-name">スタブの名前(任意)</label>
+        <input
+          id="stub-name"
+          className="mono"
+          value={stub.nameInput}
+          onChange={(e) => stub.setName(e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+          aria-describedby="stub-name-hint"
+        />
+        <div className="hint" id="stub-name-hint">
+          同じメソッドに複数のスタブを登録するときに付けます。名前の順に動き、<span className="mono">proceed()</span> で次へ進みます。名前のないものは最後です。
+        </div>
+      </div>
       <div className="editor-label">戻り値のスクリプト</div>
       <Editor label="戻り値のスクリプト" doc={doc} onChange={type} placeholder="例: 9999" />
       <div className="hint">
         最後の式の値が戻り値になります。元の引数は <span className="mono">arg0</span>、
-        <span className="mono">arg1</span>…、元の処理は <span className="mono">proceed()</span> で使えます。
+        <span className="mono">arg1</span>…、次のスタブか元の処理は <span className="mono">proceed()</span> で動かせます。
       </div>
       <ContinuationNotice script={doc.text} />
       <div ref={stub.opEl}>
@@ -56,7 +71,7 @@ export function StubPanel({ target, stub }: { target: TargetState; stub: StubEdi
         <OpStatus message={stub.message} />
         {shapes && <ShapePicker shapes={shapes.all} chosen={shapes.chosen} onChoose={shapes.choose} />}
       </div>
-      <SaveRow target={target} body={stub.script} />
+      <SaveRow target={target} body={stub.script} name={stub.name} />
     </>
   )
 }

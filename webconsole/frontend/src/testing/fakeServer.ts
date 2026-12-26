@@ -22,7 +22,11 @@ import { json } from './helpers'
 // サーバは要求の時点で処理し、応答だけを gate で遅らせる。
 // ファイルごとの違いは、handlers の該当のキー('GET /beans' など)を上書きして表す。
 
-export type Stub = { className: string; method: string; script: string; runs?: number; replaced?: number }
+export type Stub = { className: string; method: string; name?: string; script: string; runs?: number; replaced?: number }
+
+/** 同じメソッドの中で、同じ名前か(名前なしは、省略も空文字も同じ)。 */
+const sameStub = (x: Stub, cn: string | null, m: string | null, name: string | null) =>
+  x.className === cn && x.method === m && (x.name ?? '') === (name ?? '')
 
 /** 応答の形(StubView)。動いた回数は、指定がなければ 0。 */
 const stubView = (s: Stub) => ({ runs: 0, replaced: 0, ...s })
@@ -43,7 +47,7 @@ export interface FakeServer {
   /** 登録済みのスタブ。既定の handlers が読み書きする。 */
   stubs: Stub[]
   /**
-   * キー('PUT /stub'、または 'PUT /stub a()' のように、メソッド名か id を足したもの)ごとに、応答を一度だけ遅らせる。
+   * キー('PUT /stub'、または 'PUT /stub a()'、名前つきは 'PUT /stub a()@x' のように、メソッド名か id を足したもの)ごとに、応答を一度だけ遅らせる。
    * 解くまで、応答は返らない。
    */
   gate: Record<string, Promise<void> | undefined>
@@ -84,19 +88,22 @@ export function installFakeServer(): FakeServer {
       }),
       'GET /stubs': () => json(200, { stubs: server.stubs.map(stubView) }),
       'GET /stub': (c) => {
-        const s = server.stubs.find((x) => x.className === c.params.get('className') && x.method === c.params.get('method'))
+        const s = server.stubs.find((x) => sameStub(x, c.params.get('className'), c.params.get('method'), c.params.get('name')))
         return s ? json(200, stubView(s)) : json(404, { code: 'STUB_NOT_FOUND', message: 'none' })
       },
       'PUT /stub': (c) => {
         const cn = c.params.get('className')!
         const m = c.params.get('method')!
-        const s = { className: cn, method: m, script: c.body.script as string }
-        server.stubs = [...server.stubs.filter((x) => !(x.className === cn && x.method === m)), s]
+        const name = c.params.get('name') ?? ''
+        // サーバは、ファイル名に使えない名前を断る。
+        if (/[\\/:*?"<>|]/.test(name)) return json(400, { code: 'INVALID_REQUEST', message: `name が使えません: ${name}` })
+        const s: Stub = { className: cn, method: m, ...(name ? { name } : {}), script: c.body.script as string }
+        server.stubs = [...server.stubs.filter((x) => !sameStub(x, cn, m, name)), s]
         return json(200, stubView(s))
       },
       'DELETE /stub': (c) => {
         const n = server.stubs.length
-        server.stubs = server.stubs.filter((x) => !(x.className === c.params.get('className') && x.method === c.params.get('method')))
+        server.stubs = server.stubs.filter((x) => !sameStub(x, c.params.get('className'), c.params.get('method'), c.params.get('name')))
         return json(200, { removed: n - server.stubs.length })
       },
       'DELETE /stubs': () => {
@@ -118,7 +125,8 @@ export function installFakeServer(): FakeServer {
     if (server.down) return backendDown()
     const res = (server.handlers[call.key] ?? (() => notFound(call.key)))(call)
     const detail = u.searchParams.get('method') ?? u.searchParams.get('id')
-    const gk = [`${call.key} ${detail ?? ''}`.trim(), call.key].find((k) => server.gate[k])
+    const named = u.searchParams.get('name') ? `${call.key} ${detail}@${u.searchParams.get('name')}` : ''
+    const gk = [named, `${call.key} ${detail ?? ''}`.trim(), call.key].filter(Boolean).find((k) => server.gate[k])
     if (gk) {
       const g = server.gate[gk]
       delete server.gate[gk] // 一度だけ遅らせる

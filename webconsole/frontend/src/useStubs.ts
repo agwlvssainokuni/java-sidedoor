@@ -25,7 +25,7 @@ import { useVisible } from './useVisible'
 /** スタブ一覧を自動で取り直す間隔(ミリ秒)。前の応答が終わってから数える。 */
 export const STUBS_REFRESH_MS = 5000
 
-const definition = ({ className, method, script }: StubInfo) => [className, method, script]
+const definition = ({ className, method, name, script }: StubInfo) => [className, method, name, script]
 
 /**
  * スタブ一覧の取得と、自動の取り直し。画面が見えている間、CLI などでの登録・解除を取り込む。

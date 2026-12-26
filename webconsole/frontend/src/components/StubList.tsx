@@ -18,7 +18,7 @@ import { useState } from 'react'
 import { fetchStubArchive } from '../api'
 import { downloadBlob, stubArchiveFileName } from '../scriptFile'
 import type { Failure, StubInfo } from '../types'
-import { shortName, toShortMethod } from '../targets'
+import { shortName, toShortMethod, withStubName } from '../targets'
 import { Button } from './Button'
 import { ClassName, MethodName } from './ClassName'
 import { FailureView } from './FailureView'
@@ -28,7 +28,7 @@ interface Props {
   loaded: boolean
   failure: Failure | null
   busy: boolean
-  selected?: { className: string; method: string }
+  selected?: { className: string; method: string; name: string }
   onSelect: (stub: StubInfo) => void
   onRemove: (stub: StubInfo) => void
   onClear: () => void
@@ -43,6 +43,8 @@ export function runsText(runs: number, replaced: number): string {
   return `${runs}回動き、うち${replaced}回は結果を差し替えました`
 }
 
+const listKey = (s: StubInfo) => withStubName(`${s.className}#${s.method}`, s.name)
+
 export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onRemove, onClear, onReload }: Props) {
   const [confirming, setConfirming] = useState(false)
   const [archiving, setArchiving] = useState(false)
@@ -56,6 +58,10 @@ export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onR
     if (r.ok) downloadBlob(stubArchiveFileName(new Date()), r.data)
     else setArchiveFailure(r.failure)
   }
+
+  /** 同じメソッドのスタブ。一覧は動く順に並んでいる。 */
+  const siblings = (s: StubInfo) => stubs.filter((x) => x.className === s.className && x.method === s.method)
+  const numbered = stubs.some((s) => siblings(s).length > 1)
 
   return (
     <section className="card" aria-label="スタブ一覧">
@@ -94,13 +100,19 @@ export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onR
       {!failure && loaded && stubs.length === 0 && <p className="muted">登録済みのスタブはありません。</p>}
       {!failure && !loaded && <p className="muted">読込み中…</p>}
 
+      {numbered && <p className="hint">番号は、同じメソッドのスタブが動く順です。</p>}
       <ul className="list">
         {stubs.map((s) => {
-          const isSel = selected?.className === s.className && selected.method === s.method
+          const isSel = selected?.className === s.className && selected.method === s.method && selected.name === (s.name ?? '')
+          const same = siblings(s)
           return (
-            <li key={`${s.className}#${s.method}`} className={isSel ? 'selected' : undefined}>
-              <button type="button" className="item" onClick={() => onSelect(s)} aria-current={isSel ? 'true' : undefined} title={`${s.className}#${s.method}`}>
-                <span className="mono item-main"><MethodName name={toShortMethod(s.method)} /></span>
+            <li key={listKey(s)} className={isSel ? 'selected' : undefined}>
+              <button type="button" className="item" onClick={() => onSelect(s)} aria-current={isSel ? 'true' : undefined} title={listKey(s)}>
+                <span className="mono item-main">
+                  {same.length > 1 && <><span className="badge info">{same.indexOf(s) + 1}</span>{' '}</>}
+                  <MethodName name={toShortMethod(s.method)} />
+                  {s.name && `@${s.name}`}
+                </span>
                 <span className="mono item-sub"><ClassName name={s.className} /></span>
                 <span className="item-sub">{runsText(s.runs, s.replaced)}</span>
               </button>
@@ -108,7 +120,7 @@ export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onR
                 className="small"
                 onClick={() => onRemove(s)}
                 disabled={busy}
-                aria-label={`解除: ${shortName(s.className, s.method)}`}
+                aria-label={`解除: ${withStubName(shortName(s.className, s.method), s.name)}`}
               >
                 解除
               </Button>
@@ -123,7 +135,7 @@ export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onR
             まとめて保存
           </Button>
           <span className="hint">
-            登録済みのスタブを <span className="mono">&lt;クラス名&gt;/&lt;メソッド&gt;.js</span> の ZIP で保存します。展開すると、CLI の{' '}
+            登録済みのスタブを <span className="mono">&lt;クラス名&gt;/&lt;メソッド&gt;.js</span> の ZIP で保存します。名前があれば <span className="mono">&lt;メソッド&gt;@&lt;名前&gt;.js</span> になります。展開すると、CLI の{' '}
             <span className="mono">stub put</span> でまとめて登録できます。
           </span>
           {archiving && <span className="muted" role="status">ZIP を作っています…</span>}

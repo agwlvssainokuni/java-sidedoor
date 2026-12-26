@@ -15,7 +15,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '../helpers/fixtures'
 import { root, startStack, type Stack } from '../helpers/stack'
@@ -195,6 +195,47 @@ for (const keyed of [false, true]) {
       await expect(list.getByText('登録済みのスタブはありません。')).toBeVisible()
     })
 
+    test('画面: 名前を付けて2つ登録すると、名前の順に proceed() でつながり、1つだけ解除できる', async ({ page }) => {
+      await page.goto(stack.consoleUrl)
+      await selectTarget(page, SAMPLE, INT_STUB)
+      await page.getByRole('tab', { name: 'スタブ' }).click()
+      const name = page.getByRole('textbox', { name: 'スタブの名前' })
+      const panel = page.getByRole('tabpanel', { name: 'スタブ' })
+      const list = page.getByRole('region', { name: 'スタブ一覧' })
+      // 後ろのものから登録しても、名前の順に動く。
+      for (const [n, script] of [['', 'proceed() + 1'], ['b', 'proceed() * 10'], ['a', 'arg0 === 1030 ? proceed() + 5 : -1']]) {
+        await name.fill(n)
+        await expect(panel.getByText('この対象のスタブは登録されていません。')).toBeVisible()
+        await setScript(page, '戻り値のスクリプト', script)
+        await register(page)
+      }
+      expect(await stubbed1()).toBe(String((1234 + 1) * 10 + 5))
+      const items = list.getByRole('listitem')
+      await expect(items).toHaveCount(3)
+      for (const [i, text] of ['1 toBeStubbed1(Integer,Integer)@a', '2 toBeStubbed1(Integer,Integer)@b', '3 toBeStubbed1(Integer,Integer)'].entries()) {
+        await expect(items.nth(i)).toContainText(text)
+      }
+
+      await list.getByRole('button', { name: /^解除: .*@b$/ }).click()
+      await expect(page.getByText('toBeStubbed1(Integer,Integer)@b を解除しました。')).toBeVisible()
+      expect(await stubbed1()).toBe(String(1234 + 1 + 5))
+
+      // 一覧から選ぶと、その名前のスタブが入る。
+      await items.first().getByRole('button').first().click()
+      await expect(name).toHaveValue('a')
+      await expect(page.getByRole('textbox', { name: '戻り値のスクリプト' })).toContainText('proceed() + 5')
+      const [download] = await Promise.all([
+        page.waitForEvent('download'),
+        panel.getByRole('button', { name: '保存' }).click(),
+      ])
+      expect(download.suggestedFilename()).toBe('toBeStubbed1(Integer,Integer)@a.js')
+
+      await name.fill('a/b')
+      await page.getByRole('button', { name: '登録' }).click()
+      await expect(panel.getByText('スタブの名前が正しくありません: a/b')).toBeVisible()
+      await expect(items).toHaveCount(2)
+    })
+
     test('画面: CLI で登録・解除したスタブが、再読込みなしで一覧と登録状況に現れる', async ({ page }) => {
       await page.goto(stack.consoleUrl)
       await selectTarget(page, SAMPLE, INT_STUB)
@@ -341,18 +382,23 @@ for (const keyed of [false, true]) {
       const samples = path.join(root, 'demo', 'stub-samples')
       expect((await stack.runCli(['stub', 'put', samples])).code).toBe(0)
       await stack.putStub(SAMPLE, INT_STUB, '// 日本語\r\n9999\r\n')
+      mkdirSync(test.info().outputPath('named', SAMPLE), { recursive: true })
+      writeFileSync(test.info().outputPath('named', SAMPLE, 'toBeStubbed1(Integer,Integer)@注文 1.js'), 'proceed()')
+      expect((await stack.runCli(['stub', 'put', test.info().outputPath('named')])).code).toBe(0)
       const stubsOf = async () =>
         (JSON.parse((await stack.runCli(['stub', 'list', '--format', 'json'])).stdout).stubs as {
           className: string
           method: string
+          name?: string
           script: string
-        }[]).map(({ className, method, script }) => ({ className, method, script }))
+        }[]).map(({ className, method, name, script }) => ({ className, method, name, script }))
       const before = await stubsOf()
-      expect(before).toHaveLength(3)
+      expect(before).toHaveLength(4)
+      expect(before.map((s) => s.name)).toContain('注文 1')
 
       await page.goto(stack.consoleUrl)
       const list = page.getByRole('region', { name: 'スタブ一覧' })
-      await expect(list.getByRole('listitem')).toHaveCount(3)
+      await expect(list.getByRole('listitem')).toHaveCount(4)
       const [download] = await Promise.all([
         page.waitForEvent('download'),
         list.getByRole('button', { name: 'まとめて保存' }).click(),
@@ -375,7 +421,7 @@ for (const keyed of [false, true]) {
       expect(await stubsOf()).toEqual(before)
       expect(await stubbed1()).toBe('9999')
       await page.getByRole('button', { name: '再読込み' }).click()
-      await expect(list.getByRole('listitem')).toHaveCount(3)
+      await expect(list.getByRole('listitem')).toHaveCount(4)
     })
 
     test('画面: スタブのスクリプトを保存できる', async ({ page }) => {

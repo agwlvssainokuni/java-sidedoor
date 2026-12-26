@@ -98,7 +98,7 @@ export function App() {
             loaded={stub.list.loaded}
             failure={stub.list.failure}
             busy={stub.busy}
-            selected={committed !== '' && method !== '' ? { className: committed, method } : undefined}
+            selected={committed !== '' && method !== '' ? { className: committed, method, name: stub.name } : undefined}
             onSelect={(s) => {
               stub.list.select(s)
               setTab('stub')
