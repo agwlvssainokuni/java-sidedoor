@@ -18,7 +18,16 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { Failure, StubInfo } from '../types'
 import { StubList } from './StubList'
 
-const stub = (runs = 0, replaced = 0): StubInfo => ({ className: 'app.Svc', method: 'a()', script: '1', runs, replaced })
+const stub = (runs = 0, replaced = 0, failed = 0, skipped = 0, failure?: string): StubInfo => ({
+  className: 'app.Svc',
+  method: 'a()',
+  script: '1',
+  runs,
+  replaced,
+  failed,
+  skipped,
+  ...(failure === undefined ? {} : { failure }),
+})
 
 function show(s: StubInfo): string {
   render(
@@ -42,8 +51,28 @@ describe('StubList の動いた回数', () => {
     ['すべて差し替えた', stub(2, 2), '2回動き、結果を差し替えました'],
     ['1つも差し替えていない', stub(2, 0), '2回動きましたが、結果は差し替えていません'],
     ['一部を差し替えた', stub(5, 2), '5回動き、うち2回は結果を差し替えました'],
+    ['動かず、先のスタブが返している', stub(0, 0, 0, 4), 'まだ動いていません。先に動くスタブが結果を返しています'],
+    ['すべて失敗した', stub(3, 0, 3, 0, 'x'), '3回動き、失敗しました'],
+    ['差し替えと失敗がある', stub(5, 2, 1, 0, 'x'), '5回動き、うち2回は結果を差し替え、1回は失敗しました'],
+    ['差し替えがなく、一部が失敗した', stub(5, 0, 1, 0, 'x'), '5回動き、うち1回は失敗しました'],
   ])('%s', (_name, s, text) => {
     expect(show(s)).toContain(text)
+  })
+
+  it('動いていても、先のスタブの説明は付かない', () => {
+    expect(show(stub(2, 2, 0, 3))).not.toContain('先に動くスタブ')
+  })
+
+  it('失敗の理由を、改行を保って出す', () => {
+    const text = show(stub(2, 1, 1, 0, '行1\n行2'))
+    expect(text).toContain('最後の失敗: 行1\n行2')
+    const el = screen.getByText(/最後の失敗/)
+    expect(el.classList.contains('item-failure')).toBe(true)
+    expect(el.closest('button')).not.toBeNull()
+  })
+
+  it('失敗がなければ、理由は出さない', () => {
+    expect(show(stub(2, 2))).not.toContain('最後の失敗')
   })
 })
 

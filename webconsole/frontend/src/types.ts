@@ -62,6 +62,12 @@ export interface StubInfo {
   runs: number
   /** runs のうち、結果を差し替えた回数。 */
   replaced: number
+  /** スクリプトが失敗した回数(runs のうち。replaced には含まない)。 */
+  failed: number
+  /** 最後に失敗した理由。失敗していなければない。改行を含むことがある。 */
+  failure?: string
+  /** 先に動く別のスタブが結果を返したので、動かなかった回数。 */
+  skipped: number
 }
 
 export interface InvokeReturned {

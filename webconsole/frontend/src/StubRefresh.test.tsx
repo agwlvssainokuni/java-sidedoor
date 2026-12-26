@@ -48,7 +48,7 @@ beforeEach(() => {
     // 失敗と返るときも、登録はされている(応答だけが失われた)。動いた回数は 0 から数える。
     const cn = c.params.get('className')
     const m = c.params.get('method')
-    const s = { className: cn!, method: m!, script: c.body.script as string, runs: 0 }
+    const s = { className: cn!, method: m!, script: c.body.script as string, runs: 0, replaced: 0, failed: 0, skipped: 0 }
     server.stubs = [...server.stubs.filter((x) => !(x.className === cn && x.method === m)), s]
     return putFails ? backendDown() : json(200, s)
   }
@@ -86,7 +86,7 @@ describe('スタブ一覧の自動更新', () => {
   })
 
   it('動いた回数を示し、自動で更新する。回数だけの変化では、登録状況を取り直さない', async () => {
-    server.stubs = [{ className: SS, method: A, script: '1', runs: 0 }, { className: SS, method: B, script: '2', runs: 0 }]
+    server.stubs = [{ className: SS, method: A, script: '1', runs: 0, replaced: 0, failed: 0, skipped: 0 }, { className: SS, method: B, script: '2', runs: 0, replaced: 0, failed: 0, skipped: 0 }]
     await open()
     await pick(/^a\(\)/)
     const rows = () => within(list()).getAllByRole('listitem').map((r) => r.textContent)
@@ -97,7 +97,7 @@ describe('スタブ一覧の自動更新', () => {
     await tick(5000)
     expect(rows()[0]).toContain('3回動きました')
     expect(server.count('GET /stub')).toBe(n)
-    server.stubs = [{ ...server.stubs[0]!, script: '9', runs: 0 }, server.stubs[1]!]
+    server.stubs = [{ ...server.stubs[0]!, script: '9', runs: 0, replaced: 0, failed: 0, skipped: 0 }, server.stubs[1]!]
     await tick(5000)
     expect(rows()[0]).toContain('まだ動いていません')
     expect(server.count('GET /stub')).toBe(n + 1)
@@ -362,13 +362,13 @@ describe('スタブ一覧の自動更新: 選択中の対象の登録状況', ()
   })
 
   it('動いた回数だけが変わっていたときも、残る文言は消さない', async () => {
-    server.stubs = [{ className: SS, method: A, script: '1', runs: 0 }]
+    server.stubs = [{ className: SS, method: A, script: '1', runs: 0, replaced: 0, failed: 0, skipped: 0 }]
     await open()
     await pick(/^a\(\)/)
     await register()
     expect(statuses()).toMatch(/登録しました。/)
     // 呼ばれて回数が増え、別のスタブも登録された。
-    server.stubs = [{ ...server.stubs[0]!, runs: 5 }, { className: SS, method: B, script: '9', runs: 0 }]
+    server.stubs = [{ ...server.stubs[0]!, runs: 5 }, { className: SS, method: B, script: '9', runs: 0, replaced: 0, failed: 0, skipped: 0 }]
     const n = server.count('GET /stub')
     await tick(5000)
     expect(server.count('GET /stub')).toBe(n + 1)
@@ -378,7 +378,7 @@ describe('スタブ一覧の自動更新: 選択中の対象の登録状況', ()
   describe('ほかで登録内容が変わったとき', () => {
     const NOTICE = 'ほかで登録内容が変わりました。このまま登録すると上書きします。'
     const notice = () => within(panel()).queryByText(NOTICE)
-    const elsewhere = (script: string) => { server.stubs = [{ className: SS, method: A, script, runs: 0 }] }
+    const elsewhere = (script: string) => { server.stubs = [{ className: SS, method: A, script, runs: 0, replaced: 0, failed: 0, skipped: 0 }] }
     const start = async () => {
       elsewhere('1')
       await open()
