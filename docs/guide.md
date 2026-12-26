@@ -430,39 +430,90 @@ total=3 ok=2 ng=1
 
 ### 3.4 記録して比べる
 
-[Web コンソールの「記録」](#24-記録して比べる)と同じことを、コマンドで行えます。ブラウザを使えない環境や、CI で失敗したリクエストを調べるときに使います。
+[Web コンソールの「記録」](#24-記録して比べる)と同じことを、コマンドで行えます。「1回目は成功するのに、2回目は失敗する」リクエストの原因を探し、失敗しないようにするスタブを作るところまで、端末だけで済みます。
+
+**1. 記録する。** 記録を始めてから、対象アプリに同じリクエストを2回送ります。
 
 ```bash
-sidedoor record start        # 記録を始める
-# ここで、対象アプリに同じリクエストを2回送る(1回目は成功し、2回目は失敗するもの)
-sidedoor record compare      # 最も新しい失敗と、同じリクエストの成功を比べる
-sidedoor record stop         # 記録を止める
+sidedoor record start
 ```
 
-次のように、違いが終わった順に並び、最後に要点が出ます(違いの一部を略しています)。
+**2. 比べる。** 最も新しい失敗と、同じリクエストの成功を比べます。
+
+```bash
+sidedoor record compare
+```
+
+違いが終わった順に並び、最後に要点が出ます(違いの一部を略しています)。
 
 ```text
 base=#1 target=#2
-EXCEPTION com.example.gateway.PaymentGateway#charge(java.lang.String,java.math.BigDecimal)
+[1] VALUE com.example.repository.StockRepository#findByCode(java.lang.String)
+  base: ("P002") -> Optional[Stock{code="P002", quantity=100}]
+  target: ("P002") -> Optional[Stock{code="P002", quantity=99}]
+  place: quantity: 100 -> 99
+[3] EXCEPTION com.example.gateway.PaymentGateway#charge(java.lang.String,java.math.BigDecimal)
   base: ("A-1", 800.00) -> PaymentReceipt{paymentNo="PAY-A-1", orderNo="A-1"}
   target: ("A-1", 800.00) -> threw com.example.gateway.DuplicatePaymentException: 決済を受け付け済みです: A-1
 differences=5
 rollback: com.example.service.OrderService#place(java.lang.String,int)
-candidate: EXCEPTION com.example.gateway.PaymentGateway#charge(java.lang.String,java.math.BigDecimal)
+candidate: [3] EXCEPTION com.example.gateway.PaymentGateway#charge(java.lang.String,java.math.BigDecimal)
 ```
 
-- `candidate` が、スタブを当てる候補です。`rollback` は、[更新だけを取り消す](#更新だけを取り消す)スタブを当てる場所です。
-- スタブは、候補の行を元に `<クラス名>/<メソッド>.js` というファイルを作り、`stub put` で登録します。記録と同じ結果を返すスクリプトは、Web コンソールか API(`GET /record-script`)で作れます。
+`candidate` が、最も見込みのある候補です。原因と断定するものではありません。
+
+**3. スタブを作って登録する。** 候補を、成功したときと同じ結果にするスクリプトのファイルを作ります。作っただけでは効かないので、中身を確かめてから登録します。
+
+```bash
+sidedoor record stub stubs     # stubs/<クラス名>/<メソッド>.js を作る
+sidedoor stub put stubs        # 登録する
+```
+
+`warning` が出たら、記録と同じにできなかった点などがあります。ファイルの先頭のコメントを確かめ、必要なら書き足します。
+
+**4. もう一度送る。** 別の原因で失敗したら、2 に戻ります。候補が合わないようなら、次のどちらかを試します。
+
+- **ほかの違いから作る**: `record compare` に `[1]` のように出る番号で選びます。例: `sidedoor record stub stubs --difference 1`
+- **更新だけを取り消す**: `rollback` のメソッドに、元の処理を動かして更新だけを取り消すスタブを作ります。例: `sidedoor record stub stubs --rollback`。決済やメールの送信のような、データベースの外への作用は取り消せません。その処理が2回目に失敗するときは、2 に戻って、そのスタブも作ります。くわしくは[更新だけを取り消す](#更新だけを取り消す)を見てください。
+
+終わったら、`sidedoor record stop` で記録を止めます。
 
 | コマンド | 内容 |
 | :--- | :--- |
 | `sidedoor record start`、`stop`、`status` | 記録を始める、止める、記録しているかを確かめる |
 | `sidedoor record list` | 記録したリクエストを、新しい順に一覧する。`#3` のような番号が付く |
 | `sidedoor record show 3` | 番号 3 の記録の、呼出しの順番、引数、戻り値を表示する |
-| `sidedoor record compare --base 1 --target 3` | 比べる記録を選ぶ。片方だけを指定すると、もう片方は自動で選ばれる |
+| `sidedoor record compare` | 2つの記録を比べる |
+| `sidedoor record stub DIR` | 比べた結果から、スタブのファイルを作る |
 | `sidedoor record clear` | 記録をすべて消す |
 
-`record compare` の終了コードは、比べられれば 0 です。違いがあっても 1 にはなりません。
+| `compare` と `stub` のオプション | 内容 |
+| :--- | :--- |
+| `--base 1`、`--target 3` | 比べる記録を番号で選ぶ。番号は `record list` で確かめる(記録を消しても、1 には戻らない)。片方だけを指定すると、もう片方は自動で選ばれる |
+
+| `stub` のオプション | 内容 |
+| :--- | :--- |
+| `--difference N` | 候補の代わりに、`[N]` の違いから作る |
+| `--rollback` | 更新だけを取り消すスタブを作る |
+| `--always` | 引数によらず、いつも同じ結果を返す形にする。引数が毎回変わるときに使う。ほかの処理でも、元の処理が動かなくなる |
+| `--force` | 同じ名前のファイルを置き換える。付けなければ、直した内容を消さないよう、エラーになる |
+
+**別のリクエストの分も足す。** 同じメソッドに、別の注文なども対応させるときは、いまのスタブを解除せずに、次のようにします。
+
+1. 別のリクエストを2回送る。
+2. `sidedoor record stub stubs --force` で、ファイルを作り直す。登録済みのスクリプトに書き足した形(`form: combined`)になり、先に作った分も残る。
+3. `sidedoor stub put stubs` で登録する。
+
+元になるのは、ファイルではなく、登録済みのスクリプトです。ファイルを手で直していたら、2 の前に `stub put` で登録しておきます。登録していない分は失われます。
+
+**CI で使う。** `--format json` を付けると、比べた結果を JSON で受け取れます。候補は、`differences` の中の `suggested` 番目です(0 から数えます。違いがなければ `suggested` はありません)。
+
+```bash
+sidedoor record compare --format json |
+  jq -r 'if .suggested == null then "違いなし" else .differences[.suggested].target | .className + "#" + .method end'
+```
+
+`record compare` の終了コードは、比べられれば 0 です。違いがあっても 1 にはなりません。比べる相手がないときは 1 です。
 
 ## 4. スクリプトを書く
 
@@ -612,6 +663,7 @@ result
 | 症状 | 原因と直し方 |
 | :--- | :--- |
 | 記録が1件も出ない | アスペクトがないか、範囲に入っていない。記録を始める前に送ったリクエストも残らない |
+| CLI で「比べる相手の記録がありません」 | 記録を始めていないか、同じリクエストの成功と、その後の失敗がそろっていない。`record status` と `record list` で確かめる |
 | 候補のスタブを当てても、同じ場所で失敗する | 記録と同じ値を作れていない。スクリプトの注意を確かめて書き足すか、[更新を取り消すスタブ](#更新だけを取り消す)を使う |
 | 候補が大まかすぎる(サービスのメソッドしか出ない) | 末端(リポジトリや外部サービスのクライアント)を、アスペクトの範囲に入れる |
 | `SCRIPT_UNAVAILABLE` | 記録した値からは作れない(大きすぎる、ストリームなど)。手で書く |

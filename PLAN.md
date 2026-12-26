@@ -170,6 +170,7 @@
   - [x] 比較で、要約には現れない違い(内側のオブジェクト、並びの後ろのほうなど)も見つけ、違う場所を示す
   - [x] 比べる2件の選択を対象アプリ側に移し、記録の番号を、起動し直しても重ならないようにする
 - [x] CLI に、記録と比較のコマンド(`record`)を足す
+- [x] CLI で、比べた結果からスタブのファイルを作れるようにする
 
 ## 検証の記録
 
@@ -179,8 +180,8 @@
 | :--- | ---: |
 | core(JUnit) | 1460 |
 | demo(JUnit) | 72 |
-| cli(JUnit) | 53 |
+| cli(JUnit) | 65 |
 | webconsole サーバ(JUnit) | 40 |
-| webconsole 画面(Vitest) | 365 |
+| webconsole 画面(Vitest) | 363 |
 | integration(JUnit) | 99 |
-| e2e(Playwright、共有キーなし・あり) | 96 |
+| e2e(Playwright、共有キーなし・あり) | 98 |

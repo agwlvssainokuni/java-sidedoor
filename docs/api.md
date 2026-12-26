@@ -253,7 +253,8 @@ curl -OJ -H "X-Sidedoor-Api-Key: $SIDEDOOR_API_KEY" http://localhost:8080/sidedo
       "target": { "index": 2, "className": "a.b.OrderRepository", "result": "Order{no=\"A-1\", lines=List(1件)}" },
       "places": [ { "path": "lines[0].stock", "base": "5", "target": "0" } ] } ],
   "suggested": 0,
-  "rollbackPoints": [ { "className": "a.b.CustomerService", "method": "register(java.lang.String)" } ] }
+  "rollbackPoints": [ { "className": "a.b.CustomerService", "method": "register(java.lang.String)",
+                        "script": "const tx = …" } ] }
 ```
 
 | 項目 | 内容 |
@@ -263,7 +264,7 @@ curl -OJ -H "X-Sidedoor-Api-Key: $SIDEDOOR_API_KEY" http://localhost:8080/sidedo
 | `places` | `differences` の要素の中で、戻り値の違う場所。`path` は場所(`customer.address.city`、`[11].stock`、`["key"]`。集合の要素は、位置に意味がないので `[]`)、`base` と `target` はそこの値を短い文字列にしたもの。戻り値そのものが違うときは、`path` を空にし、要約を見比べれば分かるときは含めない。片方にしかなければ、ない側を省略する。10件までとし、残りの数を `morePlaces` に示す。分からなければ省略 |
 | `suggested` | スタブの候補として最も見込みのある違いの、`differences` での位置。最初の `EXCEPTION` か `PRESENCE` か `TYPE`、なければ最初の `VALUE`、それもなければ `CALL`。同じ順位の中では、`target` がスタブの値を返したもの(`replaced` が `true` で、例外でない)と、毎回変わりそうな値(日時、UUID、乱数のような長い文字列)だけが違うものを後にする。違いがなければ省略 |
 | `outsideCalls` | ステータスは違うのに、`EXCEPTION`・`PRESENCE`・`TYPE`・`CALL` の違いがないとき `true`(それ以外は省略)。トランザクションの確定時など、記録した呼出しの外で失敗した可能性がある |
-| `rollbackPoints` | `base` の中で、トランザクションを始めたか、中で始まったメソッド。更新を取り消すスタブを登録する場所になる。候補の呼出しを囲むものを先に並べる。読み取り専用のトランザクションと、コントローラに入る前の処理は除く。記録した呼出しの中になければ空。`transactionInside` が `true` なら、スタブが動く時点ではまだ始まっていないので、スクリプトの[書き方](architecture.md#更新を取り消して同じリクエストを何度でも実行する)が違う |
+| `rollbackPoints` | `base` の中で、トランザクションを始めたか、中で始まったメソッド。更新を取り消すスタブを登録する場所になる。候補の呼出しを囲むものを先に並べる。読み取り専用のトランザクションと、コントローラに入る前の処理は除く。記録した呼出しの中になければ空。`script` は、そこにそのまま登録できる、更新だけを取り消すスクリプト。`transactionInside` が `true` なら、スタブが動く時点ではまだ始まっていないので、スクリプトの[書き方](architecture.md#更新を取り消して同じリクエストを何度でも実行する)が違う |
 
 | `kind` | 違い |
 | :--- | :--- |
