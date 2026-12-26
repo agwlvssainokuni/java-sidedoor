@@ -20,11 +20,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.graalvm.polyglot.Value;
-import org.graalvm.polyglot.proxy.ProxyExecutable;
 import org.jspecify.annotations.Nullable;
 
 /** スタブのスクリプトから呼ぶ {@code proceed}。元の処理を行い、返した値を覚えておく。 */
-final class ProceedFunction implements ProxyExecutable {
+final class ProceedFunction implements ScriptFunction {
 
     private final OriginalCall original;
 
@@ -37,6 +36,16 @@ final class ProceedFunction implements ProxyExecutable {
     /** これまでに元の処理が返した値。 */
     List<@Nullable Object> results() {
         return results;
+    }
+
+    @Override
+    public String name() {
+        return "proceed";
+    }
+
+    @Override
+    public String example() {
+        return "proceed()";
     }
 
     @Override

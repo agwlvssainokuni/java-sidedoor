@@ -19,15 +19,9 @@ package cherry.sidedoor.script;
 import java.util.Map;
 
 import org.graalvm.polyglot.Value;
-import org.graalvm.polyglot.proxy.ProxyExecutable;
-import org.jspecify.annotations.Nullable;
 
-/**
- * スクリプトから呼ぶ {@code make("クラス名", {項目: 値})}。
- *
- * <p>コンテキストやその値を持たない。コンテキストに登録した関数から参照すると、評価の後も回収されなくなる。
- */
-final class MakeFunction implements ProxyExecutable {
+/** スクリプトから呼ぶ {@code make("クラス名", {項目: 値})}。 */
+final class MakeFunction implements ScriptFunction {
 
     private static final String USAGE = "make は、make(\"a.b.Customer\", {id: 1, name: \"bob\"}) のように、クラスの完全修飾名と項目の値を渡してください";
 
@@ -38,22 +32,24 @@ final class MakeFunction implements ProxyExecutable {
     }
 
     @Override
+    public String name() {
+        return "make";
+    }
+
+    @Override
+    public String example() {
+        return "make(\"クラス名\", {…})";
+    }
+
+    @Override
     public Object execute(Value... arguments) {
         if (arguments.length == 0 || arguments.length > 2 || !arguments[0].isString()) {
             throw new MisuseException(USAGE);
         }
-        Object values = arguments.length == 1 ? Map.of() : toJava(arguments[1]);
+        Object values = arguments.length == 1 ? Map.of() : ScriptFunction.toJava(arguments[1]);
         if (!(values instanceof Map<?, ?> map)) {
             throw new MisuseException(USAGE);
         }
         return maker.make(arguments[0].asString(), map);
-    }
-
-    private static @Nullable Object toJava(Value value) {
-        try {
-            return new ScriptValues(value.getContext()).toJava(value);
-        } catch (ScriptException e) {
-            throw new MisuseException(String.valueOf(e.getMessage()), e);
-        }
     }
 }

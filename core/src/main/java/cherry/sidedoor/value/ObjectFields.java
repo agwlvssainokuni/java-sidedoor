@@ -66,7 +66,7 @@ public record ObjectFields(List<Field> fields, @Nullable Field interceptor) {
     }
 
     /** 項目を読めば内容が分かる、アプリやフレームワークのクラスのオブジェクトか。 */
-    static boolean isObject(Object value) {
+    public static boolean isObject(Object value) {
         Class<?> type = value.getClass();
         return !(value instanceof Collection || value instanceof Map || type.isArray() || JdkValues.isJdk(type)
                 || TypeNames.isOpaque(type) || extendsJdk(type));
@@ -89,7 +89,7 @@ public record ObjectFields(List<Field> fields, @Nullable Field interceptor) {
     }
 
     /** 読み込んでいない可能性があるか。null や 0 の項目は、本当にその値なのかが分からないことがある。 */
-    boolean isUnloaded(Object owner, Field field, @Nullable Object value) throws IllegalAccessException {
+    public boolean isUnloaded(Object owner, Field field, @Nullable Object value) throws IllegalAccessException {
         return interceptor != null && interceptor.get(owner) != null
                 && (value == null || (field.getType().isPrimitive() && JdkValues.isAbsent(value)));
     }

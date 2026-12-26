@@ -43,6 +43,7 @@ import cherry.sidedoor.integration.app.domain.ProductRepository;
 import cherry.sidedoor.integration.app.domain.PurchaseOrderRepository;
 import cherry.sidedoor.integration.app.service.OrderService;
 import cherry.sidedoor.integration.app.service.OrderService.Line;
+import cherry.sidedoor.stub.StubExecutionException;
 
 /** Spring Data JPA のリポジトリのメソッドをスタブで差し替える。 */
 class RepositoryStubTest extends AppTest {
@@ -149,6 +150,78 @@ class RepositoryStubTest extends AppTest {
             stub(CustomerRepository.class, "findByName", "const result = proceed(); result");
             assertThat(customers.findByName("alice")).containsSame(alice);
             assertThat(Hibernate.isInitialized(alice.getOrders())).isFalse();
+        });
+    }
+
+    @Test
+    void エンティティの一部だけを変えて返す() {
+        stub(ProductRepository.class, "require", "copy(proceed(), {price: 0})");
+        Product product = products.require("A1");
+        assertThat(product.getCode()).isEqualTo("A1");
+        assertThat(product.getName()).isEqualTo("apple");
+        assertThat(product.getId()).isNotNull();
+        assertThat(product.getPrice()).isEqualByComparingTo("0");
+
+        client.clearStubs();
+        assertThat(products.require("A1").getPrice()).isEqualByComparingTo("1.50");
+    }
+
+    @Test
+    void OptionalやListの中のエンティティを写す() {
+        stub(ProductRepository.class, "findByCode", "proceed().map(each => copy(each, {price: 0}))");
+        assertThat(products.findByCode("A1").orElseThrow().getPrice()).isEqualByComparingTo("0");
+        assertThat(products.findByCode("none")).isEmpty();
+
+        stub(ProductRepository.class, "findByNameContainingOrderByCode",
+                "Array.from(proceed()).map(each => copy(each, {price: 0}))");
+        assertThat(products.findByNameContainingOrderByCode("a"))
+                .allSatisfy(product -> assertThat(product.getPrice()).isEqualByComparingTo("0"))
+                .extracting(Product::getCode).containsExactly("A1", "A2", "B1");
+    }
+
+    /** 写したものはデータベースとつながっていないので、アプリが save を呼ばなければ保存されない。 */
+    @Test
+    void トランザクションの中で写しても元のエンティティの変更にならない(@Autowired TransactionTemplate transaction) {
+        stub(ProductRepository.class, "findByCode", "proceed().map(each => copy(each, {price: 0}))");
+        transaction.executeWithoutResult(status -> {
+            Product copied = products.findByCode("A1").orElseThrow();
+            assertThat(copied.getPrice()).isEqualByComparingTo("0");
+        });
+        client.clearStubs();
+        assertThat(products.require("A1").getPrice()).isEqualByComparingTo("1.50");
+
+        stub(CustomerRepository.class, "findByName", "proceed().map(each => copy(each, {name: 'copy'}))");
+        transaction.executeWithoutResult(status -> {
+            Customer copied = customers.findByName("alice").orElseThrow();
+            assertThat(copied.getName()).isEqualTo("copy");
+            assertThat(Hibernate.isInitialized(copied.getOrders())).isFalse();
+        });
+        client.clearStubs();
+        assertThat(customers.findByName("alice")).get().extracting(Customer::getName).isEqualTo("alice");
+    }
+
+    @Test
+    void 写したエンティティをアプリが保存すると変えた値も保存される(@Autowired TransactionTemplate transaction) {
+        stub(ProductRepository.class, "findByCode", "proceed().map(each => copy(each, {price: 0}))");
+        transaction.executeWithoutResult(status -> products.save(products.findByCode("A1").orElseThrow()));
+        client.clearStubs();
+        assertThat(products.require("A1").getPrice()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void 初期化していないプロキシはunproxyしてから写す(@Autowired TransactionTemplate transaction) {
+        long id = products.require("A1").getId();
+        stub(ProductRepository.class, "getReferenceById", "copy(proceed(), {price: 0})");
+        transaction.executeWithoutResult(status -> assertThatExceptionOfType(StubExecutionException.class)
+                .isThrownBy(() -> products.getReferenceById(id))
+                .withMessageContaining("Java.type(\"org.hibernate.Hibernate\").unproxy(値)"));
+
+        stub(ProductRepository.class, "getReferenceById",
+                "copy(Java.type(\"org.hibernate.Hibernate\").unproxy(proceed()), {price: 0})");
+        transaction.executeWithoutResult(status -> {
+            Product copied = products.getReferenceById(id);
+            assertThat(copied.getName()).isEqualTo("apple");
+            assertThat(copied.getPrice()).isEqualByComparingTo("0");
         });
     }
 
