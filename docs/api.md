@@ -289,25 +289,29 @@ curl -OJ -H "X-Sidedoor-Api-Key: $SIDEDOOR_API_KEY" http://localhost:8080/sidedo
 
 ```json
 { "className": "a.b.CustomerRepository", "method": "findByName(java.lang.String)",
-  "script": "// 記録 #12 の findByName(String) と同じ結果にする\n// 注意: orders は含めていません(PersistentBag)\nconst recorded = () => {\n  if (arg0 === \"bob\") return {id: 1, name: \"bob\"}\n  return proceed()  // 記録にない引数では、元の処理を行う\n}\nrecorded()",
-  "notes": [ "orders は含めていません(PersistentBag)" ],
-  "conditional": true,
-  "unconditional": {
-    "script": "// 記録 #12 の findByName(String) と同じ結果にする\n// 注意: orders は含めていません(PersistentBag)\n({id: 1, name: \"bob\"})",
-    "notes": [ "orders は含めていません(PersistentBag)" ] },
-  "registered": false }
+  "forms": [
+    { "form": "CONDITIONAL",
+      "script": "// 記録 #12 の findByName(String) と同じ結果にする\n// 注意: orders は含めていません(PersistentBag)\nconst recorded = () => {\n  if (arg0 === \"bob\") return {id: 1, name: \"bob\"}\n  return proceed()  // 記録にない引数では、元の処理を行う\n}\nrecorded()",
+      "notes": [ "orders は含めていません(PersistentBag)" ], "warnings": [] },
+    { "form": "UNCONDITIONAL",
+      "script": "// 記録 #12 の findByName(String) と同じ結果にする\n// 注意: orders は含めていません(PersistentBag)\n({id: 1, name: \"bob\"})",
+      "notes": [ "orders は含めていません(PersistentBag)" ],
+      "warnings": [ "引数によらず、いつもこの結果を返すので、ほかの処理でも、元の処理を行わなくなります" ] } ] }
 ```
 
 | 項目 | 内容 |
 | :--- | :--- |
 | `className`、`method` | スタブを登録する対象。呼出しの `className`、`method` と同じ |
+| `forms` | 選べる形。勧める順に並べ、先頭を勧める。1つ以上ある |
 | `script` | そのまま登録できるスクリプト。`notes` と同じ内容を、先頭のコメントに含む |
 | `notes` | 記録と同じにならない点と、そのままでは使えない理由。空なら、同じ結果になることを確かめてある |
-| `conditional` | `script` が、記録と同じ引数のときだけ結果を返す形なら `true`。引数によらず、いつも返す形なら `false`(引数がない、条件にできる引数がない、結果がすべて同じで引数の組が50を超える、のどれかのとき) |
-| `unconditional` | 引数によらず、いつも結果を返す形の `script` と `notes`。`conditional` が `true` のときだけ付く |
-| `registered` | 同じクラス名とメソッドのスタブが、いま登録されているか。`script` を登録すると置き換わる |
-| `combined` | 登録済みのスクリプトに、`script` の条件を書き足した形の `script` と `notes`。`conditional` が `true` で、登録済みのスクリプトが、記録から作った条件付きの形のときだけ付く |
-| `widened` | 引数の値の違うリクエストと比べたために、見分けに要る引数が条件から外れたとき `true`(それ以外は省略)。残りの引数が同じなら、ほかの処理にも効く |
+| `warnings` | その形を登録する前に、知らせること。ほかの処理にも効く、いまのスタブと置き換わる、比べた相手の内容が違うために見分けに要る引数が条件から外れている、のうち当てはまるもの |
+
+| `form` | 形 |
+| :--- | :--- |
+| `COMBINED` | 登録済みのスクリプトに、新しい条件を書き足したもの。先に登録した分も効く。登録済みのスクリプトが、記録から作った条件付きの形のときだけある |
+| `CONDITIONAL` | 記録と同じ引数のときだけ結果を返す。条件にできる引数がないとき(引数がないときも)と、結果がすべて同じで引数の組が50を超えるときは、ない |
+| `UNCONDITIONAL` | 引数によらず、いつも結果を返す。必ずある |
 
 比べるのは、戻り値か、投げた例外(型、メッセージ、原因の型、独自の項目)である。メソッドが引数のオブジェクトを書き換えることなど、ほかの作用は含まない。
 
