@@ -17,7 +17,7 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from '../helpers/fixtures'
 import { startStack, type Stack } from '../helpers/stack'
-import { SAMPLE } from '../helpers/ui'
+import { SAMPLE, register } from '../helpers/ui'
 
 const STUBBED1 = 'toBeStubbed1(java.lang.Integer,java.lang.Integer)'
 const STUBBED1_URL = '/api/sample/stubbed1/int?p1=3&p2=4'
@@ -31,31 +31,16 @@ test.describe('呼出しの記録と比較', () => {
     await stack?.stop()
   })
 
-  const recording = async (enabled: boolean) => {
-    const r = await stack.demoFetch('/sidedoor/v1/recording', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled }),
-    })
-    expect(r.status).toBe(200)
-  }
-
   /** スタブがなく、記録も止まって空の状態にする。 */
   async function reset() {
-    await recording(false)
+    await stack.setRecording(false)
     await stack.demoFetch('/sidedoor/v1/records', { method: 'DELETE' })
     await stack.clearStubs()
   }
 
   /** 2回目だけ失敗するアプリの代わりに、2回目の前に例外を投げるスタブを登録する。 */
   async function failStubbed1() {
-    const stub = `/sidedoor/v1/stub?${new URLSearchParams({ className: SAMPLE, method: STUBBED1 })}`
-    const put = await stack.demoFetch(stub, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ script: `throw new (Java.type('java.lang.IllegalStateException'))('2回目')` }),
-    })
-    expect(put.status).toBe(200)
+    await stack.putStub(SAMPLE, STUBBED1, `throw new (Java.type('java.lang.IllegalStateException'))('2回目')`)
   }
 
   /**
@@ -119,8 +104,7 @@ test.describe('呼出しの記録と比較', () => {
     await expect(page.getByText('記録と同じ結果になることを確かめたスクリプトを入れました。')).toBeVisible()
     expect((await stack.demoFetch(STUBBED1_URL)).status).toBe(500)
 
-    await page.getByRole('button', { name: '登録' }).click()
-    await expect(page.getByText('登録しました。')).toBeVisible()
+    await register(page)
     const again = await stack.demoFetch(STUBBED1_URL)
     expect(again.status).toBe(200)
     expect(await again.text()).toBe(first)
@@ -131,9 +115,9 @@ test.describe('呼出しの記録と比較', () => {
   test('ノートパソコンの高さの画面でも、記録がたまっていても、比べた結果がすぐ見える', async ({ page }) => {
     await page.setViewportSize({ width: 1360, height: 700 })
     await reset()
-    await recording(true)
+    await stack.setRecording(true)
     for (let i = 0; i < 30; i++) await stack.demoFetch(`${STUBBED1_URL}&n=${i}`)
-    await recording(false)
+    await stack.setRecording(false)
     await compareFirstAndSecond(page, 30)
 
     const candidate = page.getByRole('region', { name: 'スタブの候補' })
@@ -171,7 +155,7 @@ test.describe('呼出しの記録と比較', () => {
 
   test('比較先に別のリクエストの失敗を選ぶと、基準もそのリクエストの成功に替わる', async ({ page }) => {
     await reset()
-    await recording(true)
+    await stack.setRecording(true)
     const urls = [STUBBED1_URL, `${STUBBED1_URL}&n=other`]
     for (const u of urls) expect((await stack.demoFetch(u)).status).toBe(200)
     await failStubbed1()
@@ -208,10 +192,10 @@ test.describe('呼出しの記録と比較', () => {
       .map((r: { request: string }) => r.request)
     await reset()
     await stack.demoFetch(`${STUBBED1_URL}&n=before`)
-    await recording(true)
+    await stack.setRecording(true)
     await stack.demoFetch(`${STUBBED1_URL}&n=during`)
     await expect.poll(requests).toEqual([`GET ${STUBBED1_URL}&n=during`])
-    await recording(false)
+    await stack.setRecording(false)
     await stack.demoFetch(`${STUBBED1_URL}&n=after`)
     expect(await requests()).toEqual([`GET ${STUBBED1_URL}&n=during`])
   })

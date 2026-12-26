@@ -19,7 +19,7 @@ import path from 'node:path'
 import type { Locator, Page, Route } from '@playwright/test'
 import { expect, test } from '../helpers/fixtures'
 import { root, startStack } from '../helpers/stack'
-import { SAMPLE, selectTarget, setScript } from '../helpers/ui'
+import { SAMPLE, register, selectTarget, setScript } from '../helpers/ui'
 
 // 利用者向けの文書に載せる画面キャプチャ。使い方は e2e/README.md を参照。
 
@@ -125,8 +125,7 @@ test.describe('文書用のキャプチャ', () => {
       await page.getByRole('tab', { name: 'スタブ' }).click()
       await selectTarget(page, SAMPLE, STUBBED1)
       await setScript(page, '戻り値のスクリプト', 'arg0 > 1000 ? 9999 : proceed()')
-      await page.getByRole('button', { name: '登録' }).click()
-      await expect(page.getByText('登録しました。')).toBeVisible()
+      await register(page)
       await expect(page.getByRole('region', { name: 'スタブ一覧' })).toContainText('toBeStubbed1(Integer,Integer)')
       await expect(page.getByRole('textbox', { name: '戻り値のスクリプト' })).toContainText('arg0 > 1000 ? 9999 : proceed()')
       await docs(page, 'console-stub.png', await pageArea(page))
@@ -197,10 +196,6 @@ test.describe('文書用のキャプチャ', () => {
       const candidate = page.getByRole('region', { name: 'スタブの候補' })
       const rollback = page.getByRole('region', { name: '更新を取り消す場所' })
       const prepare = candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ })
-      const register = async () => {
-        await page.getByRole('button', { name: '登録' }).click()
-        await expect(page.getByText('登録しました。')).toBeVisible()
-      }
       await compareNext(2, 'StockRepository#decrease(String,int)')
       await expect(rollback).toBeVisible()
       await expect(rollback).toContainText('OrderService#place(String,String,String,int)')
@@ -212,7 +207,7 @@ test.describe('文書用のキャプチャ', () => {
       await expect(page.getByRole('textbox', { name: '戻り値のスクリプト' })).toContainText('arg0')
       await expect(page.getByText('スクリプトの形')).toBeVisible()
       await docs(page, 'console-recorded-script.png', await union(page, [card]))
-      await register()
+      await register(page)
 
       // 残りの2つの原因も、候補のスタブで解消する。
       const causes = ['PaymentGateway#charge(String,BigDecimal)', 'OrderRepository#insert(Order)']
@@ -225,7 +220,7 @@ test.describe('文書用のキャプチャ', () => {
         await compareNext(i + 3, cause)
         await prepare.click()
         await expect(page.getByText('記録と同じ結果になることを確かめたスクリプトを入れました。')).toBeVisible()
-        await register()
+        await register(page)
       }
 
       // 3つのスタブで、同じ注文が成功する。
