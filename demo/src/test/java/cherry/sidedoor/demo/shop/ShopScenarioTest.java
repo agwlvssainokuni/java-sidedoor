@@ -152,6 +152,24 @@ class ShopScenarioTest {
         return cancel(orderNo);
     }
 
+    private Result review(String customerId, String code, Object rating) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("customerId", customerId);
+        body.put("productCode", code);
+        if (rating != null) {
+            body.put("rating", rating);
+        }
+        return exchange(client.post().uri("/api/reviews").contentType(MediaType.APPLICATION_JSON).body(body));
+    }
+
+    private Result review(String customerId) {
+        return review(customerId, productCode, 4);
+    }
+
+    private JsonNode reviews() {
+        return get("/api/shop").body().get("reviews");
+    }
+
     private Result ship(String no) {
         return exchange(client.post().uri("/api/shipments").contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("orderNo", no)));
@@ -479,7 +497,7 @@ class ShopScenarioTest {
 
     @Test
     void leafのスタブでは初めての注文が本当に登録され送り直しも成功する() throws IOException {
-        assertThat(load("leaf")).isEqualTo(3);
+        assertThat(load("leaf")).isEqualTo(4);
         Result first = place();
         assertThat(first.status()).isEqualTo(201);
         assertThat(first.body().get("amount").decimalValue()).isEqualByComparingTo("100");
@@ -496,7 +514,7 @@ class ShopScenarioTest {
 
     @Test
     void leafのスタブは別の例外をそのまま投げる() throws IOException {
-        assertThat(load("leaf")).isEqualTo(3);
+        assertThat(load("leaf")).isEqualTo(4);
         assertThat(place(orderNo, "C001", "X999").status()).isEqualTo(404);
         assertThat(place(orderNo, "C999", productCode).status()).isEqualTo(404);
         assertThat(stock()).isEqualTo(1);
@@ -826,5 +844,76 @@ class ShopScenarioTest {
         assertThat(shipped.status()).isEqualTo(409);
         assertThat(shipped.body().get("detail").stringValue()).contains("取消し済み");
         assertThat(get("/api/orders/{no}", orderNo).body().get("trackingNo").isNull()).isTrue();
+    }
+
+    @Test
+    void 評価は1回目は201で2回目は例外ではなく結果の型で409になる() {
+        Result first = review("C001");
+        assertThat(first.status()).isEqualTo(201);
+        assertThat(first.body().get("rating").asInt()).isEqualTo(4);
+        Result again = review("C001");
+        assertThat(again.status()).isEqualTo(409);
+        assertThat(again.body().get("detail").stringValue()).isEqualTo("評価済みです: C001 " + productCode);
+        assertThat(review("C002").status()).isEqualTo(201);
+        assertThat(reviews()).hasSize(2);
+    }
+
+    @Test
+    void 評価を比べると候補がinsertになり記録から作ったスクリプトのスタブで何度でも201になる() {
+        record(true);
+        assertThat(review("C001").status()).isEqualTo(201);
+        assertThat(review("C001").status()).isEqualTo(409);
+
+        JsonNode records = records(2);
+        JsonNode comparison = compare(records);
+        assertThat(suggested(comparison)).isEqualTo("ReviewRepository.insert");
+        String script = register(records.get(1), "ReviewRepository.insert");
+        assertThat(script).contains("make(");
+
+        for (int i = 0; i < 3; i++) {
+            assertThat(review("C001").status()).isEqualTo(201);
+        }
+        // 別の顧客の評価は、スタブを素通りして本当に登録される。
+        assertThat(review("C002").status()).isEqualTo(201);
+        assertThat(reviews()).extracting(r -> r.get("customerId").stringValue()).containsExactly("C001", "C002");
+        // C002 には、スタブの条件が当たらないので、2回目は本当に評価済みになる。
+        assertThat(review("C002").status()).isEqualTo(409);
+        assertThat(reviews()).hasSize(2);
+    }
+
+    @Test
+    void leafのスタブでは評価を何度送っても201になる() throws IOException {
+        assertThat(load("leaf")).isEqualTo(4);
+        for (int i = 0; i < 3; i++) {
+            Result posted = review("C001");
+            assertThat(posted.status()).isEqualTo(201);
+            assertThat(posted.body().get("customerId").stringValue()).isEqualTo("C001");
+            assertThat(posted.body().get("rating").asInt()).isEqualTo(4);
+        }
+        assertThat(reviews()).hasSize(1);
+    }
+
+    @Test
+    void 評価の入力の誤りは400でない顧客と商品は404になる() {
+        Result missing = review("C001", productCode, null);
+        assertThat(missing.status()).isEqualTo(400);
+        assertThat(missing.body().get("detail").stringValue()).isEqualTo("評価は1から5にしてください");
+        assertThat(review("C001", productCode, 0).status()).isEqualTo(400);
+        assertThat(review("C001", productCode, 6).status()).isEqualTo(400);
+        assertThat(review("", productCode, 3).status()).isEqualTo(400);
+        assertThat(review("C001", " ", 3).status()).isEqualTo(400);
+        assertThat(review("C999", productCode, 3).status()).isEqualTo(404);
+        assertThat(review("C001", "X999", 3).status()).isEqualTo(404);
+        assertThat(reviews()).isEmpty();
+    }
+
+    @Test
+    void 初期の状態に戻すと評価が消え同じ評価をまた登録できる() {
+        assertThat(review("C001").status()).isEqualTo(201);
+        assertThat(reviews()).hasSize(1);
+        assertThat(exchange(client.post().uri("/api/shop/reset")).body().get("reviews")).isEmpty();
+        assertThat(reviews()).isEmpty();
+        assertThat(review("C001", "P002", 5).status()).isEqualTo(201);
+        assertThat(review("C001", "P002", 5).status()).isEqualTo(409);
     }
 }

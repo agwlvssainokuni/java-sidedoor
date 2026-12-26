@@ -39,7 +39,11 @@ import cherry.sidedoor.record.CallRecord;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.record.ThrownException;
 import cherry.sidedoor.record.ValueSnapshot;
+import cherry.sidedoor.record.ValueSnapshot.Entries;
+import cherry.sidedoor.record.ValueSnapshot.Fields;
+import cherry.sidedoor.record.ValueSnapshot.Items;
 import cherry.sidedoor.record.ValueSnapshot.Omitted;
+import cherry.sidedoor.record.ValueSnapshot.OptionalValue;
 import cherry.sidedoor.resolve.ClassResolver;
 import cherry.sidedoor.resolve.MethodNotation;
 import cherry.sidedoor.resolve.MethodResolver;
@@ -65,6 +69,13 @@ public class StubScriptGenerator {
     private static final int MAX_NOTES = 10;
 
     private static final int MAX_NOTE = 300;
+
+    /** 記録に近いほうを小さいとする。 */
+    private static final Comparator<Code> QUALITY = Comparator.comparing(Code::failed)
+            .thenComparingInt(code -> code.notes().size());
+
+    /** {@code make} を使うクラスを絞るために試す、クラスの数の上限。1つずつ、作り直して確かめるため。 */
+    private static final int MAX_SIMPLIFIED_TYPES = 20;
 
     private final ClassResolver classResolver;
 
@@ -255,32 +266,85 @@ public class StubScriptGenerator {
                 : returning(snapshot, returnType);
     }
 
-    /** 人が直しやすい簡潔な形を先に試し、記録と違えば、標準の型の値を Java の型で書いた形も試す。 */
+    /**
+     * 人が直しやすい簡潔な形を先に試し、記録と違えば、標準の型の値を Java の型で書いた形も試す。それでも違えば、
+     * {@code make} で、項目へ直に値を入れて作る。
+     */
     private Code returning(ValueSnapshot value, MethodParameter returnType) {
-        Code simple = returning(value, returnType, false);
-        return simple.isExact() ? simple : better(simple, returning(value, returnType, true));
+        Code simple = returning(value, returnType, false, Set.of());
+        if (simple.isExact()) {
+            return simple;
+        }
+        Code best = better(simple, returning(value, returnType, true, Set.of()));
+        Set<Class<?>> types = new LinkedHashSet<>();
+        collectTypes(value, types);
+        for (boolean explicit : types.isEmpty() ? new boolean[0] : new boolean[] { false, true }) {
+            if (best.isExact()) {
+                return best;
+            }
+            Code direct = returning(value, returnType, explicit, types);
+            if (QUALITY.compare(direct, best) < 0) {
+                best = simplify(direct, value, returnType, explicit, types);
+            }
+        }
+        return best;
+    }
+
+    /** {@code make} がなくても同じ結果になるクラスは、使わない形にする。 */
+    private Code simplify(Code direct, ValueSnapshot value, MethodParameter returnType, boolean explicit,
+            Set<Class<?>> types) {
+        Code best = direct;
+        Set<Class<?>> needed = new LinkedHashSet<>(types);
+        for (Class<?> type : types.size() > MAX_SIMPLIFIED_TYPES ? Set.<Class<?>>of() : types) {
+            Set<Class<?>> rest = needed.stream().filter(each -> each != type).collect(Collectors.toSet());
+            Code code = returning(value, returnType, explicit, rest);
+            if (QUALITY.compare(code, best) <= 0) {
+                needed.remove(type);
+                best = code;
+            }
+        }
+        return best;
+    }
+
+    /** オブジェクトのクラスを、外側から順に集める。 */
+    private static void collectTypes(ValueSnapshot value, Set<Class<?>> types) {
+        switch (value) {
+            case Fields(var type, var values) -> {
+                types.add(type);
+                values.values().forEach(each -> collectTypes(each, types));
+            }
+            case OptionalValue(var _, var content) when content != null -> collectTypes(content, types);
+            case Items(var _, var items) -> items.forEach(each -> collectTypes(each, types));
+            case Entries(var entries) -> entries.forEach(entry -> {
+                collectTypes(entry.key(), types);
+                collectTypes(entry.value(), types);
+            });
+            default -> {
+            }
+        }
     }
 
     private static Code better(Code first, Code second) {
-        return Stream.of(first, second)
-                .min(Comparator.comparing(Code::failed).thenComparingInt(code -> code.notes().size())).orElseThrow();
+        return Stream.of(first, second).min(QUALITY).orElseThrow();
     }
 
-    private Code returning(ValueSnapshot value, MethodParameter returnType, boolean explicit) {
+    private Code returning(ValueSnapshot value, MethodParameter returnType, boolean explicit, Set<Class<?>> direct) {
         Set<Property> excluded = new HashSet<>();
         while (true) {
-            ScriptWriter writer = new ScriptWriter(explicit, Set.copyOf(excluded));
+            ScriptWriter writer = new ScriptWriter(explicit, Set.copyOf(excluded), direct);
             IntFunction<String> text = indent -> writer.write(value, indent);
             String code = "(" + text.apply(0) + ")";
             try {
-                Object made = valueConverter.convert(scriptEvaluator.evaluate(code).value(), returnType);
+                Object result = valueConverter.convert(scriptEvaluator.evaluate(code).value(), returnType);
                 return new Code(text, false, false,
-                        SnapshotDifferences.of(value, ValueSnapshot.of(made), writer));
+                        SnapshotDifferences.of(value, ValueSnapshot.of(result), writer));
             } catch (Throwable e) { // 対象アプリのコンストラクタや setter は、何を投げるか分からない。
                 // setter も getter もない項目などは、除けば作れる。
                 Property unknown = unknownProperty(e);
                 if (unknown == null || !excluded.add(unknown)) {
-                    return new Code(text, false, true, List.of("このままでは戻り値にできません: " + describe(e)));
+                    return new Code(text, false, true,
+                            Stream.concat(Stream.of("このままでは戻り値にできません: " + describe(e)),
+                                    SnapshotDifferences.omissions(value).stream()).toList());
                 }
             }
         }
@@ -345,7 +409,7 @@ public class StubScriptGenerator {
         if (contents instanceof Omitted(var reason)) {
             notes.add("例外の、メッセージのほかの内容は確かめていません(" + reason + ")");
         } else if (contents != null) {
-            SnapshotDifferences.of(contents, ValueSnapshot.ofThrown(made), new ScriptWriter(false, Set.of()))
+            SnapshotDifferences.of(contents, ValueSnapshot.ofThrown(made), new ScriptWriter(false, Set.of(), Set.of()))
                     .forEach(note -> notes.add("例外の " + note));
         }
         return notes;

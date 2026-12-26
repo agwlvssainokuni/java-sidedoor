@@ -55,7 +55,7 @@ record ConditionalScript(List<String> comments, String body) {
 
     /** 記録した値を表す式。引数を使う式やコメントなど、人が書いたものには当てはまらない。 */
     private static final String RESULT = "(?:" + STRING + "|\\n(?=  (?:  |[}\\]]))|[A-Za-z_]\\w*+(?=:)|\\.[A-Za-z_]\\w*+"
-            + "|\\b(?:new|null|true|false|undefined|NaN|Infinity|Java|Map)\\b|[0-9][\\w.]*+|[ ,:()\\[\\]{}-])*+";
+            + "|\\b(?:new|null|true|false|undefined|NaN|Infinity|Java|Map|make)\\b|[0-9][\\w.]*+|[ ,:()\\[\\]{}-])*+";
 
     /** 空行と、1行のコメント。 */
     private static final String BLANK = "(?:\\s|//.*)*+";

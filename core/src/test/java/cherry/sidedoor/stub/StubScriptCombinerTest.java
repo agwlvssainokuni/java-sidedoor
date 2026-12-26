@@ -23,7 +23,9 @@ import static org.mockito.Mockito.mock;
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -291,11 +293,16 @@ class StubScriptCombinerTest {
     @MethodSource("cherry.sidedoor.stub.StubScriptGeneratorTest#values")
     void 値の書き方によらず作り直せば古い分を除く(String method, @Nullable Object value, String expected) {
         ValueSnapshot snapshot = ValueSnapshot.of(value);
+        // make で作る形も含める。
+        Set<Class<?>> types = Stream.of(value, StubScriptGeneratorTest.bob()).filter(Objects::nonNull)
+                .<Class<?>>map(Object::getClass).collect(Collectors.toSet());
         for (boolean explicit : List.of(false, true)) {
-            String code = new ScriptWriter(explicit, Set.of()).write(snapshot, ConditionalScript.INDENT);
-            ConditionalScript script = ConditionalScript
-                    .of(List.of(ConditionalScript.branch("arg0 === 1", "return " + code)));
-            assertThat(script.with(script)).isEqualTo(script);
+            for (Set<Class<?>> direct : List.of(Set.<Class<?>>of(), types)) {
+                String code = new ScriptWriter(explicit, Set.of(), direct).write(snapshot, ConditionalScript.INDENT);
+                ConditionalScript script = ConditionalScript
+                        .of(List.of(ConditionalScript.branch("arg0 === 1", "return " + code)));
+                assertThat(script.with(script)).isEqualTo(script);
+            }
         }
     }
 

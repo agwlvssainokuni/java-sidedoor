@@ -21,7 +21,7 @@
       <li>Web コンソールで「比べる」を押し、「基準と同じ結果のスタブを用意」から登録する。</li>
       <li>もう一度「注文する」を押す。別の原因で失敗したら 3 に戻る。万年筆の注文では、3つ解消すると成功する。</li>
     </ol>
-    <p class="hint">出荷と取消しも、同じように試せます。</p>
+    <p class="hint">出荷、取消し、商品の評価も、同じように試せます。</p>
   </details>
 
   <section class="card operator" aria-labelledby="staff-label">
@@ -87,6 +87,33 @@
           </div>
         </form>
       </section>
+
+      <section class="card" aria-labelledby="review-title">
+        <h2 id="review-title">商品の評価</h2>
+        <form id="review-form" class="form" novalidate>
+          <div class="field">
+            <label for="review-customer">顧客</label>
+            <select id="review-customer" name="customerId"></select>
+          </div>
+          <div class="field">
+            <label for="review-product">商品</label>
+            <select id="review-product" name="productCode"></select>
+          </div>
+          <div class="field">
+            <label for="review-rating">評価</label>
+            <select id="review-rating" name="rating">
+              <option value="5">5</option>
+              <option value="4">4</option>
+              <option value="3">3</option>
+              <option value="2">2</option>
+              <option value="1">1</option>
+            </select>
+          </div>
+          <div class="actions wide">
+            <button type="submit" class="primary">評価する</button>
+          </div>
+        </form>
+      </section>
     </div>
 
     <aside class="side">
@@ -126,7 +153,7 @@
 
   <section class="card" aria-labelledby="reset-title">
     <h2 id="reset-title">初期の状態に戻す</h2>
-    <p class="hint">在庫・注文・決済と集荷の記録を、起動したときの状態に戻します。sidedoor のスタブと呼出しの記録は消えません。スタブも消すには、Web コンソールの「全解除」を使います。</p>
+    <p class="hint">在庫・注文・評価・決済と集荷の記録を、起動したときの状態に戻します。sidedoor のスタブと呼出しの記録は消えません。スタブも消すには、Web コンソールの「全解除」を使います。</p>
     <div class="actions bar">
       <button type="button" id="reset" class="danger">初期の状態に戻す</button>
     </div>

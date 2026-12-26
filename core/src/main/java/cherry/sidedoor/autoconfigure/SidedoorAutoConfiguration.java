@@ -86,8 +86,8 @@ public class SidedoorAutoConfiguration {
     }
 
     @Bean
-    ScriptEvaluator sidedoorScriptEvaluator(ApplicationContext applicationContext) {
-        return new ScriptEvaluator(applicationContext, classLoader);
+    ScriptEvaluator sidedoorScriptEvaluator(ApplicationContext applicationContext, ValueConverter valueConverter) {
+        return new ScriptEvaluator(applicationContext, classLoader, valueConverter);
     }
 
     @Bean

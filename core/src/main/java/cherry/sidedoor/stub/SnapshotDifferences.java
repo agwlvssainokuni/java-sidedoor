@@ -50,6 +50,30 @@ final class SnapshotDifferences {
         return List.copyOf(differences.notes);
     }
 
+    /** 値を作れなかったときに、原因になりうる、写せなかった部分。 */
+    static List<String> omissions(ValueSnapshot recorded) {
+        SnapshotDifferences differences = new SnapshotDifferences(new ScriptWriter(false, Set.of(), Set.of()));
+        differences.noteOmissions("", recorded);
+        return List.copyOf(differences.notes);
+    }
+
+    private void noteOmissions(String path, ValueSnapshot value) {
+        switch (value) {
+            case Omitted omitted when !omitted.isCircular() -> note(path, omission(omitted));
+            case OptionalValue(var _, var content) when content != null -> noteOmissions(path, content);
+            case Items(var _, var items) -> items.forEach(item -> noteOmissions(path + "[]", item));
+            case Entries(var entries) -> entries.forEach(entry -> noteOmissions(path + "[]", entry.value()));
+            case Fields(var _, var values) -> values.forEach(
+                    (name, item) -> noteOmissions(path.isEmpty() ? name : path + "." + name, item));
+            default -> {
+            }
+        }
+    }
+
+    private static String omission(Omitted omitted) {
+        return "は含めていません(" + omitted.reason() + ")";
+    }
+
     /** 同じとみなせるか。写せない部分どうしは、中身が同じとは限らないので、同じとはみなさない。 */
     private static boolean isSame(ValueSnapshot recorded, ValueSnapshot made) {
         return recorded.equals(made) && !hasUnknown(recorded);
@@ -71,7 +95,7 @@ final class SnapshotDifferences {
             return;
         }
         switch (recorded) {
-            case Omitted(var reason) -> note(path, "は含めていません(" + reason + ")");
+            case Omitted omitted -> note(path, omission(omitted));
             case Scalar(var type, var _) when made instanceof Scalar other && other.type() == type ->
                 note(path, "の値が違います");
             case OptionalValue(var type, var content) when made instanceof OptionalValue other

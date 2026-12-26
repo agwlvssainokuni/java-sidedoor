@@ -16,6 +16,7 @@
 
 package cherry.sidedoor.script;
 
+import java.lang.reflect.Field;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -81,13 +82,29 @@ public class ValueConverter {
      * @throws ValueConversionException 変換できないとき
      */
     public @Nullable Object convert(@Nullable Object value, MethodParameter target) {
-        ResolvableType type = ResolvableType.forMethodParameter(target);
-        Class<?> rawType = target.getParameterType();
+        return convert(value, ResolvableType.forMethodParameter(target), target.getParameterType(),
+                new TypeDescriptor(target));
+    }
+
+    /**
+     * 値を、項目(フィールド)の型へ変換する。
+     *
+     * @param owner 総称型の解決に使うクラス
+     * @throws ValueConversionException 変換できないとき
+     */
+    @Nullable Object convert(@Nullable Object value, Field field, Class<?> owner) {
+        ResolvableType type = ResolvableType.forField(field, owner);
+        return convert(value, type, field.getType(), new TypeDescriptor(type, null, field.getAnnotations()));
+    }
+
+    private @Nullable Object convert(@Nullable Object value, ResolvableType type, Class<?> rawType,
+            TypeDescriptor declared) {
+        TypeDescriptor destination = descriptor(type, declared);
         if (value == null) {
             if (rawType.isPrimitive()) {
                 throw new ValueConversionException("null は %s に変換できません".formatted(rawType), null);
             }
-            return conversionService.convert(null, null, descriptor(type, target));
+            return conversionService.convert(null, null, destination);
         }
         if (!isContainer(value) && ClassUtils.resolvePrimitiveIfNecessary(rawType).isInstance(value)) {
             return value;
@@ -95,7 +112,6 @@ public class ValueConverter {
 
         RuntimeException failure = null;
         TypeDescriptor source = TypeDescriptor.forObject(value);
-        TypeDescriptor destination = descriptor(type, target);
         if (conversionService.canConvert(source, destination)) {
             try {
                 return conversionService.convert(value, source, destination);
@@ -132,12 +148,12 @@ public class ValueConverter {
      * {@code Iterable} は要素の型まで変換されるよう、{@code Collection} とみなす。{@link ConversionService} は
      * {@code Iterable} を要素のある型として扱わず、要素を変換しないまま渡してしまう。
      */
-    private static TypeDescriptor descriptor(ResolvableType type, MethodParameter target) {
+    private static TypeDescriptor descriptor(ResolvableType type, TypeDescriptor declared) {
         if (type.toClass() == Iterable.class) {
             ResolvableType collection = ResolvableType.forClassWithGenerics(Collection.class, type.getGeneric(0));
-            return new TypeDescriptor(collection, null, target.getParameterAnnotations());
+            return new TypeDescriptor(collection, null, declared.getAnnotations());
         }
-        return new TypeDescriptor(target);
+        return declared;
     }
 
     /** 型変数の上限({@code <S extends T>} など)まで解決した型を、Jackson の型にする。 */

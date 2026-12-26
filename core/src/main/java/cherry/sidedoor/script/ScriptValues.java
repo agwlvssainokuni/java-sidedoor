@@ -79,6 +79,9 @@ final class ScriptValues {
             if (proxy instanceof ProceedFunction) {
                 throw new ScriptException("proceed は関数なので、値にできません。proceed() と書いて呼び出してください", null);
             }
+            if (proxy instanceof MakeFunction) {
+                throw new ScriptException("make は関数なので、値にできません。make(\"クラス名\", {…}) と書いて呼び出してください", null);
+            }
             return proxy;
         }
         if (value.isBoolean()) {
