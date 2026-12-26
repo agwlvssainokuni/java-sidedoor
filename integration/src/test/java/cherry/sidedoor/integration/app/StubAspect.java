@@ -23,7 +23,7 @@ import org.springframework.stereotype.Component;
 
 import cherry.sidedoor.stub.StubInterception;
 
-/** README に示した形の、スタブで差し替えられるメソッドの範囲。 */
+/** ユーザガイドに示した形の、スタブで差し替えられるメソッドの範囲。 */
 @Aspect
 @Component
 public class StubAspect {

@@ -1,0 +1,587 @@
+# ユーザガイド
+
+sidedoor を自分のアプリに組み込み、Web コンソールと CLI で使うための手引きです。先に動くところを見たいときは、[demo で試す](../demo/README.md)から始めてください。
+
+1. [プロジェクトに組み込む](#1-プロジェクトに組み込む)
+2. [Web コンソールを使う](#2-web-コンソールを使う)
+3. [CLI を使う](#3-cli-を使う)
+4. [スクリプトを書く](#4-スクリプトを書く)
+5. [困ったとき](#5-困ったとき)
+
+> **本番環境には組み込まないでください。** 接続できる人は、だれでも任意のメソッドとスクリプトを実行できます。開発とテストの環境だけで使ってください。
+
+## 1. プロジェクトに組み込む
+
+Java 25 以上と、Spring Boot 4.2 系に対応します(4.1 系は[下の補足](#spring-boot-41-系のアプリに組み込む)を見てください)。例は Gradle(Kotlin DSL)で示します。Maven では、同じ座標を `dependencies` に書きます。
+
+### 1.1 ライブラリを用意する
+
+公開リポジトリには置いていないので、sidedoor のリポジトリで次を実行し、手元の Maven リポジトリに入れます。
+
+```bash
+./gradlew :core:publishToMavenLocal
+```
+
+Web コンソールと CLI の jar も、同じリポジトリで作ります。Node.js(npm)が必要です。
+
+```bash
+./gradlew :webconsole:bootJar :cli:bootJar
+```
+
+### 1.2 依存とアスペクトを加える
+
+本番用の jar に入らないように、**ビルドで指定したときだけ組み込む**形を勧めます。次の例では、`-Psidedoor` を付けたときだけ、依存と `src/sidedoor/java` のソースが加わります。
+
+`build.gradle.kts`:
+
+```kotlin
+repositories {
+    mavenLocal()
+    mavenCentral()
+}
+
+if (providers.gradleProperty("sidedoor").isPresent) {
+    sourceSets.main { java.srcDir("src/sidedoor/java") }
+    dependencies {
+        implementation("cherry.sidedoor:java-sidedoor-core:0.1.0-SNAPSHOT")
+        implementation("org.springframework.boot:spring-boot-starter-aspectj")   // スタブと記録に使う
+    }
+}
+```
+
+次に、**スタブで差し替えられる範囲と、記録に残る範囲**を決めるアスペクトを1つ置きます。メソッドを呼ぶだけなら、アスペクトは要りません。
+
+`src/sidedoor/java/com/example/sidedoor/StubAspect.java`:
+
+```java
+package com.example.sidedoor;
+
+import org.aspectj.lang.ProceedingJoinPoint;
+import org.aspectj.lang.annotation.Around;
+import org.aspectj.lang.annotation.Aspect;
+import org.springframework.stereotype.Component;
+
+import cherry.sidedoor.stub.StubInterception;
+
+@Aspect
+@Component
+public class StubAspect {
+
+    private final StubInterception stubs;
+
+    public StubAspect(StubInterception stubs) {
+        this.stubs = stubs;
+    }
+
+    @Around("execution(* com.example.service..*(..)) || execution(* com.example.repository..*(..))")
+    public Object around(ProceedingJoinPoint pjp) throws Throwable {
+        return stubs.around(pjp);
+    }
+}
+```
+
+```bash
+./gradlew bootJar -Psidedoor    # sidedoor 入り
+./gradlew bootJar               # sidedoor なし(本番用)
+```
+
+範囲は、次のように決めます。
+
+- **末端(リポジトリ、Mapper、DAO、外部サービスのクライアント)も入れます。** 記録を比べたときに、原因の場所が細かく分かります。
+- Spring Data のリポジトリは、`execution(* com.example.repository..*(..))` のように書きます。`within` は当たりません。
+- パッケージが機能ごとに分かれているアプリでは、アノテーションで範囲を示せます。
+
+  ```java
+  @Around("within(com.example..*) && !within(jakarta.servlet.Filter+)"
+          + " && (@within(org.springframework.stereotype.Service)"
+          + " || @within(org.springframework.stereotype.Component)"
+          + " || @within(org.springframework.stereotype.Repository))"
+          + " || execution(* com.example..*Repository.*(..))")   // Spring Data のリポジトリ
+  ```
+
+> `@Component` を範囲に入れるときは、`!within(jakarta.servlet.Filter+)` でサーブレットフィルターを必ず除いてください。フィルターがプロキシになると、アプリが起動しなくなることがあります。`final` のクラスも、同じ理由で範囲に入れられません。
+
+### 1.3 共有キーを設定する
+
+対象アプリと、Web コンソールと、CLI に、同じ値を設定します。キーが違う要求は 401 になります。
+
+```bash
+export SIDEDOOR_API_KEY=$(openssl rand -hex 16)
+```
+
+キーはコードや設定ファイルに書かず、環境変数で渡してください。設定しなければ、対象アプリに接続できる人はだれでも操作できます。このとき、起動のログに警告が出ます。
+
+### 1.4 Spring Security の設定に加える
+
+Spring Security を使っているアプリでは、`/sidedoor/**` を許可し、CSRF 保護の対象から外します。
+
+> **必ず先に[共有キー](#13-共有キーを設定する)を設定してください。** この設定を加えると、Spring Security は `/sidedoor/**` を保護しなくなり、守るのは共有キーだけになります。
+
+```java
+@Bean
+SecurityFilterChain securityFilterChain(HttpSecurity http) {
+    return http
+            .authorizeHttpRequests(authorize -> authorize
+                    .requestMatchers("/sidedoor/**").permitAll()              // 加える
+                    .anyRequest().authenticated())
+            .csrf(csrf -> csrf.ignoringRequestMatchers("/sidedoor/**"))       // 加える
+            .httpBasic(withDefaults())
+            .build();
+}
+```
+
+1.2 のように分けて組み込むときは、アプリの設定に手を入れずに、`src/sidedoor/java` へ専用の設定を置く方法もあります。`@Configuration` を付けたクラスを1つ作り、次のメソッドを入れます。
+
+```java
+@Bean
+@Order(1)
+SecurityFilterChain sidedoorSecurityFilterChain(HttpSecurity http) {
+    return http
+            .securityMatcher("/sidedoor/**")
+            .authorizeHttpRequests(authorize -> authorize.anyRequest().permitAll())
+            .csrf(csrf -> csrf.disable())
+            .build();
+}
+```
+
+**この方法は、アプリが自分で `SecurityFilterChain` を定義しているときだけ使えます。** 定義していないアプリに加えると、Spring Boot の既定の保護が働かなくなり、ほかのパスがすべて無防備になります。
+
+### 1.5 組み込めたことを確かめる
+
+対象アプリを起動し、Bean の一覧を取ります。
+
+```bash
+curl -H "X-Sidedoor-Api-Key: $SIDEDOOR_API_KEY" http://localhost:8080/sidedoor/v1/beans
+```
+
+| 応答 | 意味 |
+| :--- | :--- |
+| `{"beans":[…]}` | 組み込めている |
+| `{"code":"UNAUTHORIZED",…}` | 組み込めているが、共有キーが違う |
+| `code` のない 401、403、302 | Spring Security が止めている。[1.4](#14-spring-security-の設定に加える) の設定を確かめる。設定してあるなら、組み込まれていない(下の補足) |
+| `code` のない 404 | 組み込まれていない(`-Psidedoor` の付け忘れなど)か、URL のコンテキストパスが違う |
+
+Spring Security を使うアプリでは、**組み込み忘れても 401 や 302 になります**。「見つからない」というエラーの画面も、保護されているためです。迷ったら、jar の中身を確かめてください。
+
+```bash
+unzip -l build/libs/アプリ.jar | grep java-sidedoor-core    # 何も出なければ、組み込まれていない
+```
+
+次に、[Web コンソール](#2-web-コンソールを使う)でスタブを1つ登録し、そのメソッドを使う操作を、アプリでしてみてください。スタブ一覧の「まだ動いていません」が、数秒で「1回動き…」に変われば、アスペクトの範囲にも入っています。
+
+### 1.6 起動時にスタブを登録する
+
+スタブは対象アプリのメモリにあり、再起動すると消えます。いつも使うものは、ファイルに置いて起動時に登録できます。
+
+`src/sidedoor/java/com/example/sidedoor/StubLoader.java`:
+
+```java
+package com.example.sidedoor;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Path;
+
+import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.stereotype.Component;
+
+import cherry.sidedoor.stub.StubFileLoader;
+
+@Component
+public class StubLoader implements SmartInitializingSingleton {
+
+    private final StubFileLoader loader;
+
+    public StubLoader(StubFileLoader loader) {
+        this.loader = loader;
+    }
+
+    @Override
+    public void afterSingletonsInstantiated() {
+        try {
+            loader.load(Path.of("stubs"));   // アプリを起動した場所から見たパス
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+}
+```
+
+ファイルの置き方は、[CLI](#31-ファイルの置き方) と同じです。誤りのあるファイルは、ログに警告を出して飛ばし、起動は続きます。ディレクトリそのものがなければ、起動に失敗します。
+
+### 1.7 対象アプリの設定
+
+| 設定 | 環境変数 | 既定 | 内容 |
+| :--- | :--- | :--- | :--- |
+| `sidedoor.api.key` | `SIDEDOOR_API_KEY` | (なし) | 共有キー |
+| `sidedoor.api.enabled` | `SIDEDOOR_API_ENABLED` | `true` | `false` にすると、組み込んだまま HTTP API を閉じる |
+| `sidedoor.recording.mask` | `SIDEDOOR_RECORDING_MASK` | `password,passwd,pwd,passphrase,secret` | 記録で値を隠す名前([記録に残る値](#記録に残る値)) |
+
+### 1.8 補足
+
+- **DevTools**: 設定は要りません。再起動すると、登録したスタブは消えます。
+- **JPA のエンティティ**: 遅延読込みの関連を持つものは、そのままでは結果に表示できません。依存に `tools.jackson.datatype:jackson-datatype-hibernate7` を加えると、読み込んでいない関連を null として表示します。ただし、**アプリ自身の JSON の応答も変わり**、JPA の `@Transient` の項目が出なくなります。避けるには、`spring.jackson.find-and-add-modules=false` を加えます(sidedoor の表示には効いたままです)。
+- **ブラウザから対象アプリの API を直接呼ぶとき**: 別のサイトのページからの要求は、403 で拒否します。間にリバースプロキシがあるときは、`Host` ヘッダを書き換えないでください。Web コンソールを使うときは、関係ありません。
+- **GraalVM の警告**: 初めてスクリプトを動かしたときに、ログに出ます。動作に影響はありません。抑えるには、`--enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow -Dpolyglot.engine.WarnInterpreterOnly=false` を付けて起動します。
+
+#### Spring Boot 4.1 系のアプリに組み込む
+
+4.1.4 で動くことを確かめています。ただし、Gradle の `platform(...)` で Spring Boot の版をそろえているアプリでは、sidedoor に合わせて 4.2 系に上がります。4.1 系のままにするには、`enforcedPlatform(...)` を使ってください。`io.spring.dependency-management` プラグインや、Maven の `spring-boot-starter-parent` を使うアプリでは、版は変わりません。
+
+認可(`@PreAuthorize`)やトランザクションとスタブの順など、組合せの詳細は[構成と振る舞い](architecture.md#37-spring-securityspring-data-jpadevtools-との組合せ)にあります。
+
+## 2. Web コンソールを使う
+
+### 2.1 起動する
+
+```bash
+export SIDEDOOR_API_KEY=…                                    # 対象アプリと同じ値
+export SIDEDOOR_CONSOLE_BACKENDURL=http://localhost:8080     # 対象アプリの URL
+java -jar webconsole/build/libs/java-sidedoor-webconsole.jar
+```
+
+<http://localhost:9090/> を開きます。共有キーは Web コンソールが付けるので、ブラウザで入れる必要はありません。
+
+| 設定 | 環境変数 | 既定 | 内容 |
+| :--- | :--- | :--- | :--- |
+| `sidedoor.console.backend-url` | `SIDEDOOR_CONSOLE_BACKENDURL` | `http://localhost:8080` | 対象アプリの URL。コンテキストパスも含める |
+| `sidedoor.api.key` | `SIDEDOOR_API_KEY` | (なし) | 共有キー |
+| `sidedoor.console.users[0].username` / `.password` | `SIDEDOOR_CONSOLE_USERS_0_USERNAME` / `_PASSWORD` | (なし) | 画面を開くときの Basic 認証。パスワードは、そのまま書くか、`{bcrypt}…` の形のハッシュで書く |
+| `server.address` | `SERVER_ADDRESS` | `127.0.0.1` | 待ち受けるアドレス |
+| `server.port` | `SERVER_PORT` | `9090` | 待ち受けるポート |
+
+既定では、起動したマシンからだけ開けます。ほかのマシンからも使うときは、`SERVER_ADDRESS=0.0.0.0` を付け、**共有キーと Basic 認証の利用者を必ず設定してください。**
+
+### 2.2 メソッドを呼ぶ
+
+![「呼出し」のタブ。クラスとメソッドを選び、引数のスクリプトを実行した結果が出ている](images/console-invoke.png)
+
+1. 「クラス」に、パッケージを含むクラス名を入れます。途中まで入れると候補が出ます。Spring Data のリポジトリは、インタフェースの名前を入れます。
+2. 「メソッド」を選びます。
+3. 「引数のスクリプト」に、引数を配列で書きます(`[3, 4]`)。引数のないメソッドでは、空のままにします。
+4. 「実行」を押します。Ctrl(Cmd)+Enter でも実行できます。
+
+同じ型の Bean が複数あるときだけ、「Bean」で選びます。
+
+トランザクションや認可も働きます。`@PreAuthorize` などの付いたメソッドは、ログインしていない扱いになるので、「Access Denied」で失敗します。呼ぶには、[スクリプトの中で認証を設定します](architecture.md#spring-security)。
+
+右の「履歴」を選ぶと、前に使った対象とスクリプトに戻せます。
+
+### 2.3 戻り値を差し替える
+
+![「スタブ」のタブ。戻り値のスクリプトを登録したところ](images/console-stub.png)
+
+1. 「スタブ」のタブで、クラスとメソッドを選びます。
+2. 「戻り値のスクリプト」を書きます。いつも同じ値なら値だけ、元の引数で分けるなら `arg0`、元の処理を呼ぶなら `proceed()` を使います([書き方](#4-スクリプトを書く))。
+3. 「登録」を押します。すぐに効き、「解除」を押すか対象アプリを再起動するまで続きます。
+
+右の「スタブ一覧」で、効いているかを確かめられます。
+
+![スタブ一覧。それぞれのスタブが動いた回数と、そのうち結果を差し替えた回数が出ている](images/console-stub-list.png)
+
+| 表示 | 意味 |
+| :--- | :--- |
+| まだ動いていません | 登録してから、一度も呼ばれていない。呼んだはずなら、[アスペクトの範囲](#12-依存とアスペクトを加える)に入っていない |
+| 5回動き、うち4回は結果を差し替えました | 残りの1回は、条件に合わず、元の処理の結果をそのまま返した |
+| 2回動きましたが、結果は差し替えていません | 条件に合う引数で呼ばれていない。または、更新だけを取り消すスタブである(正常) |
+
+「保存」を押すと、スクリプトがファイルになります。[CLI](#3-cli-を使う) や[起動時の登録](#16-起動時にスタブを登録する)に使えます。
+
+### 2.4 記録して比べる
+
+「1回目は成功するのに、2回目は失敗する」リクエストの原因を探し、失敗しないようにするスタブを作ります。
+
+**1. 記録する。** 「記録」のタブで「記録を始める」を押し、対象アプリに同じリクエストを2回送ります。画面からでも、テストツールからでも構いません。
+
+![「記録」のタブ。2つのリクエストが並び、成功が基準に、失敗が比較先に選ばれている](images/console-records.png)
+
+**2. 比べる。** 同じリクエストの成功(基準)と失敗(比較先)は、自動で選ばれます。違う組を比べたいときは、選び直します。「比べる」を押すと、結果が食い違ったメソッドが出ます。
+
+![比較の結果。「スタブの候補」に、戻り値の食い違ったメソッドと、それぞれの引数と戻り値が出ている](images/console-comparison.png)
+
+- **スタブの候補**は、最も見込みのある1つです。原因と断定するものではありません。合わなければ、「違いの一覧」のほかのものを試します。
+- 「記録した呼出しの外で失敗した可能性があります」と出たときは、トランザクションの確定時などに失敗しています。スタブの候補ではなく、[更新を取り消すスタブ](#更新だけを取り消す)を使います。
+
+**3. スタブを作る。** 「基準と同じ結果のスタブを用意」を押すと、成功したときと同じ結果になるスクリプトが入ります。内容を確かめて「登録」を押します。
+
+![記録から作ったスクリプトと、「スクリプトの形」の選択肢](images/console-recorded-script.png)
+
+| スクリプトの形 | 使うとき |
+| :--- | :--- |
+| この引数のときだけ返す | 普段はこれ。ほかのリクエストには影響しない |
+| 登録済みのスクリプトに書き足す | 同じメソッドに、別のリクエストの分も対応させる |
+| いつも返す | 引数が毎回変わるなど、条件では区別できないとき。ほかの処理でも、元の処理が動かなくなる |
+
+「注意」が出たら、記録と同じにできなかった点があります。スクリプトの先頭のコメントを確かめ、必要なら書き足します。
+
+**4. もう一度送る。** 別の原因で失敗したら、2 に戻ります。
+
+#### 更新だけを取り消す
+
+比較の結果の「更新を取り消す場所」から、「取消しのスタブを用意」を押すと、元の処理を最後まで動かし、データベースの更新だけを取り消すスクリプトが入ります。更新のリクエストを、データを戻さずに何度でも送れます。
+
+- **まだ処理していないデータで試します。** すでに登録された注文番号などでは、重複で失敗します。
+- **データベースの外への作用は取り消せません。** 決済、メールの送信、外部の API などは、それぞれ別のスタブで差し替えてください。
+
+#### 記録に付く印
+
+| 印 | 意味 |
+| :--- | :--- |
+| スタブで差し替え | スタブが結果を差し替えた呼出しがある。本物の成功とは限らない。スタブのスクリプトが失敗したときにも付く |
+| 更新を取り消し | 成功と返ったが、データベースの更新は残っていない |
+
+#### 記録に残る値
+
+記録には、引数と戻り値が残ります。対象アプリのメモリに新しいものから100件まで保持し、「全消去」を押すか再起動すると消えます。
+
+パスワードなどの値は、`***(a1b2c3)` のような印に置き換わります。かっこの中が同じなら、同じ値です。次のものを隠します。
+
+- 名前に `password`、`passwd`、`pwd`、`passphrase`、`secret` を含む引数や項目の値
+- クラスやメソッドの名前にこれらを含むときの、文字列の引数と戻り値
+- パスワードのハッシュ値と、JWT
+
+隠す名前は `sidedoor.recording.mask` で変えられます。**書いた名前は、既定の名前に追加されず、置き換わります。** `token` を足すなら、既定の名前も書いてください。
+
+```bash
+export SIDEDOOR_RECORDING_MASK=password,passwd,pwd,passphrase,secret,token
+```
+
+- **すべてを隠せるわけではありません。** 名前から分からない平文や、JSON などの文字列に埋め込まれた平文は残ります。本物の個人情報や秘密の値を扱う環境では使わないでください。
+- 隠した値は、記録から作るスクリプトにも入りません。パスワードを照合する処理では、作ったスタブを当てても照合に失敗します。更新を取り消すスタブを使うか、テスト用のデータだけを扱う環境で、設定を空にしてください。
+
+見分け方の詳細は、[構成と振る舞いの「秘密の値」](architecture.md#秘密の値)にあります。
+
+#### 記録に残らないもの
+
+- アスペクトの範囲にないメソッド
+- 同じクラスの中の呼出し(`this.method()`)
+- 別のスレッドの処理(`@Async`、`CompletableFuture` など)
+- 記録を始める前に受け付けたリクエストと、記録した呼出しが1つもないリクエスト
+
+## 3. CLI を使う
+
+ファイルに置いたスクリプトを、まとめて実行します。CI で使えます。
+
+```bash
+export SIDEDOOR_API_KEY=…                       # 対象アプリと同じ値
+export SIDEDOOR_URL=http://localhost:8080       # 対象アプリの URL
+alias sidedoor='java -jar cli/build/libs/java-sidedoor-cli.jar'
+```
+
+`alias` は、シェルスクリプトや CI の中では働きません。そこでは、`java -jar /path/to/java-sidedoor-cli.jar invoke calls` のように、そのまま書いてください。
+
+### 3.1 ファイルの置き方
+
+`<クラス名>/<メソッド>.js` という名前で置きます。Web コンソールの「保存」で作ったファイルも、そのまま使えます。
+
+```text
+stubs/
+└── com.example.service.PriceService/
+    ├── calculate.js
+    ├── find(String).js          オーバーロードは、引数の型で区別する
+    └── find(String,int).js
+```
+
+呼出しで、同じ型の Bean が複数あるときは、ファイルの先頭に `// @bean: 名前` と書いて選びます。
+
+### 3.2 コマンド
+
+| コマンド | 内容 |
+| :--- | :--- |
+| `sidedoor invoke DIR…` | ファイルごとに、メソッドを呼び出す。中身は引数のスクリプト |
+| `sidedoor stub put DIR…` | ファイルごとに、スタブを登録する。中身は戻り値のスクリプト |
+| `sidedoor stub remove DIR…` | ファイルに対応するスタブを解除する |
+| `sidedoor stub show DIR…` | ファイルに対応するスタブの、登録内容を表示する |
+| `sidedoor stub list` | 登録済みのスタブを一覧する。`--class` でクラスを絞れる |
+| `sidedoor stub clear` | 登録済みのスタブをすべて解除する。`--class` でクラスを絞れる |
+
+| オプション | 内容 |
+| :--- | :--- |
+| `--url URL` | 接続先。`SIDEDOOR_URL` より優先する |
+| `--format json` | 結果を JSON で出す |
+| `--basic-auth USER:PASS` | Basic 認証を付ける。Web コンソールやリバースプロキシを経由するときや、対象アプリの利用者として呼ぶときに使う |
+| `--header "NAME: VALUE"` | ヘッダを加える |
+
+### 3.3 結果を判定する
+
+1件ごとに `OK` か `NG` が、最後に合計が出ます。失敗があっても、残りのファイルを続けます。
+
+```text
+NG calls/com.example.service.PriceService/calculate.js
+  target: com.example.service.PriceService#calculate
+  error: ARGUMENT_MISMATCH (HTTP 422): 引数の数が違います: calculate(long,long) の引数は 2 個ですが、スクリプトの値は 1 個です
+total=3 ok=2 ng=1
+```
+
+| 終了コード | 状況 |
+| :---: | :--- |
+| 0 | すべて成功 |
+| 1 | 失敗が1件以上。接続できないときや、呼び出したメソッドが例外を投げたときも含む |
+| 2 | 引数の誤り、ディレクトリがない |
+
+`invoke` は、戻り値が期待どおりかを判定しません。確かめるときは、`--format json` の出力を `jq` などで調べてください。
+
+## 4. スクリプトを書く
+
+スクリプトは JavaScript です。最後の式の値が、引数または戻り値になり、メソッドの宣言の型へ変換されます。
+
+### 4.1 値の書き方
+
+| 渡したい型 | 書き方 |
+| :--- | :--- |
+| 数値、真偽値、文字列 | `42`、`true`、`"abc"` |
+| 16桁以上の整数 | `"9007199254740993"`。数値で書くと、下の桁が変わることがある |
+| `BigDecimal`(桁を保つとき) | `"12.30"` |
+| 日付、時刻、日時 | `"2026-01-02"`、`"12:34:56"`、`"2026-01-02T12:34:56"` |
+| 列挙型 | `"ACCEPTED"` |
+| record、POJO、エンティティ | `{id: 1, name: "bob"}` |
+| `List`、配列、`Set` | `[1, 2, 3]` |
+| `Map` | `{a: 1, b: 2}` |
+| `Optional` | 中身の値。空なら `null` |
+| ほかの Java の値 | `Java.type("java.time.LocalDate").now()` のように、Java の型を使う |
+
+- **引数のスクリプト**では、引数の並びを配列で書きます。`List` を1つ渡すときは、`[[1, 2, 3]]` と二重にします。
+- **オブジェクトだけを返すとき**は、括弧で囲みます(`({id: 1})`)。囲まないと、JavaScript のブロックとみなされます。
+- 項目の名前の誤りや、小数から整数への変換などは、黙って通さずエラーになります。
+
+### 4.2 使える変数と関数
+
+| 名前 | 内容 | 使える場所 |
+| :--- | :--- | :--- |
+| `arg0`、`arg1`、…、`args` | 元の引数 | スタブ |
+| `proceed()` | 元の処理を動かし、その戻り値を返す | スタブ |
+| `appctx` | Spring の `ApplicationContext`。`appctx.getBean("orderService")` のように、Bean を使える | どちらも |
+| `make("a.b.C", {…})` | クラスを指定してオブジェクトを作る。宣言の型がインタフェースのときや、コンストラクタでは作れないときに使う | どちらも |
+
+### 4.3 引数や戻り値の中身を読む
+
+引数と、`proceed()` の戻り値は、Java のオブジェクトです。項目は、**メソッドを呼んで**読みます。
+
+| 値 | 書き方 |
+| :--- | :--- |
+| record | `arg0.orderNo()` |
+| エンティティ、POJO | `arg0.getOrderNo()` |
+| `Optional` | `proceed().orElse(null)` |
+| 列挙型、日付、`BigDecimal` と比べる | `String(arg1) === "SHIPPED"`、`String(arg1) === "2026-01-02"`、`String(arg1) === "800.00"` |
+
+> **括弧を忘れても、エラーになりません。** `arg0.orderNo === "A-001"` や、`String(…)` のない `arg1 === "SHIPPED"` は、黙って「違う」と判定されます。条件が合わないときは、まずここを確かめてください。
+
+### 4.4 スタブの例
+
+```javascript
+// 引数で分け、ほかは元の処理に任せる
+arg0 === "A-001" ? {orderNo: "A-001", status: "SHIPPED"} : proceed()
+```
+
+```javascript
+// 元の処理の結果のうち、在庫だけを変える(前の行の終わりの ; が要る)
+const stock = proceed();
+({productCode: stock.productCode(), name: stock.name(), quantity: 5})
+```
+
+```javascript
+// 元の処理の結果が 0 のときだけ、1 にする
+const count = proceed()
+count === 0 ? 1 : count
+```
+
+```javascript
+// 例外を起こす
+throw new (Java.type("java.lang.IllegalStateException"))("異常系の確認")
+```
+
+```javascript
+// 特定の例外だけを、成功とみなす
+let result
+try {
+    result = proceed()
+} catch (e) {
+    if (!(e instanceof Java.type("com.example.AlreadyPaidException"))) throw e
+    result = {paymentNo: "PAY-1"}
+}
+result
+```
+
+戻り値のない(`void`)メソッドでは、`proceed()` を呼ばなければ、元の処理が動きません。何もしないスタブは、`undefined` と書きます。
+
+### 4.5 データベースの更新を取り消す
+
+Web コンソールの「[取消しのスタブを用意](#更新だけを取り消す)」が、場所に合った書き方のスクリプトを入れます。自分で書くときは、**最も外側の `@Transactional` のメソッド**に、次のスクリプトを登録します。
+
+```javascript
+const tx = Java.type('org.springframework.transaction.interceptor.TransactionAspectSupport').currentTransactionStatus()
+const result = proceed()
+tx.flush()            // JPA で、まだ送っていない SQL を送る
+tx.setRollbackOnly()  // 更新だけを取り消す
+result
+```
+
+`TransactionTemplate` を使うメソッドでの書き方と、取り消せないものは、[構成と振る舞い](architecture.md#更新を取り消して同じリクエストを何度でも実行する)にあります。
+
+## 5. 困ったとき
+
+### つながらない、拒否される
+
+| 症状 | 原因と直し方 |
+| :--- | :--- |
+| 対象アプリが「`sidedoor.api.key` が空です」で起動しない | キーを空文字にしている。値を入れるか、環境変数そのものをなくす |
+| `UNAUTHORIZED`(401)、画面では「対象アプリが共有キーを受け付けませんでした」 | 対象アプリと、Web コンソールや CLI で、共有キーが違う。それぞれを起動した環境の `SIDEDOOR_API_KEY` を確かめる |
+| 画面で「対象アプリの認証が要求を拒否しました」、CLI で `HTTP 401: 応答本文が空です` や `HTTP 302: リダイレクトは追いません` | Spring Security が止めている。[1.4](#14-spring-security-の設定に加える) の設定を加える。GET だけが通るときは、CSRF 保護の対象から外していない |
+| 1.4 の設定をしても、上の表示のまま変わらない | 組み込まれていないか、`sidedoor.api.enabled` が `false` になっている。[jar の中身を確かめる](#15-組み込めたことを確かめる) |
+| 画面で「JSON ではない応答(HTTP 404)」、CLI で `HTTP 404: 応答が JSON オブジェクトではありません` | URL のコンテキストパスが違うか、組み込まれていない |
+| `CROSS_ORIGIN`(403) | 別のサイトのページから、対象アプリの API を直接呼んでいる。[1.8](#18-補足) を見る |
+| 画面で「対象アプリへ接続できません」 | 対象アプリが起動していないか、`SIDEDOOR_CONSOLE_BACKENDURL` が違う |
+| ほかのマシンから Web コンソールを開けない | 既定では、起動したマシンからだけ開ける。[2.1](#21-起動する) を見る |
+
+### 対象アプリが起動しなくなった
+
+アスペクトの範囲に、プロキシにできないものが入っています。
+
+| ログに出る文言 | 直し方 |
+| :--- | :--- |
+| `Exception starting filter […]` | サーブレットフィルターが入っている。`!within(jakarta.servlet.Filter+)` で除く |
+| `Cannot subclass final class …` | `final` のクラスが入っている。`!within(…)` で、そのクラスを除く |
+
+ほかのときは、範囲を `service` だけに絞って起動するかを確かめ、少しずつ広げてください。
+
+### メソッドを呼べない
+
+| 症状 | 原因と直し方 |
+| :--- | :--- |
+| `METHOD_AMBIGUOUS` | 同じ名前のメソッドが複数ある。`find(String)` のように、引数の型まで書く |
+| `BEAN_AMBIGUOUS` | 同じ型の Bean が複数ある。画面の「Bean」か、ファイルの `// @bean: 名前` で選ぶ |
+| `ARGUMENT_MISMATCH` | 引数の数か型が合わない。メッセージに、どの引数かが出る |
+| 前の行の続きとして読まれる、という注意が出る | 行の先頭が `(` や `[` のときは、前の行の終わりに `;` を付ける |
+| 結果を表示できない(`LazyInitializationException` など) | 遅延読込みの関連を持つエンティティを返している。[1.8](#18-補足) を見る |
+
+### スタブが効かない
+
+| 症状 | 原因と直し方 |
+| :--- | :--- |
+| 「まだ動いていません」のまま | アスペクトの範囲に入っていないか、同じクラスの中から呼んでいる(`this.method()`)。呼出し元のメソッドに当てる |
+| 「結果は差し替えていません」と出る | 条件が合っていない。[括弧や `String(…)` を忘れていないか](#43-引数や戻り値の中身を読む)を確かめ、記録の内容で実際の引数を見る。更新だけを取り消すスタブでは、正常 |
+| `Unsupported operation Value.asHostObject()` というエラーになる | Java のメソッドを、括弧を付けずに値として使っている。`stock.name` ではなく `stock.name()` と書く |
+| いつの間にか消えた | 対象アプリが再起動した(DevTools の自動の再起動も含む)。[起動時に登録](#16-起動時にスタブを登録する)する |
+
+### 記録を使いこなせない
+
+| 症状 | 原因と直し方 |
+| :--- | :--- |
+| 記録が1件も出ない | アスペクトがないか、範囲に入っていない。記録を始める前に送ったリクエストも残らない |
+| 候補のスタブを当てても、同じ場所で失敗する | 記録と同じ値を作れていない。スクリプトの注意を確かめて書き足すか、[更新を取り消すスタブ](#更新だけを取り消す)を使う |
+| 候補が大まかすぎる(サービスのメソッドしか出ない) | 末端(リポジトリや外部サービスのクライアント)を、アスペクトの範囲に入れる |
+| `SCRIPT_UNAVAILABLE` | 記録した値からは作れない(大きすぎる、ストリームなど)。手で書く |
+| 値が `***(…)` になっていて、中身が分からない | 秘密の値として隠している。[記録に残る値](#記録に残る値)を見る |
+
+### 更新の取消しがうまくいかない
+
+| 症状 | 原因と直し方 |
+| :--- | :--- |
+| `UnexpectedRollbackException` | 外側に別のトランザクションがある。最も外側の `@Transactional` のメソッドに登録する |
+| `NoTransactionException` | スタブが、トランザクションの外で動いている。「更新を取り消す場所」からスクリプトを入れ直す |
+| 成功するが、2回目は決済や外部の API で失敗する | データベースの外への作用は取り消せない。その処理を、別のスタブで差し替える |
+
+## さらに詳しく
+
+- [構成と振る舞い](architecture.md): 型の変換の規則、記録と比較のしくみと限界、フレームワークとの組合せ
+- [HTTP API](api.md): 自分のツールから使うとき

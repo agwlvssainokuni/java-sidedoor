@@ -44,7 +44,7 @@ class AdviceOrderTest {
                 .isActualTransactionActive() ? 1 : 0
             """;
 
-    /** 順を指定しない、README の形のアスペクト。認可、トランザクション、スタブの順に動く。 */
+    /** 順を指定しない、ユーザガイドの形のアスペクト。認可、トランザクション、スタブの順に動く。 */
     @Nested
     class 順を指定しないとき extends AppTest {
 

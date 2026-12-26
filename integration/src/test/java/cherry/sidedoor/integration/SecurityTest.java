@@ -32,7 +32,7 @@ import cherry.sidedoor.integration.app.domain.ProductRepository;
 import cherry.sidedoor.integration.app.service.OrderService;
 
 /**
- * README に示した形で Spring Security を設定し、共有キーで保護したアプリ。
+ * ユーザガイドに示した形で Spring Security を設定し、共有キーで保護したアプリ。
  *
  * <p>要求を処理するスレッドを1つにして、次の要求へ認証が漏れれば必ず気付けるようにする。
  */
