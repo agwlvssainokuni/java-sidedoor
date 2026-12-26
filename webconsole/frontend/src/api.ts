@@ -144,16 +144,17 @@ export function fetchStubArchive() {
   return request<Blob>('/stub-archive', {}, 'application/zip')
 }
 
-export function fetchStub(className: string, method: string, signal?: AbortSignal) {
-  return request<StubInfo>('/stub' + query({ className, method }), { signal })
+/** name は、同じメソッドのスタブを区別する名前。空文字なら、名前のないスタブ(クエリに付けない)。 */
+export function fetchStub(className: string, method: string, name: string, signal?: AbortSignal) {
+  return request<StubInfo>('/stub' + query({ className, method, name: name || undefined }), { signal })
 }
 
-export function putStub(className: string, method: string, script: string) {
-  return request<StubInfo>('/stub' + query({ className, method }), { method: 'PUT', body: { script } })
+export function putStub(className: string, method: string, name: string, script: string) {
+  return request<StubInfo>('/stub' + query({ className, method, name: name || undefined }), { method: 'PUT', body: { script } })
 }
 
-export function deleteStub(className: string, method: string) {
-  return request<{ removed: number }>('/stub' + query({ className, method }), { method: 'DELETE' })
+export function deleteStub(className: string, method: string, name: string) {
+  return request<{ removed: number }>('/stub' + query({ className, method, name: name || undefined }), { method: 'DELETE' })
 }
 
 export function deleteAllStubs() {

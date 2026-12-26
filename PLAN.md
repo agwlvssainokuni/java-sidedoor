@@ -177,7 +177,7 @@
 - [x] core の `record` と `stub` から、値の残し方(`value`)とスクリプト作り(`generate`)を分ける
 - [ ] 1つのメソッドに、名前を付けて複数のスタブを登録し、`proceed()` でつなげる
   - [x] core と CLI(登録、動かす順、API、ファイル名)
-  - [ ] Web コンソール(一覧、編集、保存)
+  - [x] Web コンソール(一覧、編集、保存)
   - [ ] 記録から作るスクリプト(書き足す代わりに、名前を付けて登録する)
 
 ## 検証の記録
@@ -190,6 +190,6 @@
 | demo(JUnit) | 72 |
 | cli(JUnit) | 67 |
 | webconsole サーバ(JUnit) | 40 |
-| webconsole 画面(Vitest) | 360 |
+| webconsole 画面(Vitest) | 376 |
 | integration(JUnit) | 99 |
-| e2e(Playwright、共有キーなし・あり) | 100 |
+| e2e(Playwright、共有キーなし・あり) | 102 |

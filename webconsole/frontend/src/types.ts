@@ -55,6 +55,8 @@ export interface RecordingState {
 export interface StubInfo {
   className: string
   method: string
+  /** 同じメソッドのスタブを区別する名前。なければ省かれる。 */
+  name?: string
   script: string
   /** 登録してから動いた回数。 */
   runs: number

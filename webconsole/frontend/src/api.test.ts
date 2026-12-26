@@ -37,13 +37,13 @@ describe('api の失敗の区別', () => {
 
   it('JSON でない応答は not-json', async () => {
     respond(200, '<html>login</html>', 'text/html')
-    const r = await fetchStub('a.B', 'm()')
+    const r = await fetchStub('a.B', 'm()', '')
     expect(r).toMatchObject({ ok: false, failure: { type: 'not-json', status: 200, snippet: '<html>login</html>' } })
   })
 
   it('通信エラーは network', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
-    const r = await fetchStub('a.B', 'm()')
+    const r = await fetchStub('a.B', 'm()', '')
     expect(r).toMatchObject({ ok: false, failure: { type: 'network', message: 'Failed to fetch' } })
   })
 
