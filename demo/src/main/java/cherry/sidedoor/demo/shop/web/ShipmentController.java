@@ -16,6 +16,8 @@
 
 package cherry.sidedoor.demo.shop.web;
 
+import jakarta.validation.Valid;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -39,7 +41,7 @@ public class ShipmentController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public Order ship(@RequestBody ShipRequest request) {
+    public Order ship(@Valid @RequestBody ShipRequest request) {
         return shipmentService.ship(request.orderNo());
     }
 }

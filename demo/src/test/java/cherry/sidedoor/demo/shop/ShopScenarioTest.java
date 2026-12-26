@@ -22,6 +22,7 @@ import static org.awaitility.Awaitility.await;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -496,7 +497,7 @@ class ShopScenarioTest {
 
     @Test
     void rollbackのスタブでは初めての注文も送り直しも成功し在庫も注文も変わらない() throws IOException {
-        assertThat(load("rollback")).isEqualTo(2);
+        assertThat(load("rollback")).isEqualTo(3);
         for (int i = 0; i < 3; i++) {
             Result placed = place();
             assertThat(placed.status()).isEqualTo(201);
@@ -504,6 +505,120 @@ class ShopScenarioTest {
         }
         assertThat(stock()).isEqualTo(1);
         assertThat(get("/api/orders/{no}", orderNo).status()).isEqualTo(404);
+        assertThat(get("/api/shop").body().get("orders")).isEmpty();
+    }
+
+    @Test
+    void rollbackのスタブを外すと同じ注文番号の注文が本当に登録される() throws IOException {
+        assertThat(load("rollback")).isEqualTo(3);
+        assertThat(place().status()).isEqualTo(201);
+        assertThat(place().status()).isEqualTo(201);
+        client.delete().uri("/sidedoor/v1/stubs").retrieve().toBodilessEntity();
+        // 決済が動いていれば、同じ注文番号は決済済みで 409 になる。
+        Result placed = place();
+        assertThat(placed.status()).isEqualTo(201);
+        assertRegistered(orderNo, productCode, 100);
+        assertThat(stock()).isZero();
+    }
+
+    @Test
+    void rollbackのスタブの間は決済とメールの元の処理が動かない() throws IOException {
+        assertThat(load("rollback")).isEqualTo(3);
+        record(true);
+        assertThat(place().status()).isEqualTo(201);
+        JsonNode record = records(1).get(0);
+        JsonNode calls = get("/sidedoor/v1/record?id={id}", record.get("id").asLong()).body().get("calls");
+        for (String name : List.of("PaymentGateway.charge", "MailClient.send")) {
+            assertThat(calls).filteredOn(call -> name(call).equals(name)).singleElement().satisfies(call -> {
+                assertThat(call.get("stubbed").booleanValue()).isTrue();
+                assertThat(call.get("replaced").booleanValue()).isTrue();
+            });
+        }
+    }
+
+    private Result placeWith(Map<String, Object> body) {
+        return exchange(client.post().uri("/api/orders").contentType(MediaType.APPLICATION_JSON).body(body));
+    }
+
+    private Map<String, Object> order(Object no, Object customer, Object code, Object quantity) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        if (no != null) {
+            body.put("orderNo", no);
+        }
+        if (customer != null) {
+            body.put("customerId", customer);
+        }
+        if (code != null) {
+            body.put("productCode", code);
+        }
+        if (quantity != null) {
+            body.put("quantity", quantity);
+        }
+        return body;
+    }
+
+    private void assertRejected(Result result, String... reasons) {
+        assertThat(result.status()).isEqualTo(400);
+        assertThat(result.body().get("detail").stringValue()).isEqualTo(String.join("。", reasons));
+        assertThat(stock()).isEqualTo(1);
+        assertThat(get("/api/shop").body().get("orders")).isEmpty();
+    }
+
+    @Test
+    void 数量が1未満の注文は400になる() {
+        assertRejected(placeWith(order(orderNo, "C001", productCode, 0)), "数量は1以上にしてください");
+        assertRejected(placeWith(order(orderNo, "C001", productCode, -1)), "数量は1以上にしてください");
+        assertRejected(placeWith(order(orderNo, "C001", productCode, null)), "数量は1以上にしてください");
+    }
+
+    @Test
+    void 注文番号がない空白または41文字の注文は400になる() {
+        assertRejected(placeWith(order(null, "C001", productCode, 1)), "注文番号を指定してください");
+        assertRejected(placeWith(order("", "C001", productCode, 1)), "注文番号を指定してください");
+        assertRejected(placeWith(order("   ", "C001", productCode, 1)), "注文番号を指定してください");
+        assertRejected(placeWith(order("A".repeat(41), "C001", productCode, 1)), "注文番号は40文字以内にしてください");
+    }
+
+    @Test
+    void 顧客または商品がない注文は400になる() {
+        assertRejected(placeWith(order(orderNo, null, productCode, 1)), "顧客を指定してください");
+        assertRejected(placeWith(order(orderNo, " ", productCode, 1)), "顧客を指定してください");
+        assertRejected(placeWith(order(orderNo, "C001", null, 1)), "商品を指定してください");
+        assertRejected(placeWith(order(orderNo, "C001", "", 1)), "商品を指定してください");
+    }
+
+    @Test
+    void 複数の誤りの理由は項目の宣言の順に並ぶ() {
+        String expected = "注文番号を指定してください。顧客を指定してください。商品を指定してください。数量は1以上にしてください";
+        for (int i = 0; i < 3; i++) {
+            assertRejected(placeWith(order(null, null, null, 0)), expected);
+        }
+        assertRejected(placeWith(order(" ".repeat(41), "C001", productCode, -5)), "注文番号は40文字以内にしてください",
+                "注文番号を指定してください", "数量は1以上にしてください");
+    }
+
+    @Test
+    void 出荷の注文番号がないか不正なら400になる() {
+        for (Object no : new Object[] { null, "", "  " }) {
+            Map<String, Object> body = new LinkedHashMap<>();
+            if (no != null) {
+                body.put("orderNo", no);
+            }
+            Result result = exchange(client.post().uri("/api/shipments").contentType(MediaType.APPLICATION_JSON)
+                    .body(body));
+            assertThat(result.status()).isEqualTo(400);
+            assertThat(result.body().get("detail").stringValue()).isEqualTo("注文番号を指定してください");
+        }
+        assertThat(ship("A".repeat(41)).body().get("detail").stringValue()).isEqualTo("注文番号は40文字以内にしてください");
+        assertThat(ship("A".repeat(41)).status()).isEqualTo(400);
+        assertThat(get("/api/shop").body().get("orders")).isEmpty();
+    }
+
+    @Test
+    void 注文番号は40文字ちょうどなら通る() {
+        String no = "N".repeat(40);
+        assertThat(place(no, "C001", productCode).status()).isEqualTo(201);
+        assertThat(ship(no).status()).isEqualTo(201);
     }
 
     @Test

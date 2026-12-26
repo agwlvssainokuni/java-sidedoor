@@ -16,6 +16,8 @@
 
 package cherry.sidedoor.demo.shop.web;
 
+import jakarta.validation.Valid;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -41,7 +43,7 @@ public class OrderController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public Order place(@RequestBody PlaceOrderRequest request) {
+    public Order place(@Valid @RequestBody PlaceOrderRequest request) {
         return orderService.place(request.orderNo(), request.customerId(), request.productCode(), request.quantity());
     }
 

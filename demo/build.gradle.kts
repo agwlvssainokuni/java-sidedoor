@@ -22,6 +22,7 @@ dependencies {
     implementation(platform(libs.spring.boot.bom))
     implementation(project(":core"))
     implementation("org.springframework.boot:spring-boot-starter-web")
+    implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.boot:spring-boot-starter-aspectj")
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     runtimeOnly("com.h2database:h2")
@@ -50,6 +51,8 @@ tasks.bootJar {
 }
 
 tasks.test {
+    // テストが読む例。ここに挙げないと、例だけを直したときにテストが省かれる。
+    inputs.files("invoke-samples", "stub-samples", "shop-stubs").withPathSensitivity(PathSensitivity.RELATIVE)
     // Mockito のエージェントの読込みに伴う、クラスデータ共有の警告を抑止する。
     jvmArgs("-Xshare:off")
 }

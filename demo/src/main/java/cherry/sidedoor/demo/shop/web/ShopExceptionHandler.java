@@ -16,9 +16,16 @@
 
 package cherry.sidedoor.demo.shop.web;
 
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.stream.Collectors;
+
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -47,5 +54,18 @@ public class ShopExceptionHandler {
     @ExceptionHandler(DuplicateKeyException.class)
     public ProblemDetail duplicateKey(DuplicateKeyException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "注文番号が重複しています");
+    }
+
+    /** 要求の確認の失敗を、理由を並べて返す。並びは、項目の宣言の順、同じ項目の中では理由の順で、いつも同じにする。 */
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ProblemDetail invalid(MethodArgumentNotValidException e) {
+        List<String> fields = Arrays.stream(e.getParameter().getParameterType().getRecordComponents())
+                .map(component -> component.getName()).toList();
+        String detail = e.getBindingResult().getFieldErrors().stream()
+                .sorted(Comparator.comparingInt((FieldError error) -> fields.indexOf(error.getField()))
+                        .thenComparing(error -> String.valueOf(error.getDefaultMessage())))
+                .map(error -> String.valueOf(error.getDefaultMessage())).distinct()
+                .collect(Collectors.joining("。"));
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, detail);
     }
 }

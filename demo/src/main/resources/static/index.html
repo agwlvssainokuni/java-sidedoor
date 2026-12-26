@@ -13,10 +13,16 @@
     <span class="muted">sidedoor demo の注文のシナリオ</span>
   </header>
 
-  <p class="card guide">
-    スタブを当てる場所を試すには、<a id="console-link" href="http://localhost:9090/" target="_blank" rel="noopener">Web コンソール</a>を別のウィンドウで開き、画面を並べて使うと試しやすくなります。
-    同じ注文をそのまま送り直すと、失敗の原因が1つずつ現れます。
-  </p>
+  <details class="card guide" open>
+    <summary>試し方</summary>
+    <ol>
+      <li><a id="console-link" href="http://localhost:9090/" target="_blank" rel="noopener">Web コンソール</a>を別のウィンドウで開き、「記録」のタブで「記録を始める」を押す。</li>
+      <li>この画面で「注文する」を2回押す。2回目は失敗する。</li>
+      <li>Web コンソールで「比べる」を押し、「基準と同じ結果のスタブを用意」から登録する。</li>
+      <li>もう一度「注文する」を押す。別の原因で失敗したら 3 に戻る。万年筆の注文では、3つ解消すると成功する。</li>
+    </ol>
+    <p class="hint">出荷も、同じように試せます。</p>
+  </details>
 
   <div class="layout">
     <div class="main">
@@ -26,7 +32,7 @@
           <div class="field wide">
             <label for="order-no">注文番号</label>
             <div class="row">
-              <input id="order-no" name="orderNo" type="text" autocomplete="off" spellcheck="false" required>
+              <input id="order-no" name="orderNo" type="text" autocomplete="off" spellcheck="false" maxlength="40" required>
               <button type="button" id="new-order-no">新しい注文番号</button>
             </div>
           </div>
@@ -53,7 +59,7 @@
         <form id="ship-form" class="form" novalidate>
           <div class="field wide">
             <label for="ship-order-no">注文番号</label>
-            <input id="ship-order-no" name="orderNo" type="text" autocomplete="off" spellcheck="false" required>
+            <input id="ship-order-no" name="orderNo" type="text" autocomplete="off" spellcheck="false" maxlength="40" required>
           </div>
           <div class="actions wide">
             <button type="submit" class="primary">出荷する</button>
