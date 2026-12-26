@@ -36,6 +36,12 @@ import org.aspectj.lang.annotation.Aspect;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.slf4j.LoggerFactory;
+import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.aop.framework.ProxyFactory;
@@ -336,7 +342,8 @@ public class StubInterceptionTest {
         assertThat(add.runs()).isEqualTo(2);
         assertThat(add.replaced()).isEqualTo(1);
         assertThatExceptionOfType(StubExecutionException.class).isThrownBy(() -> calculator.add(-1, 2));
-        assertThat(add.replaced()).as("失敗したときは差し替えたと数える").isEqualTo(2);
+        assertThat(add.replaced()).as("失敗したときは差し替えたと数えない").isEqualTo(1);
+        assertThat(add.failed()).isEqualTo(1);
         Stub nothing = register(Service.class, "nothing", "proceed()");
         calculator.nothing();
         assertThat(nothing.replaced()).as("戻り値のないメソッドで元の処理を行った").isZero();
@@ -365,6 +372,45 @@ public class StubInterceptionTest {
         assertThat(calculator.decimal(BigDecimal.ONE)).isNull();
         register(Service.class, "nothing", "'捨てられる値'");
         calculator.nothing();
+    }
+
+    /** 条件に合わないときの proceed() の書き忘れに、気付けるようにする。 */
+    @ParameterizedTest
+    @ValueSource(strings = { "if (arg0 === null) 1", "const r = 1", "undefined", "({}).missing", "// コメントだけ" })
+    void 値を返さなければ失敗にする(String script) {
+        Stub stub = register(Service.class, "decimal", script);
+        assertThatExceptionOfType(StubExecutionException.class).isThrownBy(() -> calculator.decimal(BigDecimal.ONE))
+                .withMessageContaining("Service#decimal(java.math.BigDecimal): スクリプトが値を返していません")
+                .withMessageContaining("proceed()");
+        assertThat(stub.failed()).isEqualTo(1);
+        assertThat(stub.failure()).startsWith("スクリプトが値を返していません");
+    }
+
+    /** 対象アプリが例外を捕まえると、理由がどこにも出ないため。 */
+    @Test
+    void 失敗した理由をログと一覧に残しわざと投げた例外は残さない() {
+        ListAppender<ILoggingEvent> events = new ListAppender<>();
+        events.start();
+        Logger logger = (Logger) LoggerFactory.getLogger(StubInterception.class);
+        logger.addAppender(events);
+        try {
+            Stub stub = register(Service.class, "add", "arg0 === 0 ? 'x' : arg0 === 1 ? missing"
+                    + " : (() => { throw new (Java.type('java.lang.IllegalStateException'))('わざと') })()");
+            assertThatCode(() -> calculator.add(2, 0)).hasMessage("わざと");
+            assertThat(events.list).isEmpty();
+            assertThat(stub.failure()).isNull();
+            assertThatCode(() -> calculator.add(0, 0)).isInstanceOf(StubExecutionException.class);
+            assertThat(stub.failure()).startsWith("値を戻り値の型に変換できません: ");
+            assertThatCode(() -> calculator.add(1, 0)).isInstanceOf(StubExecutionException.class);
+            assertThat(stub.failure()).startsWith("スクリプトを実行できません: ").contains("missing is not defined");
+            assertThat(List.of(stub.runs(), stub.replaced(), stub.failed())).containsExactly(3L, 1L, 2L);
+            assertThat(events.list).hasSize(2).allSatisfy(event -> {
+                assertThat(event.getLevel()).isEqualTo(Level.WARN);
+                assertThat(event.getFormattedMessage()).contains("Service#add(long,long): ");
+            });
+        } finally {
+            logger.detachAppender(events);
+        }
     }
 
     @Test

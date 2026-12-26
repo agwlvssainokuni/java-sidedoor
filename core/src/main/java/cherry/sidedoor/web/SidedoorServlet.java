@@ -131,14 +131,17 @@ public class SidedoorServlet extends HttpServlet {
             Map.entry("/v1/record-script", Map.of("GET", this::writeScript)),
             Map.entry("/v1/comparison", Map.of("GET", this::compareRecords)));
 
-    /** @param name なければ null */
+    /**
+     * @param name なければ null
+     * @param failure 最後に失敗した理由。失敗していなければ null
+     */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record StubView(String className, String method, @Nullable String name, String script, long runs, long replaced) {
+    record StubView(String className, String method, @Nullable String name, String script, long runs, long replaced,
+            long failed, @Nullable String failure, long skipped) {
 
         static StubView of(Stub stub) {
             return new StubView(stub.className(), stub.notation(), stub.name().isEmpty() ? null : stub.name(),
-                    stub.script(), stub.runs(),
-                    stub.replaced());
+                    stub.script(), stub.runs(), stub.replaced(), stub.failed(), stub.failure(), stub.skipped());
         }
     }
 

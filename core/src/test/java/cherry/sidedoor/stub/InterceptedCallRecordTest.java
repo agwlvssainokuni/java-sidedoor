@@ -443,10 +443,10 @@ public class InterceptedCallRecordTest {
         CallRecord call = record(() -> service.register("bob")).getFirst();
         assertThat(call.stubbed()).isTrue();
         assertThat(call.replaced()).isEqualTo(replaced);
-        assertThat(stub.replaced()).as("記録しているとき").isEqualTo(replaced ? 1 : 0);
+        assertThat(stub.replaced() + stub.failed()).as("記録しているとき").isEqualTo(replaced ? 1 : 0);
         ignoreFailure(() -> service.register("bob"));
         assertThat(stub.runs()).isEqualTo(2);
-        assertThat(stub.replaced()).as("記録していないとき").isEqualTo(replaced ? 2 : 0);
+        assertThat(stub.replaced() + stub.failed()).as("記録していないとき").isEqualTo(replaced ? 2 : 0);
     }
 
     static Stream<Arguments> 値を返さないスクリプト() {
@@ -469,10 +469,10 @@ public class InterceptedCallRecordTest {
             assertThat(call.stubbed()).isTrue();
             assertThat(call.replaced()).isEqualTo(replaced);
         });
-        assertThat(stub.replaced()).as("記録しているとき").isEqualTo(replaced ? 1 : 0);
+        assertThat(stub.replaced() + stub.failed()).as("記録しているとき").isEqualTo(replaced ? 1 : 0);
         ignoreFailure(() -> service.nothing(1));
         assertThat(stub.runs()).isEqualTo(2);
-        assertThat(stub.replaced()).as("記録していないとき").isEqualTo(replaced ? 2 : 0);
+        assertThat(stub.replaced() + stub.failed()).as("記録していないとき").isEqualTo(replaced ? 2 : 0);
     }
 
     static Stream<Arguments> 例外を受け取るスクリプト() {
@@ -519,7 +519,7 @@ public class InterceptedCallRecordTest {
                     // 回数で確かめる。
                 }
                 expected += replaced ? 2 : 0;
-                assertThat(stub.replaced()).as("%s %s", method, e).isEqualTo(expected);
+                assertThat(stub.replaced() + stub.failed()).as("%s %s", method, e).isEqualTo(expected);
             }
         }
     }

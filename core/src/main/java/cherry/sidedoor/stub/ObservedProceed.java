@@ -79,7 +79,7 @@ final class ObservedProceed implements OriginalCall {
         }
     }
 
-    /** スタブが結果を差し替えたか。スクリプトの失敗は、差し替えたとみなす。 */
+    /** スタブが結果を差し替えたか。スクリプトが失敗したときは調べない。 */
     boolean replaced() {
         return replaced;
     }
