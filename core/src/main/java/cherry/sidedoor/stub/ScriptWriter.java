@@ -59,8 +59,9 @@ import cherry.sidedoor.record.ValueSnapshot.Scalar;
  *
  * @param explicit 標準の型の値を、変換に任せず、Java の型で書くか
  * @param excluded 書かない項目
+ * @param direct {@code make} で、項目へ直に値を入れて作るクラス
  */
-record ScriptWriter(boolean explicit, Set<Property> excluded) {
+record ScriptWriter(boolean explicit, Set<Property> excluded, Set<Class<?>> direct) {
 
     /** 1行に書く長さの目安。 */
     static final int MAX_WIDTH = 80;
@@ -95,7 +96,7 @@ record ScriptWriter(boolean explicit, Set<Property> excluded) {
     }
 
     boolean excludes(Class<?> type, String name) {
-        return excluded.stream()
+        return !direct.contains(type) && excluded.stream()
                 .anyMatch(property -> property.name().equals(name) && property.type().isAssignableFrom(type));
     }
 
@@ -112,9 +113,13 @@ record ScriptWriter(boolean explicit, Set<Property> excluded) {
             case Items(var _, var items) ->
                 group("[", items.stream().map(item -> write(item, indent + INDENT)), "]", indent);
             case Entries(var entries) -> write(entries, indent);
-            case Fields(var type, var values) -> group("{", values.entrySet().stream()
-                    .filter(field -> !(field.getValue() instanceof Omitted) && !excludes(type, field.getKey()))
-                    .map(field -> name(field.getKey()) + ": " + write(field.getValue(), indent + INDENT)), "}", indent);
+            case Fields(var type, var values) -> {
+                String object = group("{", values.entrySet().stream()
+                        .filter(field -> !(field.getValue() instanceof Omitted) && !excludes(type, field.getKey()))
+                        .map(field -> name(field.getKey()) + ": " + write(field.getValue(), indent + INDENT)), "}",
+                        indent);
+                yield direct.contains(type) ? "make(" + quote(type.getName()) + ", " + object + ")" : object;
+            }
             case Omitted(var reason) -> throw new IllegalArgumentException(reason);
         };
     }

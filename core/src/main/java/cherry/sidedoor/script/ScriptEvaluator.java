@@ -44,12 +44,23 @@ public class ScriptEvaluator {
 
     private final @Nullable ClassLoader classLoader;
 
+    private final ObjectMaker objectMaker;
+
     private @Nullable Engine engine;
 
-    /** @param classLoader スクリプトから使うクラスを探すクラスローダー */
     public ScriptEvaluator(ApplicationContext applicationContext, @Nullable ClassLoader classLoader) {
+        this(applicationContext, classLoader, new ValueConverter(classLoader));
+    }
+
+    /**
+     * @param classLoader スクリプトから使うクラスを探すクラスローダー
+     * @param valueConverter スクリプトの {@code make} で、項目の値を変換するためのもの
+     */
+    public ScriptEvaluator(ApplicationContext applicationContext, @Nullable ClassLoader classLoader,
+            ValueConverter valueConverter) {
         this.applicationContext = applicationContext;
         this.classLoader = classLoader;
+        this.objectMaker = new ObjectMaker(classLoader, valueConverter);
     }
 
     /**
@@ -111,6 +122,7 @@ public class ScriptEvaluator {
     private Value evaluate(Context context, String script, @Nullable Object[] args) {
         Value bindings = context.getBindings(LANGUAGE);
         bindings.putMember("appctx", applicationContext);
+        bindings.putMember("make", new MakeFunction(objectMaker));
         bindings.putMember("args", args);
         for (int i = 0; i < args.length; i++) {
             bindings.putMember("arg" + i, args[i]);
@@ -148,7 +160,7 @@ public class ScriptEvaluator {
     }
 
     private static ScriptException translate(PolyglotException e) {
-        if (e.isHostException() && !(e.asHostException() instanceof ProceedFunction.MisuseException)) {
+        if (e.isHostException() && !(e.asHostException() instanceof MisuseException)) {
             Throwable hostException = e.asHostException();
             return ScriptException.ofHostException(hostException + location(e), hostException);
         }

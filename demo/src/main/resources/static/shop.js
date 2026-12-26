@@ -8,9 +8,10 @@ const $ = (id) => document.getElementById(id);
 const orderForm = $('order-form');
 const shipForm = $('ship-form');
 const cancelForm = $('cancel-form');
+const reviewForm = $('review-form');
 
 /** 最後に取得した在庫と注文。 */
-let snapshot = { customers: [], staff: [], stocks: [], orders: [] };
+let snapshot = { customers: [], staff: [], stocks: [], orders: [], reviews: [] };
 /**
  * この画面から送った注文番号。注文が取り消されても、初期の状態に戻しても、新しい注文番号に使い回さない。
  * その番号に当てたスタブが残っていると、初めての注文のつもりでも効いてしまうため。
@@ -107,6 +108,8 @@ function fillSelect(select, items, value, label) {
 function render() {
   fillSelect($('staff'), snapshot.staff, (s) => s.id, (s) => s.id + ' ' + s.name);
   fillSelect($('customer'), snapshot.customers, (c) => c.id, (c) => c.id + ' ' + c.name);
+  fillSelect($('review-customer'), snapshot.customers, (c) => c.id, (c) => c.id + ' ' + c.name);
+  fillSelect($('review-product'), snapshot.stocks, (s) => s.productCode, (s) => s.productCode + ' ' + s.name);
   fillSelect($('product'), snapshot.stocks, (s) => s.productCode,
     (s) => s.productCode + ' ' + s.name + '(' + money(s.unitPrice) + '、在庫 ' + s.quantity + ')');
 
@@ -252,6 +255,28 @@ cancelForm.addEventListener('submit', async (event) => {
   });
 });
 
+reviewForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const customerId = $('review-customer').value;
+  const productCode = $('review-product').value;
+  const rating = Number($('review-rating').value);
+  const title = '評価 ' + customerId + ' ' + productCode;
+  await once(reviewForm, async () => {
+    const outcome = await call('POST', '/api/reviews', { customerId, productCode, rating });
+    let item = null;
+    if (outcome.ok && outcome.data) {
+      item = addResult(title, outcome, [['評価', String(outcome.data.rating)]]);
+    } else {
+      addResult(title, outcome, failureRows(outcome));
+    }
+    if (await reload() && item && !snapshot.reviews.some((r) => r.customerId === customerId
+        && r.productCode === productCode)) {
+      item.append(el('p', '成功と返りましたが、評価の一覧にありません。スタブが結果を差し替えたか、更新を取り消した可能性があります。',
+        'result-note'));
+    }
+  });
+});
+
 $('new-order-no').addEventListener('click', () => {
   $('order-no').value = newOrderNo();
   $('order-no').setAttribute('aria-invalid', 'false');
@@ -292,7 +317,7 @@ $('reset-yes').addEventListener('click', async () => {
     $('order-no').value = newOrderNo();
     $('ship-order-no').value = '';
     $('cancel-order-no').value = '';
-    addResult('初期の状態に戻す', outcome, [['内容', '在庫・注文・決済と集荷の記録を戻しました']]);
+    addResult('初期の状態に戻す', outcome, [['内容', '在庫・注文・評価・決済と集荷の記録を戻しました']]);
   } else {
     addResult('初期の状態に戻す', outcome, failureRows(outcome));
   }

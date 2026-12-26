@@ -26,16 +26,6 @@ import org.jspecify.annotations.Nullable;
 /** スタブのスクリプトから呼ぶ {@code proceed}。元の処理を行い、返した値を覚えておく。 */
 final class ProceedFunction implements ProxyExecutable {
 
-    /** 呼び方の誤り。元の処理が投げた例外と区別し、スクリプトのエラーにする。 */
-    static final class MisuseException extends RuntimeException {
-
-        private static final long serialVersionUID = 1L;
-
-        MisuseException(String message) {
-            super(message);
-        }
-    }
-
     private final OriginalCall original;
 
     private final List<@Nullable Object> results = new ArrayList<>();

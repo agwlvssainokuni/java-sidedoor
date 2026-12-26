@@ -62,6 +62,10 @@ cli は Spring を使わないため、環境変数だけを読む。cli では�
 - GraalVM JavaScript を Polyglot API で評価する。評価ごとに新しいコンテキストを使い、状態を持ち越さない。`Engine` は共有する。
 - すべてのアクセスを許可し、`Java.type(...)` は対象アプリのクラスローダーで解決する。
 - 変数: `appctx`(`ApplicationContext`)、`args`(引数の配列。呼出しでは空)、`arg0`、`arg1`、…。スタブでは、元の処理を呼ぶ関数 `proceed` も使える(§3.5)。
+- `make("a.b.Outcome$Done", {value: 1})` は、クラスを指定してオブジェクトを作る関数である。普通は、オブジェクトリテラルが宣言の型へ変換されるので(§3.3)、要らない。宣言の型がインタフェースのとき(sealed の結果型など)や、コンストラクタと setter からは作れないクラスのときに使う。
+  - 項目(フィールド)へ直に値を入れるので、項目の名前で書く。親のクラスの項目も書ける。値は、項目の型へ §3.3 の規則で変換する。書かない項目は、クラスの作りどおりの初めの値になる。
+  - 引数のないコンストラクタがあれば使い、なければ、コンストラクタを動かさずに作る。レコードは標準のコンストラクタで作る。
+  - インタフェース、抽象クラス、列挙型は作れない。クラスや項目の名前の誤りは、スクリプトのエラーになる。
 - スクリプトの最後の式の値が結果になる。評価結果は次の規則で Java の値にする(入れ子にも適用する)。
 
 | JavaScript の値 | Java の値 |
@@ -337,7 +341,7 @@ result
 
 要約は途中で切ってあるので、それとは別に、戻り値の写しを呼び出したその場で残す。写し方は要約と同じで、アプリやフレームワークのクラスのメソッドを呼ばず、項目を直に読む。`/record-script` は、写しから JavaScript を作り、評価して、スタブと同じ規則(§3.3)で戻り値の型へ変換し、もう一度写しを作って記録と比べる。違う点があれば `notes` に示す。
 
-- 値は `{id: 1, name: "bob", since: "2026-01-02"}` のように、手で書くのと同じ形にする。それで記録と違えば(宣言の型が `Object` のときなど)、標準の型の値を `Java.type("java.time.LocalDate").parse("2026-01-02")` のように Java の型で書いた形も試し、違いの少ないほうを使う。
+- 値は `{id: 1, name: "bob", since: "2026-01-02"}` のように、手で書くのと同じ形にする。それで記録と違えば(宣言の型が `Object` のときなど)、標準の型の値を `Java.type("java.time.LocalDate").parse("2026-01-02")` のように Java の型で書いた形も試す。それでも違えば、`make`(§3.2)で項目へ直に入れて作る形も試し、違いの最も少ないものを使う。`make` は、なければ同じにならないクラスだけに使う。
 - `byte[]` は、ハッシュ値や文書のように、まとまって1つの値を表すことが多いので、並びではなく Base64 の文字列で書く。条件では、中身を比べる。
 - 例外は、メッセージだけを渡すか、引数のないコンストラクタで作る。原因の例外(`getCause()`)や独自の項目(状態コードなど)は再現しないので、記録にあれば `notes` に示す。
 - 戻り値のないメソッドでは、元の処理を行わない。採番した ID を引数のオブジェクトに入れるような、引数への作用は再現しない。
@@ -372,7 +376,7 @@ recorded()
 - 引数は、標準の1つの値と、アプリのクラスのオブジェクトが直に持つ標準の1つの値だけを写す。上限は、1つの引数で約1,000個、1つのリクエストで約20,000個とし、戻り値を写せる数を減らさないよう、別に数える。
 - 写す値の数の上限は、1つの項目で約1,000個、1つの戻り値で約2,000個、1つのリクエストで約20,000個とする。すべての記録を合わせて約500,000個(数十MB)を超えたら、古い記録から写しだけを消す。
 - エンティティは、`EntityManager` の管理下にない、新しいオブジェクトになる。
-- 宣言の型がインタフェースや抽象クラスのとき(Spring Data の `Page` など)は、多くの場合、そのままでは使えない。スクリプトは返し、理由を `notes` に示す。
+- 写せない項目を必須とするクラスは作れない(コンストラクタが null を断るなど)。スクリプトは返し、理由と、写せなかった項目を `notes` に示す。
 - 記録と同じ結果にそろえるだけなので、原因がほかにあれば、要求は成功しない。更新そのものが失敗するときは、[更新を取り消すスタブ](#更新を取り消して同じリクエストを何度でも実行する)を使う。
 
 #### 限界
@@ -533,7 +537,8 @@ JSON 出力は、次の1つの文書だけを標準出力に出す。
 | `POST /api/orders/{orderNo}/cancellation` | `CancellationService.cancel` |
 | `POST /api/shipments`(`orderNo`) | `ShipmentService.ship` |
 | `GET /api/stocks/{productCode}` | `StockService.find` |
-| `GET /api/shop`(顧客、操作する人、在庫、注文の一覧)、`POST /api/shop/reset`(初期の状態に戻す) | 横取り点を通らない(記録に残さず、スタブの影響も受けない) |
+| `POST /api/reviews`(`customerId`、`productCode`、`rating`) | `ReviewService.post` |
+| `GET /api/shop`(顧客、操作する人、在庫、注文、評価の一覧)、`POST /api/shop/reset`(初期の状態に戻す) | 横取り点を通らない(記録に残さず、スタブの影響も受けない) |
 
 ```text
 OrderService.place(トランザクション)
@@ -558,6 +563,11 @@ CancellationService.cancel
 ├─ PaymentGateway.refund(外部サービスの代わり)
 ├─ CustomerService.require ── CustomerRepository.findById
 └─ NotificationService.notify ── MailClient.send
+
+ReviewService.post(トランザクション)
+├─ CustomerService.require ── CustomerRepository.findById
+├─ StockService.find ──────── StockRepository.findByProductCode
+└─ ReviewRepository.insert
 ```
 
 - 横取り点は、`shop` の `service`、`repository`、`external` の各パッケージとする。
@@ -573,10 +583,11 @@ CancellationService.cancel
 
 - 同じ出荷を2回送ると、`ShipmentService.ship` が `AlreadyShippedException` を投げる。原因は、末端の `OrderRepository.findByOrderNo` が返す注文の状態の違いで、候補にはこちらが挙がる(例外を投げたメソッドが候補になるとは限らない例)。解消すると、次は `CarrierClient.book` が `AlreadyBookedException` で失敗する。
 - 注文の取消しは、`@Transactional` を使わず、更新の部分だけを `TransactionTemplate` でトランザクションにする例。返金と通知は、確定した後に行う。同じ取消しを2回送ると、`AlreadyCancelledException` になる。候補は出荷と同じく `OrderRepository.findByOrderNo`、更新を取り消す場所は `CancellationService.cancel` になる。取消し済みの注文は出荷できない。
+- 商品の評価は、失敗を例外にせず、結果の型(sealed の `ReviewResult`)で返す例。同じ顧客が同じ商品を2回評価すると、`ReviewRepository.insert` が `AlreadyPosted` を返し、コントローラが 409 にする。候補は `ReviewRepository.insert` になり、記録から作るスクリプトは `make` で `Posted` を作る。
 - 注文と出荷の要求は、業務の処理に渡す前に確かめる。注文番号(1〜40文字)、顧客、商品は必須、数量は1以上とし、外れていれば 400 と理由を返す。
 - 業務上の失敗は、未検出を 404、それ以外を 409 とし、本文は `ProblemDetail` とする。注文番号の重複では、SQL を含む元のメッセージを応答に出さない。
 - 外部サービスの代わりは、受け付けた番号をメモリに持つ。トランザクションを取り消しても戻らない。番号は横取り点の外のクラスに持ち、初期の状態に戻すときに消す。
-- `http://localhost:8080/` に、注文、出荷、注文の取消しを送る画面を置く。Web コンソールと並べて使う。
+- `http://localhost:8080/` に、注文、出荷、注文の取消し、商品の評価を送る画面を置く。Web コンソールと並べて使う。
   - 記録を始めてから原因を解消するまでの手順を、画面の先頭に示す。初めは開いておき、畳める。
   - 注文は、送ったあとも入力を残し、同じ注文をそのまま送り直せる。新しい注文番号は、ボタンで作る。画面を開いている間に送った番号は、初期の状態に戻した後も使い回さない(前の番号に当てたスタブが残っていて、効いてしまうため)。
   - 送った要求と結果(ステータスと文言)を、新しい順に並べる。理由のない 500 番台では、アプリの中のエラーであることと、原因の確かめ方(Web コンソールの記録、アプリのログ)を示す。在庫と注文の一覧は、送るたびに取り直す。成功したのに、注文が一覧にないか、出荷済みや取消し済みになっていなければ、スタブで差し替えたか更新を取り消した可能性があることを、結果に添える。
@@ -585,7 +596,7 @@ CancellationService.cancel
 
 | ディレクトリ | 当てる場所 | 同じ注文を何度送っても |
 | :--- | :--- | :--- |
-| `leaf` | 末端(`StockRepository.decrease`、`PaymentGateway.charge`、`OrderRepository.insert`) | 成功する。サービスのコードはすべて通る。まず元の処理を動かし、在庫不足・二重決済・重複のときだけ成功とみなすので、初めての注文は本当に登録される |
+| `leaf` | 末端(`StockRepository.decrease`、`PaymentGateway.charge`、`OrderRepository.insert`、`ReviewRepository.insert`) | 成功する(評価も)。サービスのコードはすべて通る。まず元の処理を動かし、在庫不足・二重決済・重複のときだけ成功とみなすので、初めての注文は本当に登録される |
 | `service` | 途中のサービス(`StockService.reserve`、`PaymentService.pay`)と `OrderRepository.insert` | 成功する。差し替えたサービスの中は通らず、在庫は減らず、決済もしない。商品は本物を調べ、注文は、重複のときだけ成功とみなす |
 | `rollback` | `OrderService.place` と `CancellationService.cancel`(元の処理を動かし、更新だけを取り消す)、`PaymentGateway.charge`・`refund`、`MailClient.send` | 初めての注文と、受付済みの注文の取消しなら成功する。データベースは変わらない。決済とメールはデータベースの外にあって取り消せないので、元の処理を動かさずに差し替える。スタブを外せば、同じ注文番号で本当に注文できる |
 

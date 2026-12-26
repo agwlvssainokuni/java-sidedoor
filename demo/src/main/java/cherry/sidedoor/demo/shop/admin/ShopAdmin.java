@@ -31,6 +31,7 @@ import cherry.sidedoor.demo.shop.memory.BookedOrders;
 import cherry.sidedoor.demo.shop.repository.Customer;
 import cherry.sidedoor.demo.shop.repository.Order;
 import cherry.sidedoor.demo.shop.repository.OrderStatus;
+import cherry.sidedoor.demo.shop.repository.Review;
 import cherry.sidedoor.demo.shop.repository.Staff;
 import cherry.sidedoor.demo.shop.repository.Stock;
 
@@ -77,12 +78,18 @@ public class ShopAdmin {
                                 rs.getString("product_code"), rs.getInt("quantity"), rs.getBigDecimal("amount"),
                                 OrderStatus.valueOf(rs.getString("status")), rs.getString("payment_no"),
                                 rs.getString("tracking_no"), rs.getObject("ordered_at", LocalDateTime.class)))
+                        .list(),
+                jdbc.sql("select customer_id, product_code, rating, posted_at from review"
+                        + " order by customer_id, product_code")
+                        .query((rs, n) -> new Review(rs.getString("customer_id"), rs.getString("product_code"),
+                                rs.getInt("rating"), rs.getObject("posted_at", LocalDateTime.class)))
                         .list());
     }
 
     /** 表を初期データ({@code data.sql})に戻し、決済と配送業者の番号を消す。 */
     @Transactional
     public synchronized void reset() {
+        jdbc.sql("delete from review").update();
         jdbc.sql("delete from orders").update();
         jdbc.sql("delete from stock").update();
         jdbc.sql("delete from customer").update();

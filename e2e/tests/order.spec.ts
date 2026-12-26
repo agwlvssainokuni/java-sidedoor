@@ -350,6 +350,35 @@ test.describe('注文のシナリオ', () => {
     expect((await (await stack.demoFetch('/api/orders/N-002')).json()).status).toBe('ACCEPTED')
   })
 
+  test('失敗を結果の型で返す処理でも、記録と同じ結果のスタブを用意できる', async ({ page }) => {
+    const review = (customerId: string) => post('/api/reviews', { customerId, productCode: 'P002', rating: 4 })
+    await stack.clearStubs()
+    expect((await stack.demoFetch('/sidedoor/v1/records', { method: 'DELETE' })).status).toBe(200)
+    expect((await stack.demoFetch('/sidedoor/v1/recording', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    })).status).toBe(200)
+    expect(await review('C001')).toBe(201)
+    expect(await review('C001')).toBe(409)
+
+    await page.goto(stack.consoleUrl)
+    await page.getByRole('tab', { name: '記録' }).click()
+    await page.getByRole('button', { name: '比べる' }).click()
+    const candidate = page.getByRole('region', { name: 'スタブの候補' })
+    await expect(candidate).toContainText('ReviewRepository#insert(Review)')
+    await candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
+    await expect(page.getByRole('textbox', { name: '戻り値のスクリプト' })).toContainText('return make("cherry.sidedoor.demo.shop.repository.ReviewResult$Posted"')
+    await expect(page.getByText('記録と同じ結果になることを確かめたスクリプトを入れました。')).toBeVisible()
+    await page.getByRole('button', { name: '登録' }).click()
+    await expect(page.getByText('登録しました。')).toBeVisible()
+    for (let i = 0; i < 2; i++) expect(await review('C001')).toBe(201)
+    // 別の顧客の評価は、本当に登録される。
+    expect(await review('C002')).toBe(201)
+    expect(await review('C002')).toBe(409)
+    await stack.clearStubs()
+  })
+
   test('スタブの値が基準と違うために失敗したら、候補にそのことを示す', async ({ page }) => {
     await stack.clearStubs()
     expect(await order('P-001', 'P002')).toBe(201)

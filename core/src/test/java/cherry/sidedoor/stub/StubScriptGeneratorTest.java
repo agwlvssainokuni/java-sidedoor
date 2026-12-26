@@ -224,6 +224,37 @@ public class StubScriptGeneratorTest {
         }
     }
 
+    /** 結果の種類を型で表す。 */
+    public sealed interface Outcome<T> {
+
+        record Done<T>(T value) implements Outcome<T> {
+        }
+
+        record NameTaken<T>() implements Outcome<T> {
+        }
+    }
+
+    /** 記録したときは作れたが、組み立てようとすると、受け取った値をメッセージに入れて断る。 */
+    public record Stern(String value) {
+
+        static boolean accepting;
+
+        public Stern {
+            if (!accepting) {
+                throw new IllegalArgumentException("断ります: " + value);
+            }
+        }
+
+        static Stern of(String value) {
+            accepting = true;
+            try {
+                return new Stern(value);
+            } finally {
+                accepting = false;
+            }
+        }
+    }
+
     /** 組み立てた側にも、写せない項目の初期値がある。 */
     public static class Cart {
 
@@ -237,6 +268,16 @@ public class StubScriptGeneratorTest {
     }
 
     public record Tags(Set<String> tags) {
+    }
+
+    public record Invoiced(Money money) {
+    }
+
+    public record Catalog(String name, Map<String, Integer> prices) {
+
+        public Catalog {
+            Objects.requireNonNull(prices, "prices は必須です");
+        }
     }
 
     public static class Fragile {
@@ -675,6 +716,12 @@ public class StubScriptGeneratorTest {
 
         Map<Long, Status> statuses() { return original(); }
 
+        Stern stern() { return original(); }
+
+        List<Catalog> catalogs() { return original(); }
+
+        Outcome<Customer> outcome() { return original(); }
+
         Money money() { return original(); }
 
         Customer customer() { return original(); }
@@ -846,7 +893,7 @@ public class StubScriptGeneratorTest {
                 .toList();
     }
 
-    private static Customer bob() {
+    static Customer bob() {
         return new Customer(1L, "bob", LocalDate.of(2026, 1, 2), Status.ACTIVE);
     }
 
@@ -977,8 +1024,7 @@ public class StubScriptGeneratorTest {
         Versioned versioned = new Versioned(1L, 7, "秘密の値");
         versioned.getOrders().add(Stream.of(1));
         StubScript script = generate("versioned", versioned);
-        assertThat(script.notes()).containsExactlyInAnyOrder("orders は含めていません(Head)",
-                "version は除きました(設定できない項目です)", "secret の型が違います(String → null)");
+        assertThat(script.notes()).containsExactly("orders は含めていません(Head)");
         assertThat(script.script().lines().filter(line -> line.startsWith("// 注意: "))
                 .map(line -> line.substring("// 注意: ".length()))).containsExactlyElementsOf(script.notes());
         assertThat(invoke("versioned")).isInstanceOfSatisfying(Versioned.class,
@@ -992,34 +1038,81 @@ public class StubScriptGeneratorTest {
     }
 
     @Test
-    void 写せない項目と集合の順の違いを注意に示す() {
+    void 写せない項目を注意に示す() {
         Cart cart = new Cart();
         cart.items = Collections.unmodifiableList(List.of("りんご"));
         assertThat(generate("cart", Optional.of(cart)).notes())
                 .containsExactly("items は含めていません(UnmodifiableRandomAccessList)");
-        assertThat(generate("tags", new Tags(new LinkedHashSet<>(List.of("b", "a")))).notes())
-                .containsExactly("tags の順が違います");
+        assertThat(generate("strings", new LinkedHashSet<>(List.of("b", "a"))).notes()).isEmpty();
         assertThat(generate("collection", new HashMap<>(Map.of(1, "a")).values()).notes()).isEmpty();
     }
 
     /** 何も注意せずに違う型の値を返すことのないようにする。 */
     @Test
     void 宣言の型からは分からない型は違うことを示す() {
-        assertThat(generate("customer", new Versioned(1L, 0, null)).notes())
-                .contains("戻り値 の型が違います(Versioned → Customer)");
-        assertThat(generate("object", bob()).notes()).containsExactly("戻り値 の型が違います(Customer → Map)");
         assertThat(generate("object", 1L).notes()).containsExactly("戻り値 の型が違います(Long → Integer)");
         assertThat(generate("object", Set.of(1)).notes()).containsExactly("戻り値 の型が違います(Set → List)");
     }
 
     @Test
     void 変換できなければスクリプトは返して理由を示す() {
-        StubScript script = generate("picky", new Picky("a\u2028b\nTrap", true));
+        StubScript script = generate("stern", Stern.of("a\u2028b\nTrap"));
         assertThat(body(script)).isEqualTo("({value: \"a\\u2028b\\nTrap\"})");
         assertThat(script.notes()).singleElement().asString().startsWith("このままでは戻り値にできません: ")
                 .contains("a b Trap");
-        assertThat(generate("fragile", new Fragile("long", true)).notes()).singleElement().asString()
-                .startsWith("このままでは戻り値にできません: ").contains("長い");
+    }
+
+    /** 必須の項目を写せないと作れない。理由は、変換のエラーのメッセージからは分からない。 */
+    @Test
+    void 変換できなければ写せなかった項目も示す() {
+        Catalog catalog = new Catalog("a", Collections.unmodifiableMap(new HashMap<>(Map.of("b", 1))));
+        assertThat(generate("catalogs", List.of(catalog)).notes()).hasSize(2)
+                .satisfies(notes -> assertThat(notes.getFirst()).startsWith("このままでは戻り値にできません: "))
+                .element(1).isEqualTo("[].prices は含めていません(UnmodifiableMap)");
+    }
+
+    static Stream<Arguments> 項目へ直に入れて作る値() {
+        String prefix = "make(\"" + StubScriptGeneratorTest.class.getName() + "$";
+        Versioned versioned = new Versioned(1L, 7, "秘密の値");
+        return Stream.of(
+                // 宣言の型からは、どのクラスか分からない。
+                Arguments.of("outcome", new Outcome.NameTaken<Customer>(), prefix + "Outcome$NameTaken\", {})"),
+                Arguments.of("customer", versioned, null), Arguments.of("object", new Money(BigDecimal.TEN,
+                        Currency.getInstance("JPY")), prefix + "Money\", {amount: \"10\", currency: \"JPY\"})"),
+                Arguments.of("object", new ArrayList<>(List.of(new Tags(Set.of("a")))), "[" + prefix + "Tags\", {tags: [\"a\"]})]"),
+                // コンストラクタや設定できる項目からは作れない。
+                Arguments.of("versioned", versioned, null),
+                Arguments.of("picky", new Picky("a", true), prefix + "Picky\", {value: \"a\"})"),
+                Arguments.of("fragile", new Fragile("long", true), prefix + "Fragile\", {name: \"long\"})"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("項目へ直に入れて作る値")
+    void ほかの方法で作れなければ項目へ直に入れて作る(String method, Object value, @Nullable String expected) {
+        StubScript script = generate(method, value);
+        assertThat(script.notes()).isEmpty();
+        if (expected != null) {
+            assertThat(body(script)).isEqualTo(expected);
+        }
+        assertThat(script.script()).contains("make(");
+        assertThat(invoke(method)).hasSameClassAs(value).usingRecursiveComparison().isEqualTo(value);
+    }
+
+    /** 中の型が宣言から分かるところは、簡潔なままにする。 */
+    @Test
+    void 項目へ直に入れて作るクラスは必要なものだけにする() {
+        Outcome<Customer> done = new Outcome.Done<>(bob());
+        StubScript script = generate("outcome", done);
+        assertThat(script.notes()).isEmpty();
+        // Done の項目の型は T なので、中の Customer も指定が要る。
+        assertThat(body(script).split("make\\(")).hasSize(3);
+        assertThat(invoke("outcome")).usingRecursiveComparison().isEqualTo(done);
+
+        Invoiced invoiced = new Invoiced(new Money(BigDecimal.TEN, Currency.getInstance("JPY")));
+        script = generate("object", invoiced);
+        assertThat(script.notes()).isEmpty();
+        assertThat(body(script)).endsWith("$Invoiced\", {money: {amount: \"10\", currency: \"JPY\"}})").containsOnlyOnce("make(");
+        assertThat(invoke("object")).isEqualTo(invoiced);
     }
 
     @Test
@@ -1088,8 +1181,10 @@ public class StubScriptGeneratorTest {
         assertThat(invoke("holder")).isEqualTo(new Holder(List.of(new BigDecimal("1.0"), attack)));
 
         // 注意のコメントには、変換のエラーのメッセージを通して値が入りうる。
-        assertThat(generate("picky", new Picky(attack, true)).notes()).hasSize(1);
-        assertThat(catchThrowable(() -> invoke("picky"))).isInstanceOf(StubExecutionException.class);
+        assertThat(generate("stern", Stern.of(attack)).notes()).hasSize(1);
+        assertThat(catchThrowable(() -> invoke("stern"))).isInstanceOf(StubExecutionException.class);
+        assertThat(generate("picky", new Picky(attack, true)).notes()).isEmpty();
+        assertThat(invoke("picky")).usingRecursiveComparison().isEqualTo(new Picky(attack, true));
 
         start("string").threw(new IllegalStateException(attack));
         generate(0);

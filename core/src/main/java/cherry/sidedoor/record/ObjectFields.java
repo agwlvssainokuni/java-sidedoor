@@ -30,7 +30,7 @@ import org.jspecify.annotations.Nullable;
  * @param fields 読める項目。親のクラスのものが先
  * @param interceptor Hibernate のバイトコード拡張で加えられた、遅延読込みのための項目。なければ null
  */
-record ObjectFields(List<Field> fields, @Nullable Field interceptor) {
+public record ObjectFields(List<Field> fields, @Nullable Field interceptor) {
 
     /** Hibernate のバイトコード拡張で加えられた項目の名前の、始めの部分。 */
     private static final String ADDED = "$$_hibernate_";
@@ -47,7 +47,7 @@ record ObjectFields(List<Field> fields, @Nullable Field interceptor) {
         }
     };
 
-    static ObjectFields of(Class<?> type) {
+    public static ObjectFields of(Class<?> type) {
         return CACHE.get(type);
     }
 
