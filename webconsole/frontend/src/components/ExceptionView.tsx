@@ -16,8 +16,13 @@
 
 import type { ExceptionInfo } from '../types'
 
-/** 例外の型・メッセージ・原因の連鎖。スタックトレースは開閉できる。 */
-export function ExceptionView({ exception }: { exception: ExceptionInfo }) {
+/**
+ * 例外の型・メッセージ・原因の連鎖。スタックトレースは開閉できる。
+ *
+ * shown は、すぐ上に出したエラーのメッセージ。先頭の例外のメッセージがその中にあれば、繰り返さない。
+ */
+export function ExceptionView({ exception, shown }: { exception: ExceptionInfo; shown?: string }) {
+  const repeated = exception.message !== undefined && shown?.includes(exception.message.trim())
   const chain: ExceptionInfo[] = []
   const seen = new Set<ExceptionInfo>()
   for (let e: ExceptionInfo | undefined = exception; e && !seen.has(e); e = e.cause) {
@@ -32,7 +37,7 @@ export function ExceptionView({ exception }: { exception: ExceptionInfo }) {
             {i > 0 && <span className="caused-by">原因: </span>}
             <span className="exception-type mono">{e.type}</span>
           </div>
-          {e.message !== undefined && <div className="exception-message mono">{e.message}</div>}
+          {e.message !== undefined && !(i === 0 && repeated) && <div className="exception-message mono">{e.message}</div>}
           {e.stackTrace && e.stackTrace.length > 0 && (
             <details>
               <summary>スタックトレース({e.stackTrace.length}行)</summary>

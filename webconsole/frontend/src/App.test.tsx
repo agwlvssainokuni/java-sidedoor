@@ -207,6 +207,36 @@ describe('App', () => {
     expect(within(region).getByText('SCRIPT_ERROR')).toBeInTheDocument()
   })
 
+  it('エラーのメッセージは改行を保って示し、同じ内容を例外のメッセージとして繰り返さない', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await selectTarget(user)
+    const run = async (message: string, exception: object) => {
+      invokeHandler = () => json(422, { code: 'X_ERROR', message, exception })
+      await user.click(screen.getByRole('button', { name: '実行' }))
+      const region = screen.getByRole('region', { name: '結果' })
+      await waitFor(() => expect(region.querySelector('.failure-message')?.textContent).toBe(message))
+      return region
+    }
+
+    // 構文の誤り。例外のほうは末尾に改行が付く。
+    const syntax = "SyntaxError: script.js:1:3 Expected comma but found eof\n[1\n  ^"
+    let region = await run(syntax, { type: 'org.x.PolyglotException', message: `${syntax}\n`, stackTrace: ['a.B.c(B.java:1)'] })
+    expect(region.querySelector('.failure-message')).toHaveClass('mono')
+    expect(region.querySelectorAll('.exception-message')).toHaveLength(0)
+    expect(within(region).getByText('org.x.PolyglotException')).toBeInTheDocument()
+    expect(within(region).getByText(/スタックトレース/)).toBeInTheDocument()
+
+    // 説明を添えたメッセージ。原因の例外は別の内容なので残す。
+    region = await run('4 番目の引数: 変換できません: Failed to convert', { type: 'a.Failed', message: 'Failed to convert', cause: { type: 'a.Format', message: 'Failed' } })
+    expect(region.querySelector('.failure-message')).not.toHaveClass('mono')
+    expect(Array.from(region.querySelectorAll('.exception-message')).map((e) => e.textContent)).toEqual(['Failed'])
+
+    // 別の内容なら、どちらも示す。
+    region = await run('呼び出せません', { type: 'a.Other', message: 'denied' })
+    expect(Array.from(region.querySelectorAll('.exception-message')).map((e) => e.textContent)).toEqual(['denied'])
+  })
+
   it('JSON でない応答と 401 を区別する', async () => {
     const user = userEvent.setup()
     render(<App />)

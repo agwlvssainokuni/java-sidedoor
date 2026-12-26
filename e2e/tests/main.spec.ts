@@ -231,6 +231,17 @@ for (const keyed of [false, true]) {
       await expect(result).toContainText('stub-boom')
     })
 
+    test('画面: 構文の誤りの場所を、改行を保って1回だけ示す', async ({ page }) => {
+      await page.goto(stack.consoleUrl)
+      await selectTarget(page, SAMPLE, 'toBeInvoked1(long,long)')
+      await setScript(page, '引数のスクリプト', '[5, 6')
+      await page.getByRole('button', { name: '実行' }).click()
+      const result = page.getByRole('region', { name: '結果' })
+      await expect(result).toContainText('SCRIPT_ERROR')
+      await expect(result.getByText('SyntaxError')).toHaveCount(1)
+      expect(await result.locator('.failure-message').innerText()).toMatch(/^SyntaxError: .*\n\[5, 6\n +\^$/)
+    })
+
     test('画面: 履歴が再読込み後も残り、選ぶと反映される', async ({ page }) => {
       await page.goto(stack.consoleUrl)
       await selectTarget(page, SAMPLE, 'toBeInvoked1(long,long)')
