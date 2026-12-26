@@ -167,10 +167,13 @@ final class RecordViews {
     /**
      * @param places 戻り値の中の、違う場所。なければ null
      * @param morePlaces {@code places} に収まらなかった数。なければ null
+     * @param baseOnly {@code CALL} で、続けて行った、基準だけの呼出しの数。なければ null
+     * @param targetOnly 同じく、比べる記録だけの呼出しの数。なければ null
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record DifferenceView(RecordComparison.Kind kind, @Nullable CallView base, @Nullable CallView target,
-            @Nullable List<PlaceView> places, @Nullable Integer morePlaces) {
+            @Nullable List<PlaceView> places, @Nullable Integer morePlaces, @Nullable Integer baseOnly,
+            @Nullable Integer targetOnly) {
 
         private static final int MAX_PLACES = 10;
 
@@ -181,7 +184,8 @@ final class RecordViews {
             return new DifferenceView(difference.kind(), base == null ? null : CallView.of(base),
                     target == null ? null : CallView.of(target),
                     places.isEmpty() ? null : places.stream().limit(MAX_PLACES).map(PlaceView::of).toList(),
-                    places.size() > MAX_PLACES ? places.size() - MAX_PLACES : null);
+                    positiveOrNull(places.size() - MAX_PLACES), positiveOrNull(difference.baseOnly()),
+                    positiveOrNull(difference.targetOnly()));
         }
     }
 
@@ -191,6 +195,10 @@ final class RecordViews {
         static PlaceView of(RecordComparison.Place place) {
             return new PlaceView(place.path(), place.base(), place.target());
         }
+    }
+
+    private static @Nullable Integer positiveOrNull(int count) {
+        return count > 0 ? count : null;
     }
 
     /** 当てはまるときだけ出力する項目の値。 */

@@ -464,9 +464,9 @@ class ShopScenarioTest {
 
         JsonNode records = records(2);
         JsonNode comparison = compare(records);
-        // 例外を投げた ship は終わるのが最後なので、末端の findByOrderNo との違いの後ろに CALL として現れる。
+        // 例外を投げた ship も違いに現れるが、末端の findByOrderNo の違いの結果なので、候補にはならない。
         assertThat(comparison.get("differences")).anySatisfy(d -> {
-            assertThat(d.get("kind").stringValue()).isEqualTo("CALL");
+            assertThat(d.get("kind").stringValue()).isEqualTo("EXCEPTION");
             assertThat(name(d.get("target"))).isEqualTo("ShipmentService.ship");
         });
         int leaf = comparison.get("suggested").asInt();

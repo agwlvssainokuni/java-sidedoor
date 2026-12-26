@@ -28,6 +28,10 @@ import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
 
+import cherry.sidedoor.record.CallAlignment.Gap;
+import cherry.sidedoor.record.CallAlignment.Matched;
+import cherry.sidedoor.record.CallAlignment.Step;
+
 /**
  * 2つのリクエストの記録の比較。
  *
@@ -54,18 +58,32 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
         /** 戻り値の内容が違う。 */
         VALUE,
 
-        /** 呼び出したメソッドが違う。 */
+        /** 片方だけで呼び出した。初回だけの処理や、途中で終わった後の処理など。 */
         CALL
     }
 
     /**
-     * 1つの違い。
+     * 1つの違い。{@link Kind#CALL} では、続けて行った片方だけの呼出しを1つにまとめ、それぞれの最初のものを示す。
      *
-     * @param base 基準の記録の呼出し。先に終わっていれば null
-     * @param target 比べる記録の呼出し。先に終わっていれば null
+     * @param base 基準の記録の呼出し。なければ null
+     * @param target 比べる記録の呼出し。なければ null
      * @param places 戻り値の中の、違う場所。要約だけでは分からないことがあるので示す。写しからは分からなければ空
+     * @param baseOnly 基準だけの呼出しの数。{@link Kind#CALL} のほかでは 0
+     * @param targetOnly 比べる記録だけの呼出しの数。{@link Kind#CALL} のほかでは 0
      */
-    public record Difference(Kind kind, @Nullable CallRecord base, @Nullable CallRecord target, List<Place> places) {
+    public record Difference(Kind kind, @Nullable CallRecord base, @Nullable CallRecord target, List<Place> places,
+            int baseOnly, int targetOnly) {
+
+        private static Difference of(Kind kind, Matched matched) {
+            return new Difference(kind, matched.base(), matched.target(),
+                    RecordComparison.places(matched.base(), matched.target()), 0, 0);
+        }
+
+        private static Difference of(Gap gap) {
+            return new Difference(Kind.CALL, gap.base().isEmpty() ? null : gap.base().getFirst(),
+                    gap.target().isEmpty() ? null : gap.target().getFirst(), List.of(), gap.base().size(),
+                    gap.target().size());
+        }
     }
 
     /**
@@ -86,13 +104,19 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
     public record RollbackPoint(CallTarget target, boolean transactionInside) {
     }
 
+    /** 見つかった違いと、その場所。 */
+    private record Found(Step step, Difference difference) {
+    }
+
     /** 呼出しを、終わった順に突き合わせる。内側の呼出しが先に終わるので、最初の違いが原因に最も近い。 */
     public static RecordComparison of(RequestRecord base, RequestRecord target) {
-        List<Difference> differences = differences(finished(base), finished(target));
-        Set<Kind> kinds = differences.stream().map(Difference::kind).collect(Collectors.toSet());
-        Integer suggested = suggest(differences);
-        return new RecordComparison(differences, suggested,
-                base.status() != target.status() && (kinds.isEmpty() || kinds.equals(Set.of(Kind.VALUE))),
+        List<Found> found = find(CallAlignment.of(base, target));
+        List<Difference> differences = found.stream().map(Found::difference).toList();
+        Integer suggested = suggest(found);
+        // 余分なだけの呼出しと、値だけの違いでは、ステータスの違いを説明できない。
+        boolean explained = found.stream().anyMatch(each -> each.step() instanceof Gap gap ? gap.cut()
+                : each.difference().kind() != Kind.VALUE);
+        return new RecordComparison(differences, suggested, base.status() != target.status() && !explained,
                 rollbackPoints(base, suggested == null ? null : differences.get(suggested).base()));
     }
 
@@ -120,25 +144,20 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
         return targets;
     }
 
-    private static List<CallRecord> finished(RequestRecord record) {
-        return record.calls().stream().sorted(Comparator.comparingInt(CallRecord::finishOrder)).toList();
-    }
-
-    private static List<Difference> differences(List<CallRecord> base, List<CallRecord> target) {
-        List<Difference> differences = new ArrayList<>();
-        for (int i = 0; i < Math.max(base.size(), target.size()); i++) {
-            CallRecord left = i < base.size() ? base.get(i) : null;
-            CallRecord right = i < target.size() ? target.get(i) : null;
-            if (left == null || right == null || !left.target().equals(right.target())) {
-                differences.add(new Difference(Kind.CALL, left, right, List.of()));
-                break;
-            }
-            Kind kind = compare(left, right);
-            if (kind != null) {
-                differences.add(new Difference(kind, left, right, places(left, right)));
+    private static List<Found> find(List<Step> steps) {
+        List<Found> found = new ArrayList<>();
+        for (Step step : steps) {
+            switch (step) {
+                case Gap gap -> found.add(new Found(gap, Difference.of(gap)));
+                case Matched matched -> {
+                    Kind kind = compare(matched.base(), matched.target());
+                    if (kind != null) {
+                        found.add(new Found(matched, Difference.of(kind, matched)));
+                    }
+                }
             }
         }
-        return differences;
+        return found;
     }
 
     /** 同じメソッドの呼出しの結果を比べる。違いがなければ null。 */
@@ -180,16 +199,35 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
     }
 
     /**
-     * 同じ順位の中では、スタブで差し替えた結果の違いと、毎回変わりそうな値だけの違いを後にする。スタブの値は、時刻のように、
+     * 候補を選ぶ。同じ順位の中では、スタブで差し替えた結果の違いと、毎回変わりそうな値だけの違いを後にする。スタブの値は、時刻のように、
      * わざと違えてあることが多い。
      */
-    private static @Nullable Integer suggest(List<Difference> differences) {
-        return Stream.of(Set.of(Kind.EXCEPTION, Kind.PRESENCE, Kind.TYPE), Set.of(Kind.VALUE), Set.of(Kind.CALL))
-                .flatMap(kinds -> IntStream.range(0, differences.size())
-                        .filter(i -> kinds.contains(differences.get(i).kind())).boxed()
-                        .sorted(Comparator.comparing(i -> returnsReplaced(differences.get(i))
-                                || differsOnlyInVolatile(differences.get(i)))))
-                .findFirst().orElse(null);
+    private static @Nullable Integer suggest(List<Found> found) {
+        return IntStream.range(0, found.size()).boxed()
+                .min(Comparator.comparingInt((Integer i) -> rank(found.get(i), found)).thenComparing(i ->
+                        returnsReplaced(found.get(i).difference()) || differsOnlyInVolatile(found.get(i).difference())))
+                .orElse(null);
+    }
+
+    /** 候補の順位。小さいほど優先する。 */
+    private static int rank(Found each, List<Found> found) {
+        if (!(each.step() instanceof Matched matched)) {
+            return 3;
+        }
+        if (isConsequence(matched, found)) {
+            return 2;
+        }
+        return each.difference().kind() == Kind.VALUE ? 1 : 0;
+    }
+
+    /**
+     * 内側の違いのために、途中で終わったか、別の道をたどった呼出しか。読み込んだ状態を見て例外を投げるサービスなどで、原因は内側にある。
+     */
+    private static boolean isConsequence(Matched outer, List<Found> found) {
+        return found.stream().anyMatch(each -> each.step() instanceof Gap gap && gap.cut() && gap.isEnclosedBy(outer))
+                && found.stream().anyMatch(each -> each.step() instanceof Matched inner
+                        && CallAlignment.encloses(outer.target(), inner.target())
+                        && !differsOnlyInVolatile(each.difference()));
     }
 
     private static boolean differsOnlyInVolatile(Difference difference) {
