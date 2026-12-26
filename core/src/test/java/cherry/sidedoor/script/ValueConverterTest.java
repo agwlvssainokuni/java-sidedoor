@@ -39,6 +39,10 @@ import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
@@ -212,6 +216,32 @@ class ValueConverterTest {
         abstract List<Float> floatList();
 
         abstract Scalars scalars();
+
+        abstract CompletableFuture<Dto> completableDto();
+
+        abstract CompletionStage<List<Long>> longListStage();
+
+        abstract Future<Optional<Long>> optionalFuture();
+
+        abstract CompletableFuture<Void> completableVoid();
+
+        abstract CompletableFuture<?> completableAny();
+
+        @SuppressWarnings("rawtypes")
+        abstract Future rawFuture();
+
+        abstract CustomFuture<Long> customFuture();
+    }
+
+    static class CustomFuture<T> extends CompletableFuture<T> {
+    }
+
+    interface AsyncRepository<T> {
+
+        <S extends T> CompletableFuture<List<S>> findAsync();
+    }
+
+    interface AsyncDtoRepository extends AsyncRepository<Dto> {
     }
 
     private final ValueConverter converter = new ValueConverter(getClass().getClassLoader());
@@ -305,6 +335,59 @@ class ValueConverterTest {
     @MethodSource("failures")
     void 変換できなければエラーになる(@Nullable Object value, String target) {
         assertThatExceptionOfType(ValueConversionException.class).isThrownBy(() -> convert(value, target));
+    }
+
+    static Stream<Arguments> futures() {
+        return Stream.of(
+                Arguments.of(Map.of("val", 1), "completableDto", new Dto(1L, null)),
+                Arguments.of(null, "completableDto", null),
+                Arguments.of(List.of(1, "2"), "longListStage", List.of(1L, 2L)),
+                Arguments.of(null, "longListStage", null),
+                Arguments.of(1, "optionalFuture", Optional.of(1L)),
+                Arguments.of(null, "optionalFuture", Optional.empty()),
+                Arguments.of(null, "completableVoid", null),
+                Arguments.of("捨てる値", "completableVoid", null),
+                Arguments.of(Map.of("a", 1), "completableVoid", null),
+                Arguments.of(Map.of("a", 1), "completableAny", Map.of("a", 1)),
+                Arguments.of("x", "rawFuture", "x"));
+    }
+
+    /** 正常に終わっている結果の値。終わっていなければ失敗する。 */
+    private static @Nullable Object completed(@Nullable Object future) {
+        assertThat(future).isInstanceOf(CompletableFuture.class);
+        return ((CompletableFuture<?>) future).resultNow();
+    }
+
+    @ParameterizedTest
+    @MethodSource("futures")
+    void 非同期の結果は中身を変換して終わったものにする(@Nullable Object value, String target, @Nullable Object expected) {
+        assertThat(completed(convert(value, target))).isEqualTo(expected);
+    }
+
+    @Test
+    void 非同期の結果の型変数を解決して変換する() {
+        Object converted = converter.convert(List.of(Map.of("val", 1)),
+                parameter(AsyncDtoRepository.class, "findAsync", -1));
+        assertThat(completed(converted)).isEqualTo(List.of(new Dto(1L, null)));
+    }
+
+    @Test
+    void 非同期の結果の型のインスタンスはそのまま渡す() {
+        CompletableFuture<Object> running = new CompletableFuture<>();
+        for (String target : List.of("completableDto", "longListStage", "optionalFuture", "completableVoid")) {
+            assertThat(convert(running, target)).isSameAs(running);
+        }
+        FutureTask<Object> task = new FutureTask<>(() -> "x");
+        assertThat(convert(task, "rawFuture")).isSameAs(task);
+    }
+
+    /** 作り方が分からないので、対象アプリが作った型には包まない。 */
+    @Test
+    void 非同期の結果の中身を変換できないときと独自の型はエラーになる() {
+        assertThatExceptionOfType(ValueConversionException.class)
+                .isThrownBy(() -> convert(Map.of("vall", 1), "completableDto")).withMessageContaining("vall");
+        assertThatExceptionOfType(ValueConversionException.class).isThrownBy(() -> convert(1, "customFuture"));
+        assertThat(convert(null, "customFuture")).isNull();
     }
 
     private static final Instant LOCAL_MIDNIGHT = Instant.parse("2026-01-01T15:00:00Z");

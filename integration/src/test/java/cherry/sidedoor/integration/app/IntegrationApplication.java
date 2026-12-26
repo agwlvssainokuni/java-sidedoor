@@ -18,9 +18,11 @@ package cherry.sidedoor.integration.app;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.scheduling.annotation.EnableAsync;
 
-/** Spring Security、Spring Data JPA、DevTools を使う対象アプリ。 */
+/** Spring Security、Spring Data JPA、DevTools、{@code @Async} を使う対象アプリ。 */
 @SpringBootApplication
+@EnableAsync
 public class IntegrationApplication {
 
     public static void main(String[] args) {

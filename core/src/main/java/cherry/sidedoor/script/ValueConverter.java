@@ -20,6 +20,10 @@ import java.lang.reflect.Field;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Future;
 import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
@@ -44,6 +48,10 @@ public class ValueConverter {
 
     /** 型変数が自身を参照する({@code T extends Comparable<T>})ときに、型の展開を打ち切る深さ。 */
     private static final int MAX_TYPE_DEPTH = 10;
+
+    /** 非同期のメソッドの戻り値の型。これらを継承した独自の型は、作り方が分からないので含めない。 */
+    private static final Set<Class<?>> FUTURE_TYPES = Set.of(Future.class, CompletionStage.class,
+            CompletableFuture.class);
 
     private final ConversionService conversionService = new StrictConversionService();
 
@@ -99,6 +107,9 @@ public class ValueConverter {
 
     private @Nullable Object convert(@Nullable Object value, ResolvableType type, Class<?> rawType,
             TypeDescriptor declared) {
+        if (FUTURE_TYPES.contains(rawType) && !rawType.isInstance(value)) {
+            return completed(value, type.getGeneric(), declared);
+        }
         TypeDescriptor destination = descriptor(type, declared);
         if (value == null) {
             if (rawType.isPrimitive()) {
@@ -133,6 +144,19 @@ public class ValueConverter {
                     "%s の値を %s に変換できません: %s".formatted(value.getClass().getTypeName(), typeName, e.getMessage()),
                     e);
         }
+    }
+
+    /**
+     * 値を変換し、それを結果として、すでに終わった非同期の処理にする。結果の型が {@code Void} なら、{@code void} のメソッドと同じく
+     * 値を捨てる。
+     *
+     * @param type 結果の型
+     */
+    @SuppressWarnings("FutureReturnValueIgnored") // 終わっているので、待つ必要がない
+    private Object completed(@Nullable Object value, ResolvableType type, TypeDescriptor declared) {
+        Class<?> rawType = type.toClass();
+        return CompletableFuture.completedFuture(rawType == Void.class ? null
+                : convert(value, type, rawType, new TypeDescriptor(type, null, declared.getAnnotations())));
     }
 
     /** メッセージに使う型の名前。{@link ResolvableType} の文字列表現では、型変数が {@code ?} になる。 */
