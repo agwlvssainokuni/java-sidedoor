@@ -54,6 +54,16 @@ class ScriptFileTest {
     }
 
     @Test
+    void ファイル名のアットマークの後は名前() {
+        ScriptFile named = ScriptFile.of(Path.of("a.Svc/m(int)@注文 A@1.js"));
+        assertThat(named.method()).isEqualTo("m(int)");
+        assertThat(named.name()).isEqualTo("注文 A@1");
+        assertThat(named.named("m(java.lang.Integer)")).isEqualTo("m(java.lang.Integer)@注文 A@1");
+        assertThat(ScriptFile.of(Path.of("a.Svc/m.js")).named("m()")).isEqualTo("m()");
+        assertThat(ScriptFile.of(Path.of("a.Svc/m@.js")).method()).as("書き忘れ").isEqualTo("m@");
+    }
+
+    @Test
     void DIR直下のファイルは相対パスでも親ディレクトリ名を得る() {
         assertThat(ScriptFile.of(Path.of("./x.js")).className())
                 .isEqualTo(Path.of("").toAbsolutePath().getFileName().toString());

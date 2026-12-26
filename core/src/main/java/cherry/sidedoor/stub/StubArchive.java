@@ -31,7 +31,7 @@ import cherry.sidedoor.resolve.MethodNotation;
 import cherry.sidedoor.resolve.MethodResolver;
 
 /**
- * 登録済みのスタブを、{@code <クラスの完全修飾名>/<メソッド>.js} を項目とする ZIP にまとめる。
+ * 登録済みのスタブを、{@code <クラスの完全修飾名>/<メソッド>.js}(名前があれば {@code <メソッド>@<名前>.js})を項目とする ZIP にまとめる。
  * 展開したディレクトリは、{@link StubFileLoader} でそのまま読み戻せる。
  */
 public final class StubArchive {
@@ -53,7 +53,7 @@ public final class StubArchive {
                 String method = displays
                         .computeIfAbsent(stub.type(), type -> MethodNotation.display(MethodResolver.candidates(type)))
                         .apply(stub.method());
-                zip.putNextEntry(new ZipEntry(stub.className() + "/" + method + ".js"));
+                zip.putNextEntry(new ZipEntry(stub.className() + "/" + new StubFileName(method, stub.name()) + ".js"));
                 zip.write(stub.script().getBytes(StandardCharsets.UTF_8));
                 zip.closeEntry();
             }

@@ -24,7 +24,10 @@ import org.jspecify.annotations.Nullable;
 
 import cherry.sidedoor.script.OriginalCall;
 
-/** スタブのスクリプトから呼ばれる元の処理。スタブが結果を差し替えたか、元の処理の結果をそのまま渡したかを調べる。 */
+/**
+ * スタブのスクリプトの {@code proceed()} で動かすもの。次のスタブか、元の処理である。スタブが結果を差し替えたか、その結果をそのまま
+ * 渡したかを調べる。
+ */
 final class ObservedProceed implements OriginalCall {
 
     private final OriginalCall original;

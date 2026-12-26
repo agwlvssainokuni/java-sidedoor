@@ -131,10 +131,13 @@ public class SidedoorServlet extends HttpServlet {
             Map.entry("/v1/record-script", Map.of("GET", this::writeScript)),
             Map.entry("/v1/comparison", Map.of("GET", this::compareRecords)));
 
-    record StubView(String className, String method, String script, long runs, long replaced) {
+    /** @param name なければ null */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record StubView(String className, String method, @Nullable String name, String script, long runs, long replaced) {
 
         static StubView of(Stub stub) {
-            return new StubView(stub.className(), stub.notation(), stub.script(), stub.runs(),
+            return new StubView(stub.className(), stub.notation(), stub.name().isEmpty() ? null : stub.name(),
+                    stub.script(), stub.runs(),
                     stub.replaced());
         }
     }
@@ -244,25 +247,32 @@ public class SidedoorServlet extends HttpServlet {
     }
 
     private Object getStub(HttpServletRequest request) {
-        return StubView.of(
-                stubRegistry.get(requiredParameter(request, "className"), requiredParameter(request, "method")));
+        return StubView.of(stubRegistry.get(requiredParameter(request, "className"),
+                requiredParameter(request, "method"), request.getParameter("name")));
     }
 
     private Object putStub(HttpServletRequest request) throws Exception {
         JsonNode body = json.read(request);
         String className = requiredParameter(request, "className");
         String method = requiredParameter(request, "method");
+        String name = request.getParameter("name");
         String script = required("script", text(body, "script"));
-        return audited(request, "STUB_PUT", className, method, script,
-                () -> StubView.of(stubRegistry.register(className, method, script)), view -> "OK");
+        return audited(request, "STUB_PUT", className, named(method, name), script,
+                () -> StubView.of(stubRegistry.register(className, method, name, script)), view -> "OK");
     }
 
     private Object removeStub(HttpServletRequest request) throws Exception {
         String className = requiredParameter(request, "className");
         String method = requiredParameter(request, "method");
-        return audited(request, "STUB_REMOVE", className, method, null,
-                () -> new RemovedView(stubRegistry.remove(className, method) ? 1 : 0),
+        String name = request.getParameter("name");
+        return audited(request, "STUB_REMOVE", className, named(method, name), null,
+                () -> new RemovedView(stubRegistry.remove(className, method, name) ? 1 : 0),
                 view -> "removed:" + view.removed());
+    }
+
+    /** 監査ログに残す、スタブの対象。ファイル名と同じ形にする。 */
+    private static String named(String method, @Nullable String name) {
+        return name == null || name.isEmpty() ? method : method + "@" + name;
     }
 
     private Object listBeans(HttpServletRequest request) {

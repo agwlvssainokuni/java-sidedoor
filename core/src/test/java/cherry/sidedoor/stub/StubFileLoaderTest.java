@@ -18,6 +18,7 @@ package cherry.sidedoor.stub;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.IOException;
 import java.nio.charset.CharacterCodingException;
@@ -78,8 +79,8 @@ class StubFileLoaderTest {
         Files.createDirectories(root.resolve(NAME + "/directory.js"));
 
         assertThat(loader.load(root)).containsExactly(
-                new StubFileResult(number, NAME, "number(int)", null),
-                new StubFileResult(text, NAME, "text", null));
+                new StubFileResult(number, NAME, "number(int)", "", null),
+                new StubFileResult(text, NAME, "text", "", null));
         assertThat(registry.get(NAME, "text(String)").script()).isEqualTo("// @bean: 無視される\n'あ'");
         assertThat(registry.get(NAME, "number(int)").script()).isEqualTo("1");
     }
@@ -111,6 +112,24 @@ class StubFileLoaderTest {
     }
 
     @Test
+    void ファイル名のアットマークの後をスタブの名前にする() throws IOException {
+        write(NAME + "/text.js", "'1'");
+        write(NAME + "/text@A-001.js", "'2'");
+        write(NAME + "/text(String)@b@c.js", "'3'");
+        write(NAME + "/text@末尾 .js", "'4'");
+        write(NAME + "/text@.js", "'5'");
+        List<StubFileResult> results = loader.load(root);
+        assertThat(results).filteredOn(StubFileResult::succeeded).extracting(StubFileResult::method, StubFileResult::name)
+                .containsExactlyInAnyOrder(tuple("text", ""), tuple("text", "A-001"), tuple("text(String)", "b@c"));
+        // 名前を書き忘れたものを、名前のないスタブとして上書きしない。
+        assertThat(results).filteredOn(result -> !result.succeeded())
+                .extracting(StubFileResult::method, StubFileResult::name)
+                .containsExactlyInAnyOrder(tuple("text", "末尾 "), tuple("text@", ""));
+        assertThat(registry.get(NAME, "text").script()).isEqualTo("'1'");
+        assertThat(registry.list(null)).extracting(Stub::name).containsExactly("A-001", "b@c", "");
+    }
+
+    @Test
     void クラス名のディレクトリを直接指定できる() throws IOException {
         write(NAME + "/text.js", "'ok'");
         assertThat(loader.load(root.resolve(NAME).resolve("."))).singleElement()
@@ -134,7 +153,7 @@ class StubFileLoaderTest {
         Links.create(fileLink, script);
         Links.create(fileLink.resolveSibling("broken.js"), root.resolve("none"));
         assertThat(loader.load(root.resolve("b"))).singleElement()
-                .isEqualTo(new StubFileResult(fileLink, NAME, "number(int)", null));
+                .isEqualTo(new StubFileResult(fileLink, NAME, "number(int)", "", null));
     }
 
     @Test

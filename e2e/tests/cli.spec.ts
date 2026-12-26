@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { cpSync, mkdirSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -73,6 +73,30 @@ for (const keyed of [false, true]) {
       const remove = await stack.runCli(['stub', 'remove', dir])
       expect(remove.code).toBe(0)
       expect(await stubbed1()).toBe('1234')
+    })
+
+    test('名前を付けた複数のスタブが、名前の順に proceed() でつながる', async () => {
+      const dir = scriptDir({
+        [`${SAMPLE}/toBeStubbed1(Integer,Integer).js`]: 'proceed() + 1',
+        [`${SAMPLE}/toBeStubbed1(Integer,Integer)@b.js`]: 'arg0 === 1030 ? proceed() * 10 : proceed()',
+        [`${SAMPLE}/toBeStubbed1(Integer,Integer)@a-ほかの引数.js`]: 'arg0 === 1 ? 0 : proceed()',
+      })
+      const cli = async (...args: string[]) => {
+        const r = await stack.runCli(args)
+        expect(r.code, r.stdout + r.stderr).toBe(0)
+        return r.stdout
+      }
+      await cli('stub', 'put', dir)
+      expect(await stubbed1()).toBe('12350')
+      const names = async () => (JSON.parse(await cli('stub', 'list', '--format', 'json')).stubs as { name?: string }[]).map((x) => x.name)
+      expect(await names()).toEqual(['a-ほかの引数', 'b', undefined])
+
+      // 1つだけ外す。
+      rmSync(path.join(dir, SAMPLE, 'toBeStubbed1(Integer,Integer)@a-ほかの引数.js'))
+      rmSync(path.join(dir, SAMPLE, 'toBeStubbed1(Integer,Integer).js'))
+      await cli('stub', 'remove', dir)
+      expect(await names()).toEqual(['a-ほかの引数', undefined])
+      expect(await stubbed1()).toBe('1235')
     })
 
     test('stub list と clear', async () => {

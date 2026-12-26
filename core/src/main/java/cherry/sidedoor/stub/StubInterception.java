@@ -18,6 +18,7 @@ package cherry.sidedoor.stub;
 
 import java.lang.reflect.Method;
 import java.util.Collection;
+import java.util.List;
 
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.reflect.MethodSignature;
@@ -31,7 +32,6 @@ import org.springframework.util.ClassUtils;
 import cherry.sidedoor.record.CallRecorder;
 import cherry.sidedoor.record.CallRecording;
 import cherry.sidedoor.record.RequestRecording;
-import cherry.sidedoor.script.OriginalCall;
 import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ScriptException;
 import cherry.sidedoor.script.ScriptResult;
@@ -71,7 +71,7 @@ public class StubInterception {
     }
 
     /**
-     * スタブがあればその値を返し、なければ元の処理を行う。
+     * スタブがあればその値を返し、なければ元の処理を行う。複数あれば順に動かし、スクリプトの {@code proceed()} で次へ進む。
      *
      * @throws Throwable 元の処理が投げた例外、またはスタブのスクリプトが投げた Java の例外
      */
@@ -82,14 +82,14 @@ public class StubInterception {
             return pjp.proceed();
         }
         Invocation invocation = stubs.isEmpty() ? null : invocation(pjp, signature);
-        Stub stub = invocation == null ? null : invocation.nearest(stubs);
-        CallRecording call = recording == null ? null : startCall(recording, pjp, signature, stub != null);
+        List<Stub> chain = invocation == null ? List.of() : invocation.chain(stubs);
+        CallRecording call = recording == null ? null : startCall(recording, pjp, signature, !chain.isEmpty());
         if (call == null) {
-            return proceed(pjp, invocation, stub, null);
+            return proceed(pjp, invocation, chain, null);
         }
         Object result;
         try {
-            result = proceed(pjp, invocation, stub, call);
+            result = proceed(pjp, invocation, chain, call);
         } catch (Throwable e) {
             call.threw(e);
             throw e;
@@ -102,10 +102,19 @@ public class StubInterception {
         return Invocation.of(signature.getMethod(), pjp.getTarget(), pjp.getThis());
     }
 
-    private @Nullable Object proceed(ProceedingJoinPoint pjp, @Nullable Invocation invocation, @Nullable Stub stub,
+    private @Nullable Object proceed(ProceedingJoinPoint pjp, @Nullable Invocation invocation, List<Stub> chain,
             @Nullable CallRecording call) throws Throwable {
-        return invocation == null || stub == null ? pjp.proceed()
-                : execute(stub, invocation, pjp::proceed, pjp.getArgs(), call);
+        if (invocation == null || chain.isEmpty()) {
+            return pjp.proceed();
+        }
+        Chain running = new Chain(chain, invocation, pjp);
+        try {
+            return running.run(0);
+        } finally {
+            if (call != null && !running.replaced) {
+                call.passedThrough();
+            }
+        }
     }
 
     /** 記録を始める。何が起きても、記録しないだけで、元の処理は続ける。 */
@@ -124,47 +133,75 @@ public class StubInterception {
         }
     }
 
-    /** @param call 記録しないときは null */
-    private @Nullable Object execute(Stub stub, Invocation invocation, OriginalCall original,
-            @Nullable Object[] args, @Nullable CallRecording call) throws Throwable {
+    /** 1回の呼出しで、順に動かすスタブ。 */
+    private final class Chain {
+
+        private final List<Stub> stubs;
+
+        private final Invocation invocation;
+
+        private final ProceedingJoinPoint pjp;
+
+        /** どれかのスタブが、結果を差し替えたか。 */
+        private boolean replaced;
+
+        Chain(List<Stub> stubs, Invocation invocation, ProceedingJoinPoint pjp) {
+            this.stubs = stubs;
+            this.invocation = invocation;
+            this.pjp = pjp;
+        }
+
+        /** 指定した位置のスタブを動かす。スタブがなければ、元の処理を行う。 */
+        @Nullable Object run(int position) throws Throwable {
+            if (position == stubs.size()) {
+                return pjp.proceed();
+            }
+            Stub stub = stubs.get(position);
+            ObservedProceed next = new ObservedProceed(() -> run(position + 1));
+            try {
+                return execute(stub, invocation, next, pjp.getArgs());
+            } finally {
+                if (next.replaced()) {
+                    stub.countReplaced();
+                    replaced = true;
+                }
+            }
+        }
+    }
+
+    /** @param next スクリプトの {@code proceed()} で動かすもの */
+    private @Nullable Object execute(Stub stub, Invocation invocation, ObservedProceed next, @Nullable Object[] args)
+            throws Throwable {
         stub.countRun();
-        String name = stub.className() + "#" + stub.notation();
-        LOG.trace("スタブを実行します: {} args={}", name, args);
-        ObservedProceed observed = new ObservedProceed(original);
+        LOG.trace("スタブを実行します: {} args={}", stub, args);
         try {
             MethodParameter returnType = invocation.returnType(stub);
             Object result = null;
             if (isVoid(returnType.getParameterType())) {
-                scriptEvaluator.execute(stub.script(), observed, args);
-                observed.finished();
+                scriptEvaluator.execute(stub.script(), next, args);
+                next.finished();
             } else {
-                ScriptResult scripted = scriptEvaluator.evaluate(stub.script(), observed, args);
+                ScriptResult scripted = scriptEvaluator.evaluate(stub.script(), next, args);
                 if (scripted.original()) {
                     // 遅延読込みを起こさないよう、変換せず、ログにも値を出さない。
-                    LOG.trace("元の処理の値をそのまま返します: {}", name);
-                    observed.passedValue();
+                    LOG.trace("proceed() の値をそのまま返します: {}", stub);
+                    next.passedValue();
                     return scripted.value();
                 }
                 result = valueConverter.convert(scripted.value(), returnType);
             }
-            LOG.trace("スタブの値を返します: {} result={}", name, result);
+            LOG.trace("スタブの値を返します: {} result={}", stub, result);
             return result;
         } catch (ScriptException e) {
             Throwable hostException = e.hostException();
             if (hostException != null) {
-                LOG.trace("スタブが例外を投げました: {}", name, hostException);
-                observed.threw(hostException);
+                LOG.trace("スタブが例外を投げました: {}", stub, hostException);
+                next.threw(hostException);
                 throw hostException;
             }
-            throw new StubExecutionException("スタブを実行できません: %s: %s".formatted(name, e.getMessage()), e);
+            throw new StubExecutionException("スタブを実行できません: %s: %s".formatted(stub, e.getMessage()), e);
         } catch (ValueConversionException e) {
-            throw new StubExecutionException("スタブの値を返せません: %s: %s".formatted(name, e.getMessage()), e);
-        } finally {
-            if (observed.replaced()) {
-                stub.countReplaced();
-            } else if (call != null) {
-                call.passedThrough();
-            }
+            throw new StubExecutionException("スタブの値を返せません: %s: %s".formatted(stub, e.getMessage()), e);
         }
     }
 

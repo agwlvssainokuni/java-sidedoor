@@ -33,7 +33,7 @@ import org.slf4j.LoggerFactory;
 import cherry.sidedoor.AuditLog;
 import cherry.sidedoor.SidedoorException;
 
-/** {@code <クラス名>/<メソッドの指定>.js} に置いたスクリプトを、スタブとして一括登録する。 */
+/** {@code <クラス名>/<メソッドの指定>.js} か {@code <メソッドの指定>@<スタブの名前>.js} に置いたスクリプトを、スタブとして一括登録する。 */
 public class StubFileLoader {
 
     private static final Logger LOG = LoggerFactory.getLogger(StubFileLoader.class);
@@ -77,17 +77,18 @@ public class StubFileLoader {
         Path parent = file.toAbsolutePath().normalize().getParent();
         String className = parent == null || parent.getFileName() == null ? "" : parent.getFileName().toString();
         String fileName = file.getFileName().toString();
-        String method = fileName.substring(0, fileName.length() - SUFFIX.length());
+        String specification = fileName.substring(0, fileName.length() - SUFFIX.length());
+        StubFileName parsed = StubFileName.parse(specification);
         Throwable error = null;
         try {
-            registry.register(className, method, Files.readString(file));
+            registry.register(className, parsed.method(), parsed.name(), Files.readString(file));
         } catch (IOException | RuntimeException | LinkageError e) {
             error = e;
             LOG.warn("スタブを登録できません: {}: {}", file, describe(e));
             LOG.debug("登録に失敗した原因: {}", file, e);
         }
-        AuditLog.record("STUB_PUT", className, method, result(error), file.toString(), null);
-        return new StubFileResult(file, className, method, error);
+        AuditLog.record("STUB_PUT", className, specification, result(error), file.toString(), null);
+        return new StubFileResult(file, className, parsed.method(), parsed.name(), error);
     }
 
     private static String describe(Throwable e) {

@@ -27,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 
@@ -250,6 +251,26 @@ class CliTest {
             Run show = run("stub", "show", tmp.toString(), "--url", s.url());
             assertThat(show.code()).isEqualTo(1);
             assertThat(show.out()).contains("STUB_NOT_FOUND");
+        }
+    }
+
+    @Test
+    void 名前のあるファイルではスタブの名前も送り_呼出しでは送らない() throws Exception {
+        script("a.Svc/m@注文 A.js", "9999");
+        String stub = "{\"className\":\"a.Svc\",\"method\":\"m(int)\",\"name\":\"注文 A\",\"script\":\"9999\"}";
+        try (FakeServer s = new FakeServer(r -> r.uri().contains("/stubs") ? ok("{\"stubs\":[" + stub + "]}")
+                : r.method().equals("DELETE") ? ok("{\"removed\":1}") : r.uri().contains("/stub") ? ok(stub) : ok(RETURNED))) {
+            for (String command : List.of("put", "show", "remove")) {
+                Run run = run("stub", command, tmp.toString(), "--url", s.url());
+                assertThat(run.out()).contains(command.equals("remove") ? "target: a.Svc#m@注文 A" : "target: a.Svc#m(int)@注文 A");
+            }
+            assertThat(s.requests).extracting(FakeServer.Req::uri)
+                    .containsOnly("/sidedoor/v1/stub?className=a.Svc&method=m&name=%E6%B3%A8%E6%96%87%20A");
+            assertThat(run("stub", "put", tmp.toString(), "--url", s.url(), "--format", "json").json().at("/results/0/name")
+                    .asString()).isEqualTo("注文 A");
+            assertThat(run("stub", "list", "--url", s.url()).out()).contains("a.Svc#m(int)@注文 A");
+            assertThat(run("invoke", tmp.toString(), "--url", s.url()).code()).isZero();
+            assertThat(Json.MAPPER.readTree(s.requests.getLast().body()).get("method").asString()).isEqualTo("m");
         }
     }
 

@@ -127,7 +127,9 @@
 
 ## 4. スタブ
 
-`GET /stub`、`PUT /stub`、`DELETE /stub` は、クエリの `className` と `method`(ともに必須)で対象を特定する。
+`GET /stub`、`PUT /stub`、`DELETE /stub` は、クエリの `className` と `method`(ともに必須)、`name`(任意)で対象を特定する。
+
+1つのメソッドに、`name` で区別して複数のスタブを登録できる。`name` を省くか空文字にすると、名前のないスタブを指す。同じ名前で登録し直すと、置き換わる。動かす順は[構成と振る舞い](architecture.md#35-スタブ)に示す。`name` は100文字までで、ファイル名にも使うので、`\ / : * ? " < > |`、制御文字、前後の空白、終わりの `.` は `INVALID_REQUEST` になる。
 
 スタブの表現:
 
@@ -135,16 +137,16 @@
 { "className": "a.b.Svc", "method": "add(long,long)", "script": "9999", "runs": 0, "replaced": 0 }
 ```
 
-`runs` は、登録してからスクリプトを動かした回数。失敗したときや、`proceed()` の結果をそのまま返したときも数える。`replaced` は、そのうち結果を差し替えた回数で、`proceed()` の結果をそのまま返した回は含めない。スクリプトが失敗した回は、差し替えたと数える。どちらも登録し直すと 0 に戻る。`runs` が 1 以上で `replaced` が 0 なら、スクリプトの条件に合う引数で呼ばれていない。呼んだはずなのに `runs` が 0 のままなら、対象のメソッドがアスペクトの範囲に入っていないか、プロキシを通らない呼出し(同じ Bean の中の `this.method()` など)である。
+`runs` は、登録してからスクリプトを動かした回数。失敗したときや、`proceed()` の結果をそのまま返したときも数える。`replaced` は、そのうち結果を差し替えた回数で、`proceed()` の結果(次のスタブのものを含む)をそのまま返した回は含めない。名前のあるスタブには `name` が付き、なければ省略する。スクリプトが失敗した回は、差し替えたと数える。どちらも登録し直すと 0 に戻る。`runs` が 1 以上で `replaced` が 0 なら、スクリプトの条件に合う引数で呼ばれていない。呼んだはずなのに `runs` が 0 のままなら、対象のメソッドがアスペクトの範囲に入っていないか、プロキシを通らない呼出し(同じ Bean の中の `this.method()` など)である。
 
 | 操作 | 要求 | 応答(200) |
 | :--- | :--- | :--- |
-| `GET /stub?className=&method=` | | スタブ。未登録なら 404 `STUB_NOT_FOUND` |
-| `PUT /stub?className=&method=` | `{"script": "..."}`。空白のみは `INVALID_REQUEST`、構文エラーは `SCRIPT_ERROR` | 登録したスタブ |
-| `DELETE /stub?className=&method=` | | `{"removed": 1}`。未登録なら `{"removed": 0}` |
-| `GET /stubs[?className=]` | 登録時のクラス名で絞り込める | `{"stubs": [...]}`。クラス名、メソッドの順に並ぶ |
+| `GET /stub?className=&method=[&name=]` | | スタブ。未登録なら 404 `STUB_NOT_FOUND` |
+| `PUT /stub?className=&method=[&name=]` | `{"script": "..."}`。空白のみは `INVALID_REQUEST`、構文エラーは `SCRIPT_ERROR` | 登録したスタブ |
+| `DELETE /stub?className=&method=[&name=]` | | `{"removed": 1}`。未登録なら `{"removed": 0}` |
+| `GET /stubs[?className=]` | 登録時のクラス名で絞り込める | `{"stubs": [...]}`。クラス名、メソッドの順に並び、同じメソッドのものは動かす順になる |
 | `DELETE /stubs[?className=]` | 同上 | `{"removed": <件数>}` |
-| `GET /stub-archive[?className=]` | 同上 | ZIP(`application/zip`)。`<クラス名>/<メソッド>.js` に、スクリプトをそのまま入れる。なければ、中身のない ZIP |
+| `GET /stub-archive[?className=]` | 同上 | ZIP(`application/zip`)。`<クラス名>/<メソッド>.js`(名前があれば `<メソッド>@<名前>.js`)に、スクリプトをそのまま入れる。なければ、中身のない ZIP |
 
 `/stubs` と `/stub-archive` の `className` は登録済みの名前との文字列比較で、存在しないクラスでもエラーにならない。空文字を指定した場合はどれにも一致しない(空のパラメータで全件を解除してしまう事故を防ぐ)。
 

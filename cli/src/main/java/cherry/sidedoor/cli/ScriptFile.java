@@ -34,10 +34,12 @@ import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
 /**
- * スクリプトファイル(`<クラス名>/<メソッド指定>.js`)。
- * 名前の妥当性は判断せず、そのまま API へ送ってサーバに任せる。
+ * スクリプトファイル(`<クラス名>/<メソッド指定>.js` か `<クラス名>/<メソッド指定>@<名前>.js`)。
+ * 妥当性は判断せず、そのまま API へ送ってサーバに任せる。
+ *
+ * @param name 同じメソッドのほかのファイルと区別する名前。なければ空文字
  */
-record ScriptFile(Path path, String className, String method) {
+record ScriptFile(Path path, String className, String method, String name) {
 
     private static final String SUFFIX = ".js";
     private static final Pattern BEAN = Pattern.compile("^//\\s*@bean:(.*)$");
@@ -63,7 +65,16 @@ record ScriptFile(Path path, String className, String method) {
         // DIR が "." や相対パスでも親ディレクトリ名が得られるよう、絶対パスにしてから親をたどる
         Path parent = path.toAbsolutePath().normalize().getParent();
         String className = parent == null || parent.getFileName() == null ? "" : parent.getFileName().toString();
-        return new ScriptFile(path, className, name.substring(0, name.length() - SUFFIX.length()));
+        String specification = name.substring(0, name.length() - SUFFIX.length());
+        // @ は、メソッドの指定に現れない。後に何もなければ、書き忘れとみて、メソッドの指定の誤りになるよう、分けない。
+        int at = specification.indexOf('@');
+        return at < 0 || at == specification.length() - 1 ? new ScriptFile(path, className, specification, "")
+                : new ScriptFile(path, className, specification.substring(0, at), specification.substring(at + 1));
+    }
+
+    /** 名前があれば、{@code @名前} を付ける。 */
+    String named(String method) {
+        return name.isEmpty() ? method : method + "@" + name;
     }
 
     /** UTF-8 として厳密に読む(不正なバイト列は例外)。先頭の BOM は除く。 */
