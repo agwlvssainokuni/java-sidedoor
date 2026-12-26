@@ -45,8 +45,8 @@ record Invocation(Method method, Class<?> targetClass, @Nullable Class<?> proxyC
     }
 
     /**
-     * この呼出しに合うスタブを、動かす順に並べたもの。登録時のクラスが呼出しの対象のクラスに近いものを先にし、同じクラスのものは
-     * {@link StubRegistry#ORDER} の順にする。
+     * この呼出しに合うスタブを、動かす順に並べたもの。名前のないものを最後にする。その中では、登録時のクラスが呼出しの対象のクラスに
+     * 近いものを先にし、同じクラスのものは {@link StubRegistry#ORDER} の順にする。
      */
     List<Stub> chain(Collection<Stub> stubs) {
         List<Stub> applicable = stubs.stream().filter(stub -> accepts(stub.type(), stub.method())).toList();
@@ -54,8 +54,8 @@ record Invocation(Method method, Class<?> targetClass, @Nullable Class<?> proxyC
             return applicable;
         }
         List<Class<?>> order = types();
-        return applicable.stream().sorted(Comparator.comparingInt((Stub stub) -> order.indexOf(stub.type()))
-                .thenComparing(StubRegistry.ORDER)).toList();
+        return applicable.stream().sorted(Comparator.comparing((Stub stub) -> stub.name().isEmpty())
+                .thenComparingInt(stub -> order.indexOf(stub.type())).thenComparing(StubRegistry.ORDER)).toList();
     }
 
     /** 呼出しの対象の型を、近い順に並べたもの。 */

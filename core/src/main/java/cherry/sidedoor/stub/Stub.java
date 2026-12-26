@@ -19,6 +19,8 @@ package cherry.sidedoor.stub;
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.LongAdder;
 
+import org.jspecify.annotations.Nullable;
+
 import cherry.sidedoor.resolve.MethodNotation;
 
 /** 登録されたスタブ。登録するたびに別のものになり、動いた回数も数え直す。 */
@@ -35,6 +37,12 @@ public final class Stub {
     private final LongAdder runs = new LongAdder();
 
     private final LongAdder replaced = new LongAdder();
+
+    private final LongAdder failed = new LongAdder();
+
+    private final LongAdder skipped = new LongAdder();
+
+    private volatile @Nullable String failure;
 
     Stub(Class<?> type, Method method, String name, String script) {
         this.type = type;
@@ -82,9 +90,24 @@ public final class Stub {
         return runs.sum();
     }
 
-    /** 結果を差し替えた回数。{@link #runs()} のうち、{@code proceed()} の結果をそのまま返した回を除く。スクリプトが失敗したときは、差し替えたと数える。 */
+    /** 結果を差し替えた回数。{@link #runs()} のうち、{@code proceed()} の結果をそのまま返した回と、失敗した回を除く。わざと投げた例外は含める。 */
     public long replaced() {
         return replaced.sum();
+    }
+
+    /** スクリプトが失敗した回数。書き間違いや、戻り値の型に変換できない値など。わざと投げた例外は含めない。 */
+    public long failed() {
+        return failed.sum();
+    }
+
+    /** 最後に失敗した理由。失敗していなければ null。 */
+    public @Nullable String failure() {
+        return failure;
+    }
+
+    /** 同じ呼出しで、先に動くスタブが次へ進まなかったので、動かなかった回数。{@link #runs()} には含めない。 */
+    public long skipped() {
+        return skipped.sum();
     }
 
     void countRun() {
@@ -93,5 +116,14 @@ public final class Stub {
 
     void countReplaced() {
         replaced.increment();
+    }
+
+    void countFailed(@Nullable String reason) {
+        failure = reason;
+        failed.increment();
+    }
+
+    void countSkipped() {
+        skipped.increment();
     }
 }

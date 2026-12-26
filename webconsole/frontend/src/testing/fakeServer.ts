@@ -22,14 +22,14 @@ import { json } from './helpers'
 // サーバは要求の時点で処理し、応答だけを gate で遅らせる。
 // ファイルごとの違いは、handlers の該当のキー('GET /beans' など)を上書きして表す。
 
-export type Stub = { className: string; method: string; name?: string; script: string; runs?: number; replaced?: number }
+export type Stub = { className: string; method: string; name?: string; script: string; runs?: number; replaced?: number; failed?: number; failure?: string; skipped?: number }
 
 /** 同じメソッドの中で、同じ名前か(名前なしは、省略も空文字も同じ)。 */
 const sameStub = (x: Stub, cn: string | null, m: string | null, name: string | null) =>
   x.className === cn && x.method === m && (x.name ?? '') === (name ?? '')
 
-/** 応答の形(StubView)。動いた回数は、指定がなければ 0。 */
-const stubView = (s: Stub) => ({ runs: 0, replaced: 0, ...s })
+/** 応答の形(StubView)。回数は、指定がなければ 0。 */
+const stubView = (s: Stub) => ({ runs: 0, replaced: 0, failed: 0, skipped: 0, ...s })
 
 export interface Call {
   /** 'GET /beans' のような、メソッドと(/sidedoor/v1 を除いた)パス。 */

@@ -235,6 +235,7 @@ details > summary { cursor: pointer; color: var(--fg-muted); font-size: 0.88em; 
 .list .item-main { font-weight: 600; max-width: 100%; overflow-wrap: anywhere; }
 .list .item-arg { font-size: 0.86em; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list .item-sub { color: var(--fg-muted); font-size: 0.8em; max-width: 100%; overflow-wrap: anywhere; }
+.list .item-failure { color: var(--danger); white-space: pre-wrap; }
 .list li > .small { align-self: center; }
 
 .confirm { margin: 0.4rem 0; padding: 0.5rem 0.7rem; background: var(--danger-soft); border: 1px solid var(--danger); border-radius: 4px; }

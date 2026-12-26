@@ -417,7 +417,7 @@ public class StubProceedTest {
         assertThat(target.dtos(() -> List.of(new Dto(1L)))).containsExactly(new Dto(1L), new Dto(2L));
         stub("decimal", "proceed(); '2.50'");
         assertThat(target.decimal(BigDecimal.ONE)).isEqualTo(new BigDecimal("2.50"));
-        stub("nullOptional", "proceed(); undefined");
+        stub("nullOptional", "proceed(); null");
         assertThat(target.nullOptional()).isEmpty();
     }
 

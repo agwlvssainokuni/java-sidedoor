@@ -168,10 +168,14 @@ class StubChainTest {
 
     @Test
     void 次のスタブの誤りはどのスタブのものか分かる() {
-        register("find", "b", "none");
-        register("find", "a", "proceed()");
+        Stub b = register("find", "b", "none");
+        Stub a = register("find", "a", "proceed()");
         assertThat(catchThrowable(() -> service.find("x"))).isInstanceOf(StubExecutionException.class)
-                .hasMessageContaining(SERVICE + "#find(java.lang.String)@b: ReferenceError");
+                .hasMessageContaining(SERVICE + "#find(java.lang.String)@b: スクリプトを実行できません: ReferenceError");
+        assertThat(List.of(a, b)).extracting(Stub::failed).containsExactly(0L, 1L);
+        assertThat(List.of(a, b)).extracting(Stub::replaced).containsExactly(0L, 0L);
+        assertThat(b.failure()).startsWith("スクリプトを実行できません: ReferenceError");
+        assertThat(a.failure()).isNull();
     }
 
     @Test
@@ -187,8 +191,30 @@ class StubChainTest {
     @Test
     void 呼出しの対象のクラスに近いものを先にする() {
         registry.register(Finder.class.getName(), "find", "a", "'IF(' + proceed() + ')'");
-        register("find", "", "'クラス(' + proceed() + ')'");
+        register("find", "b", "'クラス(' + proceed() + ')'");
         assertThat(service.find("x")).isEqualTo("クラス(IF(元:x))");
+    }
+
+    /** 名前のない「いつも返す」スタブが、インタフェースに登録した名前のあるものを隠さないようにする。 */
+    @Test
+    void 名前のないものはどのクラスに登録しても最後にする() {
+        registry.register(Finder.class.getName(), "find", "a", "'IF(' + proceed() + ')'");
+        registry.register(Finder.class.getName(), "find", "", "'IF名前なし(' + proceed() + ')'");
+        register("find", "", "'クラス名前なし(' + proceed() + ')'");
+        assertThat(service.find("x")).isEqualTo("IF(クラス名前なし(IF名前なし(元:x)))");
+    }
+
+    @Test
+    void 先のスタブが次へ進まなければ後のスタブは動かなかったと数える() {
+        Stub c = register("find", "c", "proceed()");
+        Stub b = register("find", "b", "arg0 === 'b' ? 'B' : proceed()");
+        Stub a = register("find", "a", "arg0 === 'a' ? 'A' : arg0 === 'x' ? missing : proceed()");
+        assertThat(service.find("a")).isEqualTo("A");
+        assertThat(service.find("b")).isEqualTo("B");
+        assertThat(service.find("c")).isEqualTo("元:c");
+        assertThat(catchThrowable(() -> service.find("x"))).isInstanceOf(StubExecutionException.class);
+        assertThat(List.of(a, b, c)).extracting(Stub::runs).containsExactly(4L, 2L, 1L);
+        assertThat(List.of(a, b, c)).extracting(Stub::skipped).containsExactly(0L, 2L, 3L);
     }
 
     @Test

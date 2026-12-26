@@ -304,6 +304,28 @@ for (const keyed of [false, true]) {
       await expect(page.getByRole('region', { name: '結果' })).toContainText('11')
     })
 
+    test('画面と CLI: スタブが失敗した理由と、先に動くスタブに隠れていることが、一覧で分かる', async ({ page }) => {
+      await stack.putStub(SAMPLE, INT_STUB, 'if (arg0 < 0) 1')
+      expect((await stack.demoFetch(STUBBED1_URL)).status).toBe(500)
+      await page.goto(stack.consoleUrl)
+      const items = page.getByRole('region', { name: 'スタブ一覧' }).getByRole('listitem')
+      await expect(items).toContainText('1回動き、失敗しました')
+      const failure = items.getByText('最後の失敗: スクリプトが値を返していません。')
+      await expect(failure).toBeVisible()
+      // 誤りの色が、一覧の補足の色に負けない。
+      expect(await failure.evaluate((e) => getComputedStyle(e).color)).not.toBe(
+        await items.getByText('1回動き、失敗しました').evaluate((e) => getComputedStyle(e).color))
+      expect((await stack.runCli(['stub', 'list'])).stdout).toContain('  runs=1 replaced=0 failed=1 skipped=0\n  failure: スクリプトが値を返していません。')
+
+      const dir = test.info().outputPath('first')
+      mkdirSync(path.join(dir, SAMPLE), { recursive: true })
+      writeFileSync(path.join(dir, SAMPLE, 'toBeStubbed1(Integer,Integer)@a.js'), '7')
+      await stack.putStub(SAMPLE, INT_STUB, '9999')
+      expect((await stack.runCli(['stub', 'put', dir])).code).toBe(0)
+      expect(await stubbed1()).toBe('7')
+      await expect(items.nth(1)).toContainText('まだ動いていません。先に動くスタブが結果を返しています', { timeout: 10_000 })
+    })
+
     test('画面: 構文の誤りの場所を、改行を保って1回だけ示す', async ({ page }) => {
       await page.goto(stack.consoleUrl)
       await selectTarget(page, SAMPLE, 'toBeInvoked1(long,long)')

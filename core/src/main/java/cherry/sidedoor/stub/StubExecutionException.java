@@ -23,7 +23,23 @@ public class StubExecutionException extends RuntimeException {
 
     private static final long serialVersionUID = 1L;
 
-    StubExecutionException(String message, @Nullable Throwable cause) {
-        super(message, cause);
+    private final transient @Nullable Stub stub;
+
+    private final String reason;
+
+    /** @param reason 失敗した理由。スタブの一覧にも示す */
+    StubExecutionException(Stub stub, String reason, @Nullable Throwable cause) {
+        super("スタブが失敗しました: %s: %s".formatted(stub, reason), cause);
+        this.stub = stub;
+        this.reason = reason;
+    }
+
+    String reason() {
+        return reason;
+    }
+
+    /** そのスタブ自身が失敗したか。{@code proceed()} で動かした、次のスタブの失敗なら false。 */
+    boolean isFailureOf(Stub each) {
+        return stub == each;
     }
 }

@@ -47,6 +47,9 @@ public class StubInterception {
 
     private static final Logger LOG = LoggerFactory.getLogger(StubInterception.class);
 
+    private static final String NO_VALUE = "スクリプトが値を返していません。null を返すなら null と書いてください。"
+            + "条件に合わないときは proceed() を最後の式にしてください";
+
     private final StubRegistry registry;
 
     private final ScriptEvaluator scriptEvaluator;
@@ -111,6 +114,7 @@ public class StubInterception {
         try {
             return running.run(0);
         } finally {
+            running.countSkipped();
             if (call != null && !running.replaced) {
                 call.passedThrough();
             }
@@ -142,8 +146,11 @@ public class StubInterception {
 
         private final ProceedingJoinPoint pjp;
 
-        /** どれかのスタブが、結果を差し替えたか。 */
+        /** どれかのスタブが、結果を差し替えたか。失敗したときも、元の処理の結果ではないので含める。 */
         private boolean replaced;
+
+        /** 動かしたスタブの数。 */
+        private int reached;
 
         Chain(List<Stub> stubs, Invocation invocation, ProceedingJoinPoint pjp) {
             this.stubs = stubs;
@@ -156,16 +163,36 @@ public class StubInterception {
             if (position == stubs.size()) {
                 return pjp.proceed();
             }
+            reached = Math.max(reached, position + 1);
             Stub stub = stubs.get(position);
             ObservedProceed next = new ObservedProceed(() -> run(position + 1));
             try {
-                return execute(stub, invocation, next, pjp.getArgs());
-            } finally {
-                if (next.replaced()) {
-                    stub.countReplaced();
+                Object result = execute(stub, invocation, next, pjp.getArgs());
+                countReplaced(stub, next);
+                return result;
+            } catch (Throwable e) {
+                if (e instanceof StubExecutionException failure && failure.isFailureOf(stub)) {
+                    // 対象アプリが例外を捕まえると、理由がどこにも出ないので、ログにも残す。
+                    LOG.warn("{}", failure.getMessage());
+                    stub.countFailed(failure.reason());
                     replaced = true;
+                } else {
+                    countReplaced(stub, next);
                 }
+                throw e;
             }
+        }
+
+        private void countReplaced(Stub stub, ObservedProceed next) {
+            if (next.replaced()) {
+                stub.countReplaced();
+                replaced = true;
+            }
+        }
+
+        /** 先のスタブが次へ進まなかったので、動かなかったものを数える。 */
+        void countSkipped() {
+            stubs.subList(reached, stubs.size()).forEach(Stub::countSkipped);
         }
     }
 
@@ -188,6 +215,10 @@ public class StubInterception {
                     next.passedValue();
                     return scripted.value();
                 }
+                if (scripted.undefined()) {
+                    // 条件に合わないときの proceed() の書き忘れを、null に見せない。
+                    throw new StubExecutionException(stub, NO_VALUE, null);
+                }
                 result = valueConverter.convert(scripted.value(), returnType);
             }
             LOG.trace("スタブの値を返します: {} result={}", stub, result);
@@ -199,9 +230,9 @@ public class StubInterception {
                 next.threw(hostException);
                 throw hostException;
             }
-            throw new StubExecutionException("スタブを実行できません: %s: %s".formatted(stub, e.getMessage()), e);
+            throw new StubExecutionException(stub, "スクリプトを実行できません: " + e.getMessage(), e);
         } catch (ValueConversionException e) {
-            throw new StubExecutionException("スタブの値を返せません: %s: %s".formatted(stub, e.getMessage()), e);
+            throw new StubExecutionException(stub, "値を戻り値の型に変換できません: " + e.getMessage(), e);
         }
     }
 

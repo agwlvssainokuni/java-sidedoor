@@ -127,6 +127,12 @@ final class StubCommand {
                     n++;
                     String name = Json.str(s, "name");
                     lines.add(Json.str(s, "className") + "#" + Json.str(s, "method") + (name == null ? "" : "@" + name));
+                    lines.add("  runs=%s replaced=%s failed=%s skipped=%s".formatted(s.get("runs"), s.get("replaced"),
+                            s.get("failed"), s.get("skipped")));
+                    String failure = Json.str(s, "failure");
+                    if (failure != null) {
+                        lines.add(Render.indent("failure: " + failure, "  "));
+                    }
                     String script = Json.str(s, "script");
                     if (script != null) {
                         lines.add(Render.indent(script, "  "));

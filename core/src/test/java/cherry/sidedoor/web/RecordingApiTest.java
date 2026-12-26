@@ -197,6 +197,20 @@ class RecordingApiTest {
         return script.get("forms").valueStream().map(form -> form.get("form").stringValue()).toList();
     }
 
+    @Test
+    void スタブの一覧に失敗の理由と先のスタブに隠れて動かなかった回数を示す() {
+        putItemStub("a", "arg0 === 1 ? missing : 'A'");
+        putItemStub("b", "proceed()");
+        assertThat(app.get("/items/1").status()).isGreaterThanOrEqualTo(500);
+        assertThat(app.get("/items/2").body()).isEqualTo("A");
+        List<JsonNode> stubs = client.get("/stubs").json().get("stubs").valueStream().toList();
+        assertThat(stubs).hasSize(2).allSatisfy(stub -> assertThat(stub.get("className").stringValue()).isEqualTo(ITEMS));
+        assertThat(stubs).extracting(stub -> stub.toString().replaceFirst(".*\"runs\"", "\"runs\"")).containsExactly(
+                "\"runs\":2,\"replaced\":1,\"failed\":1,\"failure\":\"スクリプトを実行できません: ReferenceError: missing is not"
+                        + " defined (script.js:1:14)\",\"skipped\":0}",
+                "\"runs\":0,\"replaced\":0,\"failed\":0,\"skipped\":2}");
+    }
+
     private void putItemStub(String script) {
         putItemStub("", script);
     }

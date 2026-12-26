@@ -35,12 +35,17 @@ interface Props {
   onReload: () => void
 }
 
-/** 動いた回数と、そのうち結果を差し替えた回数の説明。 */
-export function runsText(runs: number, replaced: number): string {
-  if (runs === 0) return 'まだ動いていません'
-  if (replaced === runs) return `${runs}回動き、結果を差し替えました`
-  if (replaced === 0) return `${runs}回動きましたが、結果は差し替えていません`
-  return `${runs}回動き、うち${replaced}回は結果を差し替えました`
+/** 動いた回数と、そのうち結果を差し替えた回数、失敗した回数の説明。 */
+export function runsText({ runs, replaced, failed, skipped }: Pick<StubInfo, 'runs' | 'replaced' | 'failed' | 'skipped'>): string {
+  if (runs === 0) return skipped > 0 ? 'まだ動いていません。先に動くスタブが結果を返しています' : 'まだ動いていません'
+  if (failed === 0) {
+    if (replaced === runs) return `${runs}回動き、結果を差し替えました`
+    if (replaced === 0) return `${runs}回動きましたが、結果は差し替えていません`
+    return `${runs}回動き、うち${replaced}回は結果を差し替えました`
+  }
+  if (failed === runs) return `${runs}回動き、失敗しました`
+  if (replaced === 0) return `${runs}回動き、うち${failed}回は失敗しました`
+  return `${runs}回動き、うち${replaced}回は結果を差し替え、${failed}回は失敗しました`
 }
 
 const listKey = (s: StubInfo) => withStubName(`${s.className}#${s.method}`, s.name)
@@ -114,7 +119,8 @@ export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onR
                   {s.name && `@${s.name}`}
                 </span>
                 <span className="mono item-sub"><ClassName name={s.className} /></span>
-                <span className="item-sub">{runsText(s.runs, s.replaced)}</span>
+                <span className="item-sub">{runsText(s)}</span>
+                {s.failed > 0 && s.failure && <span className="item-sub item-failure">最後の失敗: {s.failure}</span>}
               </button>
               <Button
                 className="small"
