@@ -17,6 +17,7 @@
 package cherry.sidedoor.cli;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -57,6 +58,18 @@ class RecordStubCommandTest {
               {"form":"CONDITIONAL","name":"A-1,800.00","script":"// 注意: x\\n条件つき","notes":["x は含めていません"],"warnings":["条件を絞っています"]},
               {"form":"UNCONDITIONAL","script":"いつも","notes":[],"warnings":["いつも返します"]}]}""".formatted(CHARGE);
 
+    /** 勧めるものが2つ、勧めないものが1つ、作れないものが2つ。 */
+    private static final String REPLAY = """
+            {"stubs":[
+              {"call":4,"className":"a.b.Stock","method":"find(int)","difference":"VALUE","recommended":false,"name":"1",
+               "form":"CONDITIONAL","script":"見ただけ","notes":[],"warnings":[]},
+              {"call":6,"className":"a.b.Gateway","method":"%s","difference":"EXCEPTION","recommended":true,"name":"A-1,800.00",
+               "form":"CONDITIONAL","script":"// 注意: x\\n条件つき","notes":["x は含めていません"],"warnings":["ほかにも効きます"]},
+              {"call":8,"className":"a.b.Orders","method":"place(int)","difference":"CALL","recommended":true,
+               "form":"UNCONDITIONAL","script":"1","notes":[],"warnings":[]}],
+             "unavailable":[{"call":9,"className":"a.b.Files","method":"open()","difference":"CALL","reason":"ストリームです"},
+                            {"call":10,"className":"a.b.Files","method":"same()","reason":"ストリームです"}]}""".formatted(CHARGE);
+
     private static final String METHODS = """
             {"methods":[{"method":"%s","shortMethod":"charge(String,BigDecimal)"},
                         {"method":"place(int)","shortMethod":"place(int)"},
@@ -78,6 +91,7 @@ class RecordStubCommandTest {
     void setUp() {
         respond("/comparison", COMPARISON);
         respond("/record-script", SCRIPT);
+        respond("/replay", REPLAY);
         respond("/methods", METHODS);
     }
 
@@ -107,29 +121,34 @@ class RecordStubCommandTest {
     }
 
     @Test
-    void 候補から作りstub_putで使える名前で保存する() throws Exception {
+    void 勧められたものをまとめて作りstub_putで使える名前で保存する() throws Exception {
         Path dir = tmp.resolve("new/stubs");
         Run run = run(dir.toString());
         assertThat(run.code()).as(run.err()).isZero();
-        assertThat(requests).hasSize(3).startsWith("/comparison").last().isEqualTo("/methods?className=a.b.Gateway");
-        assertThat(requests.get(1).split("[?&]")).containsExactlyInAnyOrder("/record-script", "id=179828753400001",
-                "call=6", "target=179828753400003", "targetCall=7");
-        Path file = dir.resolve("a.b.Gateway").resolve("charge(String,BigDecimal)@A-1,800.00.js");
-        assertThat(files()).containsExactly(file);
-        assertThat(file).content().isEqualTo("// 注意: x\n条件つき\n");
+        assertThat(requests).hasSize(4).startsWith("/comparison").endsWith("/methods?className=a.b.Gateway",
+                "/methods?className=a.b.Orders");
+        assertThat(requests.get(1).split("[?&]")).containsExactlyInAnyOrder("/replay", "base=179828753400001",
+                "target=179828753400003");
+        Path charge = dir.resolve("a.b.Gateway").resolve("charge(String,BigDecimal)@A-1,800.00.js");
+        Path place = dir.resolve("a.b.Orders").resolve("place(int).js");
+        assertThat(files()).containsExactlyInAnyOrder(charge, place);
+        assertThat(charge).content().isEqualTo("// 注意: x\n条件つき\n");
         assertThat(run.out()).isEqualTo("""
+                compared: base=#1 target=#3
                 OK %s
                   target: a.b.Gateway#%s@A-1,800.00
-                  compared: base=#1 target=#3
                   form: CONDITIONAL
                   warning: x は含めていません
-                  warning: 条件を絞っています
-                """.formatted(file, CHARGE));
-        assertThat(ScriptFile.collect(List.of(dir))).singleElement().satisfies(made -> {
-            assertThat(made.className()).isEqualTo("a.b.Gateway");
-            assertThat(made.method()).isEqualTo("charge(String,BigDecimal)");
-            assertThat(made.name()).isEqualTo("A-1,800.00");
-        });
+                  warning: ほかにも効きます
+                OK %s
+                  target: a.b.Orders#place(int)
+                  form: UNCONDITIONAL
+                warning: スタブを作れません: a.b.Files#open(): ストリームです
+                total=2
+                """.formatted(charge, CHARGE, place));
+        assertThat(ScriptFile.collect(List.of(dir))).extracting(ScriptFile::className, ScriptFile::method, ScriptFile::name)
+                .containsExactlyInAnyOrder(tuple("a.b.Gateway", "charge(String,BigDecimal)", "A-1,800.00"),
+                        tuple("a.b.Orders", "place(int)", ""));
     }
 
     @Test
@@ -144,15 +163,15 @@ class RecordStubCommandTest {
     @Test
     void 勧める名前が違えば別のファイルになる() throws Exception {
         assertThat(run(tmp.toString()).code()).isZero();
-        respond("/record-script", SCRIPT.replace("A-1,800.00", "B-2,800.00"));
+        respond("/replay", REPLAY.replace("A-1,800.00", "B-2,800.00"));
         assertThat(run(tmp.toString()).code()).isZero();
         assertThat(files()).extracting(file -> file.getFileName().toString()).containsExactlyInAnyOrder(
-                "charge(String,BigDecimal)@A-1,800.00.js", "charge(String,BigDecimal)@B-2,800.00.js");
+                "charge(String,BigDecimal)@A-1,800.00.js", "charge(String,BigDecimal)@B-2,800.00.js", "place(int).js");
     }
 
     @Test
     void alwaysならいつも返す形にする() throws Exception {
-        Run run = run(tmp.toString(), "--always");
+        Run run = run(tmp.toString(), "--difference", "2", "--always");
         assertThat(files()).containsExactly(tmp.resolve("a.b.Gateway").resolve("charge(String,BigDecimal).js"));
         assertThat(files().getFirst()).hasContent("いつも\n");
         assertThat(run.out()).contains("form: UNCONDITIONAL\n", "warning: いつも返します")
@@ -160,16 +179,19 @@ class RecordStubCommandTest {
         // いつも返す形だけなら、alwaysでなくても、その形になる。
         respond("/record-script", "{\"className\":\"a.b.Gateway\",\"method\":\"" + CHARGE
                 + "\",\"forms\":[{\"form\":\"UNCONDITIONAL\",\"script\":\"1\",\"notes\":[],\"warnings\":[]}]}");
-        for (String[] args : List.of(new String[] { tmp.toString(), "--force" },
-                new String[] { tmp.toString(), "--force", "--always" })) {
+        for (String[] args : List.of(new String[] { tmp.toString(), "--force", "--difference", "2" },
+                new String[] { tmp.toString(), "--force", "--difference", "2", "--always" })) {
             assertThat(run(args).out()).contains("form: UNCONDITIONAL\n");
         }
     }
 
     @Test
-    void 候補のほかの違いを番号で選べる() throws Exception {
+    void 番号で選んだ違いの分だけを作れる() throws Exception {
         run(tmp.toString(), "--difference", "1");
-        assertThat(requests.get(1)).contains("call=4", "targetCall=5");
+        assertThat(requests.get(1).split("[?&]")).containsExactlyInAnyOrder("/record-script", "id=179828753400001",
+                "call=4", "target=179828753400003", "targetCall=5");
+        assertThat(files()).containsExactly(tmp.resolve("a.b.Gateway").resolve("charge(String,BigDecimal)@A-1,800.00.js"));
+        assertThat(files().getFirst()).content().contains("条件つき");
         for (String number : List.of("0", "4")) {
             Run run = run(tmp.toString(), "--difference", number);
             assertThat(run.code()).isEqualTo(1);
@@ -193,32 +215,42 @@ class RecordStubCommandTest {
     }
 
     @Test
-    void 違いがなければ取消しのスタブを勧める() throws Exception {
+    void 勧められるものがなければ理由を示し取消しのスタブを勧める() throws Exception {
         String none = "{\"base\":1,\"target\":2,\"differences\":[],\"outsideCalls\":true,\"rollbackPoints\":[%s]}";
-        respond("/comparison", none.formatted("{\"className\":\"a.B\",\"method\":\"m()\",\"script\":\"x\"}"));
+        String point = "{\"className\":\"a.B\",\"method\":\"m()\",\"script\":\"x\"}";
+        respond("/replay", REPLAY.replace("\"recommended\":true", "\"recommended\":false").replaceFirst("\"unavailable\":(?s:.*)", "\"unavailable\":[]}"));
+        respond("/comparison", none.formatted(point));
         Run run = run(tmp.toString());
         assertThat(run.code()).isEqualTo(1);
         assertThat(run.err()).contains("結果の違いがない", "--rollback");
         respond("/comparison", none.formatted(""));
         assertThat(run(tmp.toString()).err()).contains("結果の違いがない").doesNotContain("--rollback");
+        respond("/replay", REPLAY.replace("\"recommended\":true", "\"recommended\":false"));
+        assertThat(run(tmp.toString()).err()).isEqualTo("エラー: スタブを作れません: a.b.Files#open(): ストリームです\n");
         assertThat(files()).isEmpty();
 
-        respond("/comparison", COMPARISON.replace("\"suggested\":1", "\"suggested\":1,\"outsideCalls\":true"));
-        assertThat(run(tmp.toString()).out()).contains("warning: 記録した呼出しの外で失敗した可能性があります。--rollback で");
+        respond("/replay", REPLAY);
+        respond("/comparison", none.formatted(point));
+        assertThat(run(tmp.toString()).out()).contains("\nwarning: 記録した呼出しの外で失敗した可能性があります。--rollback で");
     }
 
     /** 人が直したものを消さない。 */
     @Test
-    void すでにあるファイルはforceを付けたときだけ置き換える() throws Exception {
+    void 内容の違うファイルがあれば1つも書かずforceを付けたときだけ置き換える() throws Exception {
         run(tmp.toString());
-        Path file = files().getFirst();
-        Files.writeString(file, "直した");
+        Path charge = tmp.resolve("a.b.Gateway").resolve("charge(String,BigDecimal)@A-1,800.00.js");
+        Path place = tmp.resolve("a.b.Orders").resolve("place(int).js");
+        assertThat(run(tmp.toString()).code()).as("同じ内容なら、作り直しても変わらない").isZero();
+        Files.writeString(place, "直した");
+        Files.delete(charge);
         Run run = run(tmp.toString());
         assertThat(run.code()).isEqualTo(1);
-        assertThat(run.err()).isEqualTo("エラー: ファイルがすでにあります。置き換えるなら --force を付けてください: " + file + "\n");
-        assertThat(file).hasContent("直した");
+        assertThat(run.err()).isEqualTo("エラー: 内容の違うファイルがすでにあります。置き換えるなら --force を付けてください: " + place + "\n");
+        assertThat(place).hasContent("直した");
+        assertThat(charge).doesNotExist();
         assertThat(run(tmp.toString(), "--force").code()).isZero();
-        assertThat(file).content().contains("条件つき");
+        assertThat(place).hasContent("1");
+        assertThat(charge).exists();
     }
 
     @Test
@@ -232,20 +264,26 @@ class RecordStubCommandTest {
     @Test
     void json出力は成功でも失敗でも1つの文書にする() throws Exception {
         JsonNode made = Json.MAPPER.readTree(run(tmp.toString(), "--format", "json").out());
-        assertThat(made.propertyNames()).containsExactly("file", "className", "method", "name", "base", "target",
-                "form", "warnings");
-        assertThat(made.path("file").asString()).isEqualTo(files().getFirst().toString());
+        assertThat(made.propertyNames()).containsExactly("base", "target", "stubs", "unavailable", "warnings");
         assertThat(made.path("base").asLong()).isEqualTo(179828753400001L);
-        assertThat(made.path("warnings").toString()).isEqualTo("[\"x は含めていません\",\"条件を絞っています\"]");
+        assertThat(made.path("stubs")).hasSize(2);
+        JsonNode charge = made.at("/stubs/0");
+        assertThat(charge.propertyNames()).containsExactly("file", "className", "method", "name", "form", "warnings");
+        assertThat(charge.path("file").asString()).isEqualTo(
+                tmp.resolve("a.b.Gateway").resolve("charge(String,BigDecimal)@A-1,800.00.js").toString());
+        assertThat(charge.path("warnings").toString()).isEqualTo("[\"x は含めていません\",\"ほかにも効きます\"]");
+        assertThat(made.at("/stubs/1").has("name")).isFalse();
+        assertThat(made.at("/unavailable/0/reason").asString()).isEqualTo("ストリームです");
 
+        Files.writeString(Path.of(charge.path("file").asString()), "直した");
         Run exists = run(tmp.toString(), "--format", "json");
         assertThat(exists.code()).isEqualTo(1);
-        assertThat(Json.MAPPER.readTree(exists.out()).path("error").asString()).startsWith("ファイルがすでにあります");
+        assertThat(Json.MAPPER.readTree(exists.out()).path("error").asString()).startsWith("内容の違うファイルがすでにあります");
     }
 
     @Test
     void 応答が失敗ならファイルを作らず理由を示す() throws Exception {
-        for (String path : List.of("/comparison", "/record-script", "/methods")) {
+        for (String path : List.of("/comparison", "/replay", "/methods")) {
             setUp();
             responses.put(path, FakeServer.Res.json(422, "{\"code\":\"SCRIPT_UNAVAILABLE\",\"message\":\"作れません\"}"));
             Run run = run(tmp.toString(), "--format", "json");
@@ -259,7 +297,7 @@ class RecordStubCommandTest {
     @Test
     void 引数の誤りは終了コード2で要求を送らない() throws Exception {
         for (String[] args : List.of(new String[0], new String[] { "d", "--difference", "1", "--rollback" },
-                new String[] { "d", "--rollback", "--always" }, new String[] { "d", "--difference", "x" })) {
+                new String[] { "d", "--rollback", "--always" }, new String[] { "d", "--always" }, new String[] { "d", "--difference", "x" })) {
             assertThat(run(args).code()).as(String.join(" ", args)).isEqualTo(2);
             assertThat(requests).isEmpty();
         }
