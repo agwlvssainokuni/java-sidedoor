@@ -18,6 +18,7 @@ import { useState } from 'react'
 import type { Failure, StubInfo } from '../types'
 import { simpleClassName, toShortMethod } from '../targets'
 import { Button } from './Button'
+import { ClassName } from './ClassName'
 import { FailureView } from './FailureView'
 
 interface Props {
@@ -88,7 +89,7 @@ export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onR
             <li key={`${s.className}#${s.method}`} className={isSel ? 'selected' : undefined}>
               <button type="button" className="item" onClick={() => onSelect(s)} aria-current={isSel ? 'true' : undefined} title={`${s.className}#${s.method}`}>
                 <span className="mono item-main">{toShortMethod(s.method)}</span>
-                <span className="mono item-sub">{s.className}</span>
+                <span className="mono item-sub"><ClassName name={s.className} /></span>
                 {s.runs !== undefined && <span className="item-sub">{runsText(s.runs, s.replaced)}</span>}
               </button>
               <Button

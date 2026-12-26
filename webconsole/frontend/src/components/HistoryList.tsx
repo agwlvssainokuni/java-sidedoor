@@ -17,6 +17,7 @@
 import { scriptPreview } from '../history'
 import type { HistoryEntry, HistoryFailure } from '../history'
 import { Button } from './Button'
+import { ClassName } from './ClassName'
 import { toShortMethod } from '../targets'
 
 const FAILURES: Record<HistoryFailure, string> = { THREW: '例外', ERROR: 'エラー' }
@@ -49,7 +50,7 @@ export function HistoryList({ entries, onSelect, onClear }: Props) {
               </span>
               <span className="mono item-arg">{scriptPreview(e.script)}</span>
               <span className="mono item-sub">
-                {e.className}
+                <ClassName name={e.className} />
                 {e.beanName && ` @${e.beanName}`}
               </span>
               <span className="item-sub">{new Date(e.at).toLocaleString('ja-JP')}</span>

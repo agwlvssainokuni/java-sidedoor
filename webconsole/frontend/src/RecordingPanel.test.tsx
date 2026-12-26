@@ -1078,11 +1078,23 @@ describe('記録のタブ: 1件の内容', () => {
 
 describe('記録のタブ: 古い対象アプリと失敗', () => {
   it.each([
-    ['PATH_NOT_FOUND の 404', () => json(404, { code: 'PATH_NOT_FOUND', message: 'no such path' })],
     ['code のない 404', () => json(404, { error: 'Not Found' })],
     ['JSON でない 404', () => new Response('<html>404</html>', { status: 404 })],
-  ])('%s は、対象アプリの core を新しくする必要があると示し、ほかのタブは使える', async (_n, res) => {
+  ])('%s は、API が見つからないと示し、直した後に取り直せる', async (_n, res) => {
     recordingStatus = res
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('tab', { name: '記録' }))
+    expect(await inRec().findByText('対象アプリに sidedoor の API が見つかりません(HTTP 404)')).toBeInTheDocument()
+    expect(inRec().getByText(/コンテキストパスを含む/)).toBeInTheDocument()
+    expect(inRec().queryByText(/core を新しく/)).not.toBeInTheDocument()
+    recordingStatus = null
+    await user.click(inRec().getByRole('button', { name: '取り直す' }))
+    expect(await inRec().findByText('記録していません')).toBeInTheDocument()
+  })
+
+  it('記録の API だけがなければ、対象アプリの core を新しくする必要があると示し、ほかのタブは使える', async () => {
+    recordingStatus = () => json(404, { code: 'PATH_NOT_FOUND', message: 'no such path' })
     const user = userEvent.setup()
     render(<App />)
     await user.click(screen.getByRole('tab', { name: '記録' }))

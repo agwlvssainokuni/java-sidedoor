@@ -199,6 +199,8 @@ class MakeTest {
             make('MakeTest$Member', {since: 'きのう'})             | MakeTest$Member の項目 since: java.lang.String の値を
             make('MakeTest$Result$Created', {count: null})       | の項目 count: null は int に変換できません
             make('MakeTest$Result$Rejected', {reason: ''})       | 理由がありません
+            make('MakeTest$Member', {note: Java.type('java.lang.Math').max}) | 値にできません: java.lang.Math.max。max() のように
+            make('MakeTest$Member', {note: () => 1})             | 対応する Java の値がありません
             make                                                 | make は関数なので、値にできません
             [make]                                               | make は関数なので、値にできません
             """)

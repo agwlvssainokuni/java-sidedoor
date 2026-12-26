@@ -20,6 +20,7 @@ import java.util.Map;
 
 import org.graalvm.polyglot.Value;
 import org.graalvm.polyglot.proxy.ProxyExecutable;
+import org.jspecify.annotations.Nullable;
 
 /**
  * スクリプトから呼ぶ {@code make("クラス名", {項目: 値})}。
@@ -41,11 +42,18 @@ final class MakeFunction implements ProxyExecutable {
         if (arguments.length == 0 || arguments.length > 2 || !arguments[0].isString()) {
             throw new MisuseException(USAGE);
         }
-        Object values = arguments.length == 1 ? Map.of()
-                : new ScriptValues(arguments[1].getContext()).toJava(arguments[1]);
+        Object values = arguments.length == 1 ? Map.of() : toJava(arguments[1]);
         if (!(values instanceof Map<?, ?> map)) {
             throw new MisuseException(USAGE);
         }
         return maker.make(arguments[0].asString(), map);
+    }
+
+    private static @Nullable Object toJava(Value value) {
+        try {
+            return new ScriptValues(value.getContext()).toJava(value);
+        } catch (ScriptException e) {
+            throw new MisuseException(String.valueOf(e.getMessage()), e);
+        }
     }
 }
