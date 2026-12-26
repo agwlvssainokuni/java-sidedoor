@@ -181,7 +181,7 @@
 
 | 対象 | 件数 |
 | :--- | ---: |
-| core(JUnit) | 668 |
+| core(JUnit) | 1467 |
 | demo(JUnit) | 72 |
 | cli(JUnit) | 65 |
 | webconsole サーバ(JUnit) | 40 |
