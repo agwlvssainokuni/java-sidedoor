@@ -9,7 +9,7 @@ const orderForm = $('order-form');
 const shipForm = $('ship-form');
 
 /** 最後に取得した在庫と注文。 */
-let snapshot = { customers: [], stocks: [], orders: [] };
+let snapshot = { customers: [], staff: [], stocks: [], orders: [] };
 /**
  * この画面から送った注文番号。注文が取り消されても、初期の状態に戻しても、新しい注文番号に使い回さない。
  * その番号に当てたスタブが残っていると、初めての注文のつもりでも効いてしまうため。
@@ -28,9 +28,9 @@ function money(value) {
 }
 
 /** 通信して、状態コードと本文(JSON でなければ null)を返す。通信できなければ network を立てる。 */
-async function call(method, path, body) {
+async function call(method, path, body, headers) {
   try {
-    const init = { method, headers: { Accept: 'application/json' } };
+    const init = { method, headers: { Accept: 'application/json', ...headers } };
     if (body !== undefined) {
       init.headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(body);
@@ -104,6 +104,7 @@ function fillSelect(select, items, value, label) {
 }
 
 function render() {
+  fillSelect($('staff'), snapshot.staff, (s) => s.id, (s) => s.id + ' ' + s.name);
   fillSelect($('customer'), snapshot.customers, (c) => c.id, (c) => c.id + ' ' + c.name);
   fillSelect($('product'), snapshot.stocks, (s) => s.productCode,
     (s) => s.productCode + ' ' + s.name + '(' + money(s.unitPrice) + '、在庫 ' + s.quantity + ')');
@@ -156,6 +157,12 @@ function newOrderNo() {
 
 // ---- 操作 ----
 
+/** 操作する人を、要求ヘッダにする。選べていなければ付けない。 */
+function staffHeader() {
+  const id = $('staff').value;
+  return id ? { 'X-Staff-Id': id } : undefined;
+}
+
 /**
  * 送っている間の二重の送信を防ぐ。ボタンを無効にするとフォーカスが外れ、続けて送り直せなくなるので、見た目だけ変える。
  */
@@ -196,7 +203,7 @@ orderForm.addEventListener('submit', async (event) => {
     sentOrderNos.add(no);
     const outcome = await call('POST', '/api/orders', {
       orderNo: no, customerId: $('customer').value, productCode: $('product').value, quantity: count,
-    });
+    }, staffHeader());
     let item = null;
     if (outcome.ok && outcome.data) {
       item = addResult('注文 ' + no, outcome, orderRows(outcome.data, [['決済番号', outcome.data.paymentNo]]));
@@ -214,7 +221,7 @@ shipForm.addEventListener('submit', async (event) => {
   if (!required(input)) return;
   const no = input.value.trim();
   await once(shipForm, async () => {
-    const outcome = await call('POST', '/api/shipments', { orderNo: no });
+    const outcome = await call('POST', '/api/shipments', { orderNo: no }, staffHeader());
     let item = null;
     if (outcome.ok && outcome.data) {
       item = addResult('出荷 ' + no, outcome, orderRows(outcome.data, [['伝票番号', outcome.data.trackingNo]]));

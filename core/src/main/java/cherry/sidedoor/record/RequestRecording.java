@@ -59,6 +59,9 @@ public final class RequestRecording {
 
     private int finishedCount;
 
+    /** コントローラに入る前の呼出しの数。まだ入っていなければ -1。 */
+    private int beforeHandler = -1;
+
     private final Snapshots results = new Snapshots(MAX_RESULT);
 
     /** 引数の写しのために、戻り値を写せなくならないようにする。 */
@@ -150,6 +153,13 @@ public final class RequestRecording {
         call.finish(finishedCount++, result, snapshot, thrown);
     }
 
+    /** これからコントローラに入ることを残す。非同期の処理の再開などで、もう一度入るときは、何もしない。 */
+    public synchronized void enterHandler() {
+        if (beforeHandler < 0) {
+            beforeHandler = calls.size();
+        }
+    }
+
     /** リクエストの処理から投げられた例外を残す。最初のものだけを残す。 */
     public synchronized void fail(Throwable e) {
         if (exception == null) {
@@ -164,8 +174,9 @@ public final class RequestRecording {
      */
     synchronized RequestRecord toRecord(long id, int status) {
         List<CallRecording> finished = calls.stream().filter(CallRecording::isFinished).toList();
+        int skipped = (int) calls.stream().limit(Math.max(beforeHandler, 0)).filter(CallRecording::isFinished).count();
         return new RequestRecord(id, startedAt, request, exception == null ? status : INTERNAL_SERVER_ERROR, exception,
                 truncated, IntStream.range(0, finished.size()).mapToObj(i -> finished.get(i).toRecord(i)).toList(),
-                results.size + argumentValues.size);
+                results.size + argumentValues.size, skipped < finished.size() ? skipped : 0);
     }
 }

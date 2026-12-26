@@ -105,7 +105,7 @@ final class ArgumentKeys {
         List<Key> items = keys.stream().filter(key -> key.item() != null).toList();
         // 結果が違うときは、呼出しを分けられるよう、すべて使う。
         if (uniform) {
-            List<Key> narrowed = narrow(items, record.calls().getFirst());
+            List<Key> narrowed = narrow(items, record.firstCall());
             keys.removeIf(key -> key.item() != null && !narrowed.contains(key));
         }
         items.stream().map(Key::position).distinct()

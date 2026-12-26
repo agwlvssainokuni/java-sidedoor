@@ -46,6 +46,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import cherry.sidedoor.stub.StubInterception;
 
@@ -80,6 +83,11 @@ class RecordedApplication {
         /** エラー画面と認証のフィルタから呼ばれる。 */
         String describe(int status) {
             return "status" + status;
+        }
+
+        /** 認証のフィルタとインターセプタから呼ばれる。 */
+        String authenticate(String by) {
+            return "user:" + by;
         }
     }
 
@@ -135,12 +143,36 @@ class RecordedApplication {
                             service.describe(403);
                             response.setStatus(403);
                         } else {
+                            if (request.getParameter("filtered") != null) {
+                                service.authenticate("filter");
+                            }
                             chain.doFilter(request, response);
                         }
                     }
                 });
         registration.setOrder(-100);
         return registration;
+    }
+
+    /** コントローラの前で認証する、アプリのインターセプタ。順序は指定しない。 */
+    @Bean
+    WebMvcConfigurer authenticationConfigurer(ItemService service) {
+        return new WebMvcConfigurer() {
+
+            @Override
+            public void addInterceptors(InterceptorRegistry registry) {
+                registry.addInterceptor(new HandlerInterceptor() {
+
+                    @Override
+                    public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+                        if (request.getParameter("intercepted") != null) {
+                            service.authenticate("interceptor");
+                        }
+                        return true;
+                    }
+                });
+            }
+        };
     }
 
     @RestController

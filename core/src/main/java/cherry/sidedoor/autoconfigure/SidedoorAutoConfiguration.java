@@ -35,6 +35,8 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import cherry.sidedoor.invoke.MethodInvoker;
 import cherry.sidedoor.record.CallRecorder;
@@ -49,6 +51,7 @@ import cherry.sidedoor.stub.StubScriptCombiner;
 import cherry.sidedoor.stub.StubScriptGenerator;
 import cherry.sidedoor.web.ApiJson;
 import cherry.sidedoor.web.RecordingFilter;
+import cherry.sidedoor.web.RecordingInterceptor;
 import cherry.sidedoor.web.RequestGuard;
 import cherry.sidedoor.web.RequestGuardFilter;
 import cherry.sidedoor.web.SidedoorServlet;
@@ -187,6 +190,25 @@ public class SidedoorAutoConfiguration {
             registration.setDispatcherTypes(DispatcherType.REQUEST, DispatcherType.ASYNC, DispatcherType.ERROR);
             registration.setOrder(FILTER_ORDER);
             return registration;
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+    @ConditionalOnClass(WebMvcConfigurer.class)
+    @ConditionalOnBooleanProperty(name = "sidedoor.api.enabled", matchIfMissing = true)
+    static class MvcConfiguration {
+
+        /** アプリのインターセプタが行う認証なども除けるよう、最後に動かす。 */
+        @Bean
+        WebMvcConfigurer sidedoorWebMvcConfigurer(CallRecorder recorder) {
+            return new WebMvcConfigurer() {
+
+                @Override
+                public void addInterceptors(InterceptorRegistry registry) {
+                    registry.addInterceptor(new RecordingInterceptor(recorder)).order(Ordered.LOWEST_PRECEDENCE);
+                }
+            };
         }
     }
 }

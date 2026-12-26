@@ -20,14 +20,16 @@ import java.util.List;
 
 import cherry.sidedoor.demo.shop.repository.Customer;
 import cherry.sidedoor.demo.shop.repository.Order;
+import cherry.sidedoor.demo.shop.repository.Staff;
 import cherry.sidedoor.demo.shop.repository.Stock;
 
 /**
- * 顧客・在庫・注文の一覧。
+ * 顧客・操作する人・在庫・注文の一覧。
  *
  * @param customers 顧客(顧客 ID の順)
+ * @param staff 操作する人(担当者 ID の順)
  * @param stocks 商品と在庫(商品コードの順)
  * @param orders 注文(新しい順)
  */
-public record ShopSnapshot(List<Customer> customers, List<Stock> stocks, List<Order> orders) {
+public record ShopSnapshot(List<Customer> customers, List<Staff> staff, List<Stock> stocks, List<Order> orders) {
 }
