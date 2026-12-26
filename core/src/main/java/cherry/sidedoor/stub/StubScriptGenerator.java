@@ -103,7 +103,7 @@ public class StubScriptGenerator {
 
         /** 写せなかったので、同じ結果にできない理由。同じ結果にできるなら null。 */
         @Nullable String unavailable() {
-            return exception == null && snapshot instanceof Omitted(var reason) ? reason : null;
+            return exception == null && snapshot instanceof Omitted(var reason, var _) ? reason : null;
         }
     }
 
@@ -407,7 +407,7 @@ public class StubScriptGenerator {
         if (exception.isMessageCut() || !exception.equals(ThrownException.of(made))) {
             notes.add("例外のメッセージが違います");
         }
-        if (contents instanceof Omitted(var reason)) {
+        if (contents instanceof Omitted(var reason, var _)) {
             notes.add("例外の、メッセージのほかの内容は確かめていません(" + reason + ")");
         } else if (contents != null) {
             SnapshotDifferences.of(contents, ValueSnapshot.ofThrown(made), new ScriptWriter(false, Set.of(), Set.of()))

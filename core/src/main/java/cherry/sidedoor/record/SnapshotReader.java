@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +37,7 @@ import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
 
+import cherry.sidedoor.record.SecretMask.Scope;
 import cherry.sidedoor.record.ValueSnapshot.Entries;
 import cherry.sidedoor.record.ValueSnapshot.Entry;
 import cherry.sidedoor.record.ValueSnapshot.Fields;
@@ -69,6 +71,8 @@ final class SnapshotReader {
     /** この文字数ごとに、値1つ分の大きさと数える。 */
     private static final int CHARACTERS_PER_VALUE = 32;
 
+    private final SecretMask mask;
+
     private int limit;
 
     private int size;
@@ -80,7 +84,8 @@ final class SnapshotReader {
     private final Set<Object> ancestors = Collections.newSetFromMap(new IdentityHashMap<>());
 
     /** @param limit 含む値の数の上限。長い文字列は、長さに応じて数える */
-    SnapshotReader(int limit) {
+    SnapshotReader(SecretMask mask, int limit) {
+        this.mask = mask;
         this.limit = limit;
         this.effort = (long) limit * MAX_EFFORT;
     }
@@ -109,15 +114,39 @@ final class SnapshotReader {
         }
     }
 
+    /** 隠す値に当たった。 */
+    private static final class SecretException extends UnreadableException {
+
+        private static final long serialVersionUID = 1L;
+
+        private final String mark;
+
+        SecretException(String mark) {
+            super(Omitted.SECRET);
+            this.mark = mark;
+        }
+
+        @Override
+        Omitted omitted() {
+            return new Omitted(Omitted.SECRET, mark);
+        }
+    }
+
     private interface Reading {
 
         ValueSnapshot read() throws IllegalAccessException;
     }
 
+    /** 1つの項目の値の写し方。 */
+    private interface ValueReading {
+
+        ValueSnapshot read(@Nullable Object value) throws IllegalAccessException;
+    }
+
     /** 項目の値の写し方。 */
     private interface FieldReading {
 
-        ValueSnapshot read(@Nullable Object value) throws IllegalAccessException;
+        ValueSnapshot read(@Nullable Object value, Scope scope) throws IllegalAccessException;
     }
 
     /** ここまでに写した大きさ。 */
@@ -126,21 +155,22 @@ final class SnapshotReader {
     }
 
     /** 値を写す。例外を投げない。 */
-    ValueSnapshot read(@Nullable Object value) {
-        return guard(value, () -> value(value));
+    ValueSnapshot read(@Nullable Object value, Scope scope) {
+        return guard(value, () -> value(value, scope));
     }
 
     /**
      * 引数を写す。null と標準の1つの値のほかは、アプリやフレームワークのクラスのオブジェクトだけを写し、その項目の値の中は
      * たどらない。ただし、メールアドレスの型のように、標準の値を1つだけ包んだものは写す。例外を投げない。
      */
-    ValueSnapshot readArgument(@Nullable Object value) {
+    ValueSnapshot readArgument(@Nullable Object value, Scope scope) {
         return guard(value, () -> {
             if (value == null || !isObject(value)) {
-                return single(value);
+                return single(value, scope);
             }
+            checkSecret(value, scope);
             spend(1);
-            return fields(value, this::singleOrWrapped);
+            return fields(value, scope, this::singleOrWrapped);
         });
     }
 
@@ -152,7 +182,8 @@ final class SnapshotReader {
     ValueSnapshot readThrown(Throwable thrown) {
         return guard(thrown, () -> {
             Class<?> type = thrown.getClass();
-            Map<String, ValueSnapshot> values = new LinkedHashMap<>(fields(thrown, this::value).values());
+            Map<String, ValueSnapshot> values = new LinkedHashMap<>(
+                    fields(thrown, Scope.SHAPE, this::value).values());
             Throwable cause = thrown.getCause();
             values.putIfAbsent("cause", cause == null ? new Null() : new Scalar(cause.getClass(), ""));
             for (Class<?> parent = type; parent != Throwable.class; parent = parent.getSuperclass()) {
@@ -169,8 +200,8 @@ final class SnapshotReader {
             throws IllegalAccessException {
         if (type.getName().equals("java.sql.SQLException")) {
             SQLException exception = (SQLException) thrown;
-            values.put("SQLState", value(exception.getSQLState()));
-            values.put("errorCode", value(exception.getErrorCode()));
+            values.put("SQLState", value(exception.getSQLState(), Scope.SHAPE));
+            values.put("errorCode", value(exception.getErrorCode(), Scope.SHAPE));
             return;
         }
         for (Field field : type.getDeclaredFields()) {
@@ -208,11 +239,19 @@ final class SnapshotReader {
         }
     }
 
-    private ValueSnapshot value(@Nullable Object value) throws IllegalAccessException {
+    private void checkSecret(Object value, Scope scope) throws IllegalAccessException {
+        String mark = mask.mark(value, scope);
+        if (mark != null) {
+            throw new SecretException(mark);
+        }
+    }
+
+    private ValueSnapshot value(@Nullable Object value, Scope scope) throws IllegalAccessException {
         if (value == null) {
             spend(1);
             return new Null();
         }
+        checkSecret(value, scope);
         Scalar scalar = scalar(value);
         if (scalar != null) {
             return scalar;
@@ -225,26 +264,28 @@ final class SnapshotReader {
             throw new UnreadableException(Omitted.CIRCULAR);
         }
         try {
-            return composite(value);
+            return composite(value, scope);
         } finally {
             ancestors.remove(value);
         }
     }
 
-    private ValueSnapshot singleOrWrapped(@Nullable Object value) throws IllegalAccessException {
-        if (value == null || !isObject(value) || ObjectFields.of(value.getClass()).fields().size() != 1) {
-            return single(value);
+    private ValueSnapshot singleOrWrapped(@Nullable Object value, Scope scope) throws IllegalAccessException {
+        if (value == null || !isWrapper(value)) {
+            return single(value, scope);
         }
+        checkSecret(value, scope);
         spend(1);
-        return fields(value, this::single);
+        return fields(value, scope, this::single);
     }
 
     /** null と、標準の1つの値だけを写す。 */
-    private ValueSnapshot single(@Nullable Object value) {
+    private ValueSnapshot single(@Nullable Object value, Scope scope) throws IllegalAccessException {
         if (value == null) {
             spend(1);
             return new Null();
         }
+        checkSecret(value, scope);
         checkBytes(value, MAX_ARGUMENT_BYTES);
         Scalar scalar = scalar(value);
         if (scalar == null) {
@@ -265,20 +306,20 @@ final class SnapshotReader {
         return scalar;
     }
 
-    private ValueSnapshot composite(Object value) throws IllegalAccessException {
+    private ValueSnapshot composite(Object value, Scope scope) throws IllegalAccessException {
         Class<?> type = value.getClass();
         switch (value) {
             case Optional<?> optional -> {
-                return new OptionalValue(type, optional.isEmpty() ? null : value(optional.orElseThrow()));
+                return new OptionalValue(type, optional.isEmpty() ? null : value(optional.orElseThrow(), scope));
             }
             case OptionalInt optional -> {
-                return new OptionalValue(type, optional.isEmpty() ? null : value(optional.getAsInt()));
+                return new OptionalValue(type, optional.isEmpty() ? null : value(optional.getAsInt(), scope));
             }
             case OptionalLong optional -> {
-                return new OptionalValue(type, optional.isEmpty() ? null : value(optional.getAsLong()));
+                return new OptionalValue(type, optional.isEmpty() ? null : value(optional.getAsLong(), scope));
             }
             case OptionalDouble optional -> {
-                return new OptionalValue(type, optional.isEmpty() ? null : value(optional.getAsDouble()));
+                return new OptionalValue(type, optional.isEmpty() ? null : value(optional.getAsDouble(), scope));
             }
             default -> {
             }
@@ -294,7 +335,7 @@ final class SnapshotReader {
             checkCount(kind, collection.size());
             List<ValueSnapshot> items = new ArrayList<>(collection.size());
             for (Object item : collection) {
-                items.add(value(item));
+                items.add(element(item, scope));
             }
             return new Items(kind, items);
         }
@@ -303,7 +344,8 @@ final class SnapshotReader {
             checkCount("Map", map.size());
             List<Entry> entries = new ArrayList<>(map.size());
             for (Map.Entry<?, ?> entry : map.entrySet()) {
-                entries.add(new Entry(value(entry.getKey()), value(entry.getValue())));
+                entries.add(new Entry(element(entry.getKey(), Scope.SHAPE),
+                        element(entry.getValue(), mask.entryScope(entry.getKey(), scope))));
             }
             return new Entries(entries);
         }
@@ -312,21 +354,35 @@ final class SnapshotReader {
             checkCount(TypeNames.of(type), length);
             List<ValueSnapshot> items = new ArrayList<>(length);
             for (int i = 0; i < length; i++) {
-                items.add(value(Array.get(value, i)));
+                items.add(element(Array.get(value, i), scope));
             }
             return new Items(TypeNames.of(type), items);
         }
         if (!isObject(value)) {
             throw new UnreadableException(TypeNames.of(type));
         }
-        return fields(value, this::value);
+        return fields(value, scope, this::value);
+    }
+
+    /** 並びの要素を隠すときは、並びの全体を写さない。隠した値の印は、並びの全体を表さないので残さない。 */
+    private ValueSnapshot element(@Nullable Object value, Scope scope) throws IllegalAccessException {
+        try {
+            return value(value, scope);
+        } catch (SecretException e) {
+            throw new UnreadableException(Omitted.SECRET);
+        }
     }
 
     /** 項目を読めば内容が分かる、アプリやフレームワークのクラスのオブジェクトか。 */
-    private static boolean isObject(Object value) {
+    static boolean isObject(Object value) {
         Class<?> type = value.getClass();
         return !(value instanceof Collection || value instanceof Map || type.isArray() || JdkValues.isJdk(type)
                 || TypeNames.isOpaque(type) || extendsJdk(type));
+    }
+
+    /** 値を1つだけ包んだオブジェクトか。 */
+    static boolean isWrapper(Object value) {
+        return isObject(value) && ObjectFields.of(value.getClass()).fields().size() == 1;
     }
 
     /** JDK のクラスを継承しているか。親から継承した値を読めない。列挙型も当てはまる。 */
@@ -357,12 +413,15 @@ final class SnapshotReader {
         }
     }
 
-    private Fields fields(Object value, FieldReading reading) throws IllegalAccessException {
+    private Fields fields(Object value, Scope scope, FieldReading reading) throws IllegalAccessException {
         ObjectFields objectFields = ObjectFields.of(value.getClass());
         boolean mayBeUnloaded = objectFields.mayBeUnloaded(value);
         Map<String, ValueSnapshot> values = new LinkedHashMap<>();
+        Iterator<Scope> scopes = mask.fieldScopes(value.getClass(), scope).iterator();
         for (Field field : objectFields.fields()) {
-            ValueSnapshot hidden = values.put(field.getName(), field(value, field, mayBeUnloaded, reading));
+            Scope fieldScope = scopes.next();
+            ValueSnapshot hidden = values.put(field.getName(),
+                    field(value, field, mayBeUnloaded, each -> reading.read(each, fieldScope)));
             if (hidden != null) {
                 values.put(Fields.HIDDEN + field.getName(), new Omitted("同じ名前の項目があります"));
             }
@@ -371,7 +430,7 @@ final class SnapshotReader {
     }
 
     /** 写せない項目があっても、ほかの項目は写す。 */
-    private ValueSnapshot field(Object owner, Field field, boolean mayBeUnloaded, FieldReading reading)
+    private ValueSnapshot field(Object owner, Field field, boolean mayBeUnloaded, ValueReading reading)
             throws IllegalAccessException {
         Object value = field.get(owner);
         if (mayBeUnloaded && SummaryWriter.isDefault(field, value)) {

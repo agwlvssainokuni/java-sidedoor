@@ -252,7 +252,7 @@ public class SidedoorServlet extends HttpServlet {
     }
 
     private Object getRecording(HttpServletRequest request) {
-        return new RecordingView(recorder.isEnabled());
+        return new RecordingView(recorder.isEnabled(), recorder.maskedNames());
     }
 
     private Object putRecording(HttpServletRequest request) throws Exception {
@@ -262,7 +262,7 @@ public class SidedoorServlet extends HttpServlet {
         }
         return audited(request, enabled.booleanValue() ? "RECORD_START" : "RECORD_STOP", null, null, null, () -> {
             recorder.setEnabled(enabled.booleanValue());
-            return new RecordingView(enabled.booleanValue());
+            return new RecordingView(enabled.booleanValue(), recorder.maskedNames());
         }, view -> "OK");
     }
 

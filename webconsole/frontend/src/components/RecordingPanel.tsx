@@ -226,6 +226,17 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
           対象アプリへのリクエストごとに、アスペクトの範囲のメソッドだけを記録します。引数と戻り値の要約と、スクリプトを作るための戻り値の写しが、対象アプリのメモリに残ります(新しい100件まで。止めても消えません)。
           {!enabled && '「自動で更新」は、記録中だけ働きます。'}
         </p>
+        {status.masked && (
+          <p className="hint">
+            {status.masked.length > 0 ? (
+              <>
+                パスワードなどの値(名前に {status.masked.join('、')} を含むもの)は隠して、<span className="mono">***(a1b2c3)</span> のように示します。かっこの中が同じなら、同じ値です。
+              </>
+            ) : (
+              'パスワードなどの値も、隠さずに残します(対象アプリの sidedoor.recording.mask が空です)。'
+            )}
+          </p>
+        )}
         <div ref={msgEl}>
           <OpStatus message={rec.msg} />
         </div>

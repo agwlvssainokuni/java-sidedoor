@@ -21,12 +21,12 @@ import { AUTO_REFRESH_MS, isUnsupported, recordsReset, selectPair, suggestPair }
 import type { PairIds } from './recording'
 import { sameJson } from './sameJson'
 import { useVisible } from './useVisible'
-import type { CallRef, Comparison, Failure, RecordDetail, RecordScript, RecordSummary } from './types'
+import type { CallRef, Comparison, Failure, RecordDetail, RecordingState, RecordScript, RecordSummary } from './types'
 
 export type RecordingStatus =
   | { kind: 'idle' } // 記録のタブをまだ開いていない
   | { kind: 'loading' }
-  | { kind: 'ready'; enabled: boolean }
+  | ({ kind: 'ready' } & RecordingState)
   | { kind: 'unsupported' }
   | { kind: 'failed'; failure: Failure }
 
@@ -145,7 +145,7 @@ export function useRecording(active: boolean) {
     setStatus({ kind: 'loading' })
     const r = await api.fetchRecording(c.signal)
     if (c.signal.aborted) return
-    if (r.ok) setStatus({ kind: 'ready', enabled: r.data.enabled })
+    if (r.ok) setStatus({ kind: 'ready', ...r.data })
     else if (isUnsupported(r.failure)) setStatus({ kind: 'unsupported' })
     else if (r.failure.type !== 'aborted') setStatus({ kind: 'failed', failure: r.failure })
   }, [])
@@ -192,8 +192,8 @@ export function useRecording(active: boolean) {
     autoCtl.current = null
     // 状態の取得の失敗は無視する(一覧の失敗を示す)。
     if (st.ok) {
-      const enabled = st.data.enabled
-      setStatus((p) => (p.kind === 'ready' && p.enabled === enabled ? p : { kind: 'ready', enabled }))
+      const next: RecordingStatus = { kind: 'ready', ...st.data }
+      setStatus((p) => (sameJson(p, next) ? p : next))
     }
     if (ls.ok) reflectList(ls.data)
     else if (ls.failure.type !== 'aborted') {
@@ -256,7 +256,7 @@ export function useRecording(active: boolean) {
       statusCtl.current?.abort() // 取得中の古い状態で、操作の結果を上書きしない
       const r = await api.putRecording(enabled)
       if (r.ok) {
-        setStatus({ kind: 'ready', enabled: r.data.enabled })
+        setStatus({ kind: 'ready', ...r.data })
         setMsg(NO_MSG)
         if (!enabled) void reloadList()
       } else {

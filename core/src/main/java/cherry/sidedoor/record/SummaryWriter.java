@@ -28,6 +28,8 @@ import java.util.function.IntConsumer;
 
 import org.jspecify.annotations.Nullable;
 
+import cherry.sidedoor.record.SecretMask.Scope;
+
 /** 1つの値を、短い文字列に要約する。形は {@code docs/architecture.md} の「呼出しの記録と比較」に示す。 */
 final class SummaryWriter {
 
@@ -46,14 +48,17 @@ final class SummaryWriter {
 
     private final StringBuilder text = new StringBuilder();
 
+    private final SecretMask mask;
+
     private boolean stopped;
 
-    private SummaryWriter() {
+    private SummaryWriter(SecretMask mask) {
+        this.mask = mask;
     }
 
-    static String summarize(@Nullable Object value) {
-        SummaryWriter writer = new SummaryWriter();
-        writer.append(value, 0);
+    static String summarize(@Nullable Object value, SecretMask mask, Scope scope) {
+        SummaryWriter writer = new SummaryWriter(mask);
+        writer.append(value, 0, scope);
         return writer.finish();
     }
 
@@ -85,17 +90,30 @@ final class SummaryWriter {
      *
      * @param nesting コレクションの入れ子の深さ
      */
-    private void append(@Nullable Object value, int nesting) {
-        append(value, nonNull -> appendDetail(nonNull, nesting));
+    private void append(@Nullable Object value, int nesting, Scope scope) {
+        append(value, nonNull -> {
+            if (!appendMark(nonNull, scope)) {
+                appendDetail(nonNull, nesting, scope);
+            }
+        });
     }
 
     /** 項目の値を書く。標準の型でなければ、型の名前だけにする。 */
-    private void appendBrief(@Nullable Object value) {
+    private void appendBrief(@Nullable Object value, Scope scope) {
         append(value, nonNull -> {
-            if (!appendScalar(nonNull)) {
-                text.append(brief(nonNull));
+            if (!appendMark(nonNull, scope) && !appendScalar(nonNull)) {
+                text.append(brief(nonNull, scope));
             }
         });
+    }
+
+    /** 隠す値なら、代わりの印を書く。隠さなければ、何も書かずに false を返す。 */
+    private boolean appendMark(Object value, Scope scope) throws IllegalAccessException {
+        String mark = mask.mark(value, scope);
+        if (mark != null) {
+            text.append(mark);
+        }
+        return mark != null;
     }
 
     /** 書けない値は、その部分だけを、書けなかった理由に置き換える。 */
@@ -114,36 +132,36 @@ final class SummaryWriter {
         }
     }
 
-    private void appendDetail(Object value, int nesting) throws IllegalAccessException {
+    private void appendDetail(Object value, int nesting, Scope scope) throws IllegalAccessException {
         if (appendScalar(value)) {
             return;
         }
         Class<?> type = value.getClass();
         if (value instanceof Optional<?> optional) {
             text.append("Optional[");
-            append(optional.orElseThrow(), nesting);
+            append(optional.orElseThrow(), nesting, scope);
             text.append(']');
         } else if (isContainer(value) && nesting >= MAX_NESTING) {
-            text.append(brief(value));
+            text.append(brief(value, scope));
         } else if (JdkValues.isCollection(value)) {
             Collection<?> collection = (Collection<?>) value;
             Iterator<?> iterator = collection.iterator();
-            appendItems('[', ']', collection.size(), _ -> append(iterator.next(), nesting + 1));
+            appendItems('[', ']', collection.size(), _ -> append(iterator.next(), nesting + 1, scope));
         } else if (JdkValues.isMap(value)) {
             Map<?, ?> map = (Map<?, ?>) value;
             Iterator<? extends Map.Entry<?, ?>> iterator = map.entrySet().iterator();
             appendItems('{', '}', map.size(), _ -> {
                 Map.Entry<?, ?> entry = iterator.next();
-                append(entry.getKey(), nesting + 1);
+                append(entry.getKey(), nesting + 1, Scope.SHAPE);
                 text.append('=');
-                append(entry.getValue(), nesting + 1);
+                append(entry.getValue(), nesting + 1, mask.entryScope(entry.getKey(), scope));
             });
         } else if (type.isArray()) {
-            appendItems('[', ']', Array.getLength(value), i -> append(Array.get(value, i), nesting + 1));
+            appendItems('[', ']', Array.getLength(value), i -> append(Array.get(value, i), nesting + 1, scope));
         } else if (isContainer(value) || TypeNames.isOpaque(type)) {
-            text.append(brief(value));
+            text.append(brief(value, scope));
         } else {
-            appendObject(value);
+            appendObject(value, scope);
         }
     }
 
@@ -160,7 +178,7 @@ final class SummaryWriter {
         text.append(size > MAX_ITEMS ? ", " + ELLIPSIS + "(全%d件)".formatted(size) : "").append(close);
     }
 
-    private void appendObject(Object value) throws IllegalAccessException {
+    private void appendObject(Object value, Scope scope) throws IllegalAccessException {
         text.append(TypeNames.of(value.getClass()));
         ObjectFields objectFields = ObjectFields.of(value.getClass());
         List<Field> fields = objectFields.fields();
@@ -168,6 +186,7 @@ final class SummaryWriter {
             return;
         }
         boolean mayBeUnloaded = objectFields.mayBeUnloaded(value);
+        List<Scope> scopes = mask.fieldScopes(value.getClass(), scope);
         text.append('{');
         for (int i = 0; i < Math.min(fields.size(), MAX_FIELDS) && !isFull(); i++) {
             Field field = fields.get(i);
@@ -176,7 +195,7 @@ final class SummaryWriter {
             if (mayBeUnloaded && isDefault(field, fieldValue)) {
                 text.append('?');
             } else {
-                appendBrief(fieldValue);
+                appendBrief(fieldValue, scopes.get(i));
             }
         }
         text.append(fields.size() > MAX_FIELDS ? ", " + ELLIPSIS + "(全%d項目)".formatted(fields.size()) : "")
@@ -236,11 +255,12 @@ final class SummaryWriter {
     }
 
     /** 中身のある値を、中身に深入りせずに表す。 */
-    private static String brief(Object value) {
+    private String brief(Object value, Scope scope) throws IllegalAccessException {
         if (value instanceof Optional<?> optional) {
             Object content = optional.orElseThrow();
-            SummaryWriter writer = new SummaryWriter();
-            return "Optional[" + (writer.appendScalar(content) ? writer.finish() : brief(content)) + "]";
+            SummaryWriter writer = new SummaryWriter(mask);
+            return "Optional[" + (writer.appendMark(content, scope) || writer.appendScalar(content) ? writer.finish()
+                    : brief(content, scope)) + "]";
         }
         if (JdkValues.isCollection(value)) {
             String type = value instanceof List ? "List" : value instanceof Set ? "Set" : "Collection";

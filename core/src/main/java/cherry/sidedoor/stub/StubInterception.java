@@ -118,7 +118,7 @@ public class StubInterception {
             String ownTransaction = ClassUtils.getQualifiedMethodName(method,
                     target == null ? null : AopUtils.getTargetClass(target));
             return recording.start(targets.of(invocation(pjp, signature)), ownTransaction,
-                    isVoid(method.getReturnType()), stubbed, pjp.getArgs());
+                    isVoid(method.getReturnType()), stubbed, signature.getParameterNames(), pjp.getArgs());
         } catch (Throwable e) {
             return null;
         }

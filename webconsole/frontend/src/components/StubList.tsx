@@ -38,7 +38,7 @@ export function runsText(runs: number, replaced: number | undefined): string {
   if (replaced === undefined) return `${runs}回動きました`
   if (replaced === runs) return `${runs}回動き、結果を差し替えました`
   if (replaced === 0) return `${runs}回動きましたが、結果は差し替えていません`
-  return `${runs}回動き、うち${replaced}回結果を差し替えました`
+  return `${runs}回動き、うち${replaced}回は結果を差し替えました`
 }
 
 export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onRemove, onClear, onReload }: Props) {

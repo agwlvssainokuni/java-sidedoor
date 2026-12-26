@@ -36,6 +36,8 @@ public class CallRecorder {
     /** すべての記録を合わせた、値の写しの大きさの上限。 */
     private static final long MAX_SNAPSHOTS = 500_000;
 
+    private final SecretMask mask;
+
     private volatile boolean enabled;
 
     /** 記録の対象のリクエストを処理しているスレッドの数。0 なら、スレッドごとの値を調べるまでもなく、記録しない。 */
@@ -51,6 +53,19 @@ public class CallRecorder {
 
     /** 最後にすべて消した時点の {@link #lastId}。 */
     private long clearedId;
+
+    public CallRecorder() {
+        this(new SecretMask(SecretMask.DEFAULT_NAMES));
+    }
+
+    public CallRecorder(SecretMask mask) {
+        this.mask = mask;
+    }
+
+    /** 値を隠す、引数や項目の名前。 */
+    public List<String> maskedNames() {
+        return mask.names();
+    }
 
     /** 記録しているか。 */
     public boolean isEnabled() {
@@ -68,7 +83,7 @@ public class CallRecorder {
      * @param request HTTP メソッドと、クエリを含むパス
      */
     public RequestRecording start(String request) {
-        return new RequestRecording(request);
+        return new RequestRecording(request, mask);
     }
 
     /** スレッドを、処理しているリクエストから離す。 */

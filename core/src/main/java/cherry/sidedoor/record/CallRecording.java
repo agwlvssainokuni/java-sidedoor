@@ -123,7 +123,7 @@ public final class CallRecording {
             if (returnsVoid) {
                 recording.finish(this, null, null, null);
             } else {
-                recording.finish(this, ValueSummary.of(value), recording.snapshot(value), null);
+                recording.finish(this, recording.summary(value, target), recording.snapshot(value, target), null);
             }
         } catch (Throwable e) {
             // 記録に残らないだけで、元の処理は続ける。
@@ -143,7 +143,7 @@ public final class CallRecording {
     public void threw(Throwable thrown) {
         try {
             rolledBack = false;
-            recording.finish(this, null, recording.snapshotThrown(thrown), ThrownException.of(thrown));
+            recording.finish(this, null, recording.snapshotThrown(thrown), recording.thrown(thrown));
         } catch (Throwable e) {
             // 記録に残らないだけで、元の処理は続ける。
         }

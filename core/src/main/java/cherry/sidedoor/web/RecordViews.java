@@ -41,7 +41,8 @@ final class RecordViews {
     private RecordViews() {
     }
 
-    record RecordingView(boolean enabled) {
+    /** @param masked 値を隠す、引数や項目の名前 */
+    record RecordingView(boolean enabled, List<String> masked) {
     }
 
     record RecordsView(List<RecordView> records) {

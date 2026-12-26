@@ -44,6 +44,7 @@ import cherry.sidedoor.integration.app.domain.CustomerJdbcRepository;
 import cherry.sidedoor.integration.app.domain.CustomerRepository;
 import cherry.sidedoor.integration.app.domain.PurchaseOrderRepository;
 import cherry.sidedoor.integration.app.service.CustomerImportService;
+import cherry.sidedoor.integration.app.service.CredentialService;
 import cherry.sidedoor.integration.app.service.CustomerService;
 import cherry.sidedoor.integration.app.service.EnrollmentService;
 import cherry.sidedoor.record.CallRecord;
@@ -351,6 +352,30 @@ class CallRecordingTest {
             assertThat(exception.get("type").stringValue()).isEqualTo(DuplicateKeyException.class.getName());
         }
 
+        /** 引数の名前は、コンパイル時の -parameters で残したものを使う。 */
+        @Test
+        void パスワードとそのハッシュ値はどの応答にも残らない() {
+            String path = "/api/credentials?currentPassword=open-sesame";
+            String json = "{\"customerName\": \"bob\", \"newPassword\": \"close-sesame\"}";
+            assertThat(user.send("POST", path, json).status()).isEqualTo(200);
+            JsonNode record = records(1).getFirst();
+            JsonNode call = calls(record).get(0);
+            assertTarget(call, CredentialService.class, "change(%s,java.lang.String)".formatted(CredentialService.Change.class.getName()));
+            String mark = "\\*\\*\\*\\([0-9a-f]{6}\\)";
+            assertThat(record.get("request").stringValue()).matches("POST /api/credentials\\?currentPassword=" + mark);
+            assertThat(call.at("/arguments/0").stringValue()).matches("Change\\{customerName=\"bob\", newPassword=" + mark + "\\}");
+            assertThat(call.at("/arguments/1").stringValue()).matches(mark);
+            assertThat(call.get("result").stringValue()).matches("Credential\\{customerName=\"bob\", encoded=" + mark + "\\}");
+            JsonNode script = recordScript(record, call);
+            assertThat(script.get("script").stringValue()).contains("arg0?.customerName?.() === \"bob\"");
+            assertThat(script.get("notes").toString()).contains("encoded は含めていません", "sidedoor.recording.mask");
+            assertThat(client.get("/sidedoor/v1/records").body() + client.get("/sidedoor/v1/record?id=" + record.get("id").longValue()).body()
+                    + script).doesNotContain("sesame", "$2");
+
+            assertThat(user.send("POST", path, json).status()).isEqualTo(200);
+            assertThat(calls(records(2).getFirst()).get(0).get("arguments")).isEqualTo(call.get("arguments"));
+        }
+
         @Test
         void 取消しのスタブを当てた成功には印を付け外した成功には付けない() {
             client.putStub(CustomerService.class, "register", RollbackStubTest.ROLLBACK);
@@ -510,10 +535,10 @@ class CallRecordingTest {
         TransactionSynchronizationManager.setCurrentTransactionName("a.Service.register");
         try {
             CallRecording outer = recording.start(new CallTarget("a.Service", "register(int)"), "a.Service.register",
-                    false, false, new Object[0]);
+                    false, false, null, new Object[0]);
             recording.start(new CallTarget("a.Service", "register(long)"), "a.Service.register", false, false,
-                    new Object[0]).returned(1);
-            recording.start(new CallTarget("a.Service", "find()"), "a.Service.find", false, false, new Object[0])
+                    null, new Object[0]).returned(1);
+            recording.start(new CallTarget("a.Service", "find()"), "a.Service.find", false, false, null, new Object[0])
                     .returned(1);
             outer.returned(1);
         } finally {

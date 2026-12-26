@@ -39,7 +39,7 @@ class CallRecorderTest {
     private final CallRecorder recorder = new CallRecorder();
 
     private static void call(RequestRecording recording, CallTarget target, Object... arguments) {
-        CallRecording call = recording.start(target, "a.Own.tx", false, false, arguments);
+        CallRecording call = recording.start(target, "a.Own.tx", false, false, null, arguments);
         if (call != null) {
             call.returned("result");
         }
@@ -101,7 +101,7 @@ class CallRecorderTest {
     @Test
     void 呼出しは1000件まで残し途中から記録しなかったことを示す() {
         RequestRecording recording = recorder.start("GET /");
-        CallRecording outer = recording.start(OUTER, "a.Own.tx", false, false, new Object[0]);
+        CallRecording outer = recording.start(OUTER, "a.Own.tx", false, false, null, new Object[0]);
         for (int i = 1; i <= 999; i++) {
             call(recording, INNER, i);
         }
@@ -122,7 +122,7 @@ class CallRecorderTest {
     @Test
     void 長い例外のメッセージとリクエストは切る() {
         RequestRecording recording = recorder.start("GET /" + "a".repeat(2000));
-        recording.start(OUTER, "a.Own.tx", false, false, new Object[0])
+        recording.start(OUTER, "a.Own.tx", false, false, null, new Object[0])
                 .threw(new IllegalStateException("m".repeat(2000)));
         recorder.finish(recording, 200);
         RequestRecord record = recorder.records().getFirst();
@@ -175,7 +175,7 @@ class CallRecorderTest {
             RequestRecording recording = recorder.start("GET /" + i);
             for (int j = 0; j < 20; j++) {
                 CallRecording call = recording.start(new CallTarget("a.B", "c(int)"), "a.B.c", false, false,
-                        new Object[0]);
+                        null, new Object[0]);
                 assertThat(call).isNotNull();
                 call.returned(numbers);
             }
@@ -185,7 +185,7 @@ class CallRecorderTest {
         assertThat(records).hasSize(26);
         assertThat(records.getLast().calls()).allSatisfy(call -> {
             assertThat(call.snapshot()).isInstanceOf(ValueSnapshot.Omitted.class);
-            assertThat(call.result()).isEqualTo(ValueSummary.of(numbers));
+            assertThat(call.result()).isEqualTo(ValueSummary.of(numbers, SecretMask.NONE, SecretMask.Scope.SHAPE));
         });
         assertThat(records.get(24).calls())
                 .allSatisfy(call -> assertThat(call.snapshot()).isInstanceOf(ValueSnapshot.Items.class));
@@ -195,7 +195,7 @@ class CallRecorderTest {
     void 写しを消してもスタブの印は残る() {
         RequestRecording recording = recorder.start("GET /");
         for (boolean stubbed : List.of(false, true, true)) {
-            CallRecording call = recording.start(INNER, "a.Own.tx", false, stubbed, new Object[] { 1 });
+            CallRecording call = recording.start(INNER, "a.Own.tx", false, stubbed, null, new Object[] { 1 });
             if (recording.toRecord(1, 200).calls().size() == 1) {
                 call.passedThrough();
             }
@@ -219,7 +219,7 @@ class CallRecorderTest {
             RequestRecording recording = recorder.start("GET /" + i);
             for (int j = 0; j < 20; j++) {
                 CallRecording call = recording.start(new CallTarget("a.B", "c(a.Item)"), "a.B.c", false, false,
-                        new Object[] { new Item("A" + j, j) });
+                        null, new Object[] { new Item("A" + j, j) });
                 assertThat(call).isNotNull();
                 call.returned(numbers);
             }

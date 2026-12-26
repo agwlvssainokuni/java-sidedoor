@@ -47,6 +47,12 @@ export interface MethodInfo {
   actualReturnType?: string
 }
 
+export interface RecordingState {
+  enabled: boolean
+  /** 値を隠す、引数や項目の名前。空なら何も隠さない。古い対象アプリでは付かない。 */
+  masked?: string[]
+}
+
 export interface StubInfo {
   className: string
   method: string

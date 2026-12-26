@@ -29,14 +29,14 @@ import org.jspecify.annotations.Nullable;
  */
 public sealed interface ValueSnapshot {
 
-    /** 値を、大きさの上限を設けずに写す。例外を投げない。 */
+    /** 値を、大きさの上限を設けず、何も隠さずに写す。例外を投げない。 */
     static ValueSnapshot of(@Nullable Object value) {
-        return new SnapshotReader(Integer.MAX_VALUE).read(value);
+        return new SnapshotReader(SecretMask.NONE, Integer.MAX_VALUE).read(value, SecretMask.Scope.SHAPE);
     }
 
-    /** 例外の、メッセージのほかの内容を写す。例外を投げない。 */
+    /** 例外の、メッセージのほかの内容を、何も隠さずに写す。例外を投げない。 */
     static ValueSnapshot ofThrown(Throwable thrown) {
-        return new SnapshotReader(Integer.MAX_VALUE).readThrown(thrown);
+        return new SnapshotReader(SecretMask.NONE, Integer.MAX_VALUE).readThrown(thrown);
     }
 
     /** 人が読むための、種類の名前。 */
@@ -120,10 +120,25 @@ public sealed interface ValueSnapshot {
         }
     }
 
-    /** 写せないもの。 */
-    record Omitted(String reason) implements ValueSnapshot {
+    /**
+     * 写せないもの。
+     *
+     * @param mark 隠した値の、同じ値かどうかを比べるための印。ほかの理由で写せないときや、並びの一部だけを隠すときは null
+     */
+    record Omitted(String reason, @Nullable String mark) implements ValueSnapshot {
 
         static final String CIRCULAR = "循環した参照";
+
+        static final String SECRET = "秘密の値なので隠しました。対象アプリの sidedoor.recording.mask で変えられます";
+
+        public Omitted(String reason) {
+            this(reason, null);
+        }
+
+        /** 秘密の値を隠したか。 */
+        public boolean isSecret() {
+            return reason.equals(SECRET);
+        }
 
         /** 外側の値への参照なので写さなかったか。どちらもそうなら、同じつながり方をしている。 */
         public boolean isCircular() {

@@ -142,7 +142,8 @@ final class ArgumentKeys {
     private List<Key> readable(int position) {
         List<ValueSnapshot> arguments = calls.stream().map(call -> call.argumentValues().get(position)).toList();
         if (arguments.stream().anyMatch(Omitted.class::isInstance)) {
-            return exclude(position, "写せない値なので");
+            return exclude(position, arguments.stream().anyMatch(argument -> argument instanceof Omitted omitted
+                    && omitted.isSecret()) ? "隠した値なので" : "写せない値なので");
         }
         if (arguments.stream().noneMatch(Fields.class::isInstance)) {
             return List.of(new Key(position, null, "arg" + position));

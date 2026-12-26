@@ -176,8 +176,10 @@
 `GET /recording`、`PUT /recording` の応答:
 
 ```json
-{ "enabled": true }
+{ "enabled": true, "masked": ["password", "passwd", "pwd", "passphrase", "secret"] }
 ```
+
+`masked` は、値を隠す引数や項目の名前(対象アプリの設定 `sidedoor.recording.mask`)。空なら何も隠さない。隠した値は、記録のどの項目でも `***(a1b2c3)` の形になる。かっこの中が同じなら同じ値で、対象アプリを起動し直すと変わる。見分け方は [architecture.md の「秘密の値」](architecture.md#秘密の値)にある。
 
 `GET /records`: 終わったリクエストを、新しい順に返す。新しいものから100件だけを残す。記録した呼出しが1つもないリクエストは残さない。クライアントが応答を受け取った直後には、まだ現れないことがある。
 
@@ -279,4 +281,4 @@
 
 比べるのは、戻り値か、投げた例外(型、メッセージ、原因の型、独自の項目)である。メソッドが引数のオブジェクトを書き換えることなど、ほかの作用は含まない。
 
-記録か呼出しがなければ `RECORD_NOT_FOUND`、結果の写しがなければ(大きすぎる、`InputStream` のように組み立てられないなど)理由とともに `SCRIPT_UNAVAILABLE`。
+記録か呼出しがなければ `RECORD_NOT_FOUND`、結果の写しがなければ(大きすぎる、秘密の値として隠した、`InputStream` のように組み立てられないなど)理由とともに `SCRIPT_UNAVAILABLE`。

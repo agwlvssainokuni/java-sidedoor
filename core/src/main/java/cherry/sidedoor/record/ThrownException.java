@@ -29,14 +29,18 @@ public record ThrownException(String type, @Nullable String message) {
     }
 
     public static ThrownException of(Throwable e) {
-        return new ThrownException(e.getClass().getName(), message(e));
+        return of(e, SecretMask.NONE);
+    }
+
+    static ThrownException of(Throwable e, SecretMask mask) {
+        return new ThrownException(e.getClass().getName(), message(e, mask));
     }
 
     /** 例外のメッセージだけは、アプリのクラスのメソッドを呼んで得る。得られなければ、その理由にする。 */
-    private static @Nullable String message(Throwable e) {
+    private static @Nullable String message(Throwable e, SecretMask mask) {
         try {
             String message = e.getMessage();
-            return message == null ? null : SummaryWriter.limit(message, MAX_MESSAGE);
+            return message == null ? null : SummaryWriter.limit(mask.maskText(message), MAX_MESSAGE);
         } catch (Throwable failure) {
             return "(メッセージを取得できません: " + failure.getClass().getName() + ")";
         }

@@ -28,6 +28,7 @@ import cherry.sidedoor.record.ValueSnapshot.Entries;
 import cherry.sidedoor.record.ValueSnapshot.Entry;
 import cherry.sidedoor.record.ValueSnapshot.Fields;
 import cherry.sidedoor.record.ValueSnapshot.Items;
+import cherry.sidedoor.record.ValueSnapshot.Omitted;
 import cherry.sidedoor.record.ValueSnapshot.OptionalValue;
 import cherry.sidedoor.record.ValueSnapshot.Scalar;
 
@@ -68,6 +69,8 @@ final class VolatileValues {
             case Fields(var type, var values) when target instanceof Fields(var other, var others) -> type == other
                     && values.keySet().equals(others.keySet())
                     && values.entrySet().stream().allMatch(entry -> isSame(entry, others));
+            // 隠した値の多くはハッシュ値で、同じパスワードでも毎回変わる。
+            case Omitted omitted when target instanceof Omitted other -> omitted.isSecret() && other.isSecret();
             default -> false;
         };
     }

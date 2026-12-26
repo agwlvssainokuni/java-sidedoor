@@ -206,6 +206,22 @@ describe('記録のタブ: 開始と停止', () => {
     expect(inRec().getByRole('button', { name: '記録を止める' })).toBeInTheDocument()
   })
 
+  it('値を隠す名前を示し、隠さない設定ならそのことを示す。古い対象アプリでは何も示さない', async () => {
+    const user = userEvent.setup()
+    const show = async (masked?: string[]) => {
+      recordingStatus = () => json(200, { enabled: false, ...(masked ? { masked } : {}) })
+      const { unmount } = render(<App />)
+      await openRecording(user)
+      await inRec().findByText('記録していません')
+      const text = inRec().getByText(/アスペクトの範囲のメソッドだけを記録します/).closest('section, [role=tabpanel]')?.textContent ?? ''
+      unmount()
+      return text
+    }
+    expect(await show(['password', 'token'])).toContain('名前に password、token を含むもの)は隠して、***(a1b2c3) のように示します')
+    expect(await show([])).toContain('隠さずに残します')
+    expect(await show()).not.toContain('隠')
+  })
+
   it('記録中は「記録を止める」で停止し、一覧を取り直す', async () => {
     enabled = true
     const user = userEvent.setup()

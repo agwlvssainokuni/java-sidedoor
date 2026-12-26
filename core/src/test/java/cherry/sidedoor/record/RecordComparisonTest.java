@@ -75,13 +75,13 @@ class RecordComparisonTest {
     }
 
     private static CallRecording start(RequestRecording recording, CallTarget target, boolean returnsVoid) {
-        CallRecording call = recording.start(target, "a.Own.tx", returnsVoid, false, new Object[0]);
+        CallRecording call = recording.start(target, "a.Own.tx", returnsVoid, false, null, new Object[0]);
         assertThat(call).isNotNull();
         return call;
     }
 
     private static RequestRecord record(int status, Call... calls) {
-        RequestRecording recording = new RequestRecording("POST /");
+        RequestRecording recording = new RequestRecording("POST /", SecretMask.NONE);
         Stream.of(calls).forEach(each -> each.addTo(recording));
         return recording.toRecord(1, status);
     }
@@ -203,7 +203,7 @@ class RecordComparisonTest {
 
     /** 値が index で決まり、比べる側では違う呼出し。 */
     private static CallRecord valued(int index, CallTarget target, Object value, boolean replaced) {
-        return new CallRecord(index, 0, index, target, List.of(), List.of(), ValueSummary.of(value), null,
+        return new CallRecord(index, 0, index, target, List.of(), List.of(), ValueSummary.of(value, SecretMask.NONE, SecretMask.Scope.SHAPE), null,
                 value instanceof Exception e ? ThrownException.of(e) : null, null, false, false, false, replaced,
                 replaced, false);
     }
@@ -259,11 +259,11 @@ class RecordComparisonTest {
         CallTarget store = new CallTarget("a.Store", "insert()");
         // 終わる順は、audit、store、register。
         RequestRecord base = recordOf(200,
-                new CallRecord(0, 0, 0, audit, List.of(), List.of(), ValueSummary.of(1), null, null, null, true, false,
+                new CallRecord(0, 0, 0, audit, List.of(), List.of(), ValueSummary.of(1, SecretMask.NONE, SecretMask.Scope.SHAPE), null, null, null, true, false,
                         true, false, false, false),
-                new CallRecord(1, 0, 2, REGISTER, List.of(), List.of(), ValueSummary.of(1), null, null, null, false,
+                new CallRecord(1, 0, 2, REGISTER, List.of(), List.of(), ValueSummary.of(1, SecretMask.NONE, SecretMask.Scope.SHAPE), null, null, null, false,
                         true, true, false, false, false),
-                new CallRecord(2, 1, 1, store, List.of(), List.of(), ValueSummary.of(1), null, null, null, false, false,
+                new CallRecord(2, 1, 1, store, List.of(), List.of(), ValueSummary.of(1, SecretMask.NONE, SecretMask.Scope.SHAPE), null, null, null, false, false,
                         false, false, false, false));
         RequestRecord target = recordOf(409, valued(0, audit, 1, false), valued(1, store, 0, false));
         RecordComparison comparison = RecordComparison.of(base, target);
