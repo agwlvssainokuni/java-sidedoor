@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { firstCallLabel, formatStarted, isFailedStatus, isReplaced, recordNo, ROLLBACK_INSIDE_SCRIPT, ROLLBACK_SCRIPT } from '../recording'
+import { firstCallLabel, formatStarted, isFailedStatus, isReplaced, recordNo } from '../recording'
 import type { OpMessage, ScriptShape, ScriptShapeId } from './OpStatus'
 import type { ListedRecord, RecordScript } from '../types'
 import { reveal } from '../reveal'
@@ -327,9 +327,7 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
               script={script}
               onPrepare={(c, m) => onPrepareStub(c, m)}
               onPrepareRollback={(p) =>
-                p.transactionInside
-                  ? onPrepareStub(p.className, p.method, rollbackShape(ROLLBACK_INSIDE_SCRIPT, ROLLBACK_INSIDE_MESSAGE))
-                  : onPrepareStub(p.className, p.method, rollbackShape(ROLLBACK_SCRIPT, ROLLBACK_MESSAGE))
+                onPrepareStub(p.className, p.method, rollbackShape(p.script, p.transactionInside ? ROLLBACK_INSIDE_MESSAGE : ROLLBACK_MESSAGE))
               }
             />
           )}

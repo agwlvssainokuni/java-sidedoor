@@ -52,6 +52,7 @@ import cherry.sidedoor.integration.app.domain.CustomerJdbcRepository;
 import cherry.sidedoor.integration.app.domain.CustomerRepository;
 import cherry.sidedoor.integration.app.domain.Product;
 import cherry.sidedoor.integration.app.service.CustomerService;
+import cherry.sidedoor.stub.RollbackScript;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 
@@ -62,25 +63,11 @@ class RollbackStubTest {
             const tx = Java.type('org.springframework.transaction.interceptor.TransactionAspectSupport').currentTransactionStatus()
             """;
 
-    /** 文書に示した、更新を取り消す書き方。 */
-    static final String ROLLBACK = CURRENT_STATUS + """
-            const result = proceed()
-            tx.flush()
-            tx.setRollbackOnly()
-            result
-            """;
+    /** トランザクションの中で動くときの、更新を取り消すスクリプト。比べた結果に付くものと同じ。 */
+    static final String ROLLBACK = RollbackScript.of(false);
 
-    /** 文書に示した、トランザクションの外で動くときの書き方。 */
-    static final String ROLLBACK_WITH_TEMPLATE = """
-            const manager = appctx.getBean(Java.type('org.springframework.transaction.PlatformTransactionManager').class)
-            const Template = Java.type('org.springframework.transaction.support.TransactionTemplate')
-            new Template(manager).execute(tx => {
-                const result = proceed()
-                tx.flush()
-                tx.setRollbackOnly()
-                return result
-            })
-            """;
+    /** トランザクションの外で動くときのもの。 */
+    static final String ROLLBACK_WITH_TEMPLATE = RollbackScript.of(true);
 
     /** 失敗した呼出しの、例外の型。 */
     private static String thrown(Response response) {
@@ -146,7 +133,7 @@ class RollbackStubTest {
             assertThat(thrown(client.invoke(CustomerService.class, "register", "['alice']")))
                     .isEqualTo(DataIntegrityViolationException.class.getName());
 
-            client.putStub(CustomerService.class, "register", ROLLBACK.replace("tx.flush()\n", ""));
+            client.putStub(CustomerService.class, "register", ROLLBACK.replace("tx.flush()", ""));
             assertThat(register("alice").status()).isEqualTo(200);
         }
 

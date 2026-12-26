@@ -30,6 +30,7 @@ import cherry.sidedoor.record.RecordPairs;
 import cherry.sidedoor.record.RecordPairs.Pair;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.record.ThrownException;
+import cherry.sidedoor.stub.RollbackScript;
 import cherry.sidedoor.stub.StubScript;
 import cherry.sidedoor.web.InvocationView.Outcome;
 
@@ -153,12 +154,13 @@ final class RecordViews {
         }
     }
 
+    /** @param script そこに登録する、更新だけを取り消すスクリプト */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record RollbackPointView(String className, String method, @Nullable Boolean transactionInside) {
+    record RollbackPointView(String className, String method, @Nullable Boolean transactionInside, String script) {
 
         static RollbackPointView of(RecordComparison.RollbackPoint point) {
             return new RollbackPointView(point.target().className(), point.target().method(),
-                    trueOrNull(point.transactionInside()));
+                    trueOrNull(point.transactionInside()), RollbackScript.of(point.transactionInside()));
         }
     }
 
