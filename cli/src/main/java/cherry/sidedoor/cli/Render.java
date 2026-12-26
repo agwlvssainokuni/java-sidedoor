@@ -57,6 +57,11 @@ final class Render {
         return d;
     }
 
+    /** 失敗した応答の説明を、ほかの文に続けられる形にしたもの。 */
+    static String reason(Api.Reply reply) {
+        return String.join("\n  ", failure(reply)).replaceFirst("^error: ", "");
+    }
+
     /** 例外と原因の連鎖。スタックトレースは最も外側のものだけ、先頭の数行を出す。 */
     static void exception(List<String> out, String label, @Nullable JsonNode ex, boolean withStack) {
         for (int depth = 0; ex != null && ex.isObject() && depth < MAX_CAUSES; depth++) {

@@ -51,7 +51,7 @@ abstract class BaseCommand implements Callable<Integer> {
             // 失敗しても、標準出力は1つの JSON 文書にする。応答の本文がなければ、error だけの文書にする。
             root().printJson(reply.body() != null ? reply.body() : error(reply.error()));
         }
-        root().err().println("エラー: " + String.join("\n  ", Render.failure(reply)).replaceFirst("^error: ", ""));
+        root().err().println("エラー: " + Render.reason(reply));
         return 1;
     }
 
