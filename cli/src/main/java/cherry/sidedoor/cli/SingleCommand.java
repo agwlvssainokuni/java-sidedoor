@@ -49,21 +49,15 @@ abstract class SingleCommand extends BaseCommand {
         try (Api api = new Api(settings)) {
             reply = api.call(httpMethod(), path(), query, jsonBody());
         }
-        boolean ok = reply.ok();
         JsonNode body = reply.body();
+        if (body == null || !reply.ok()) {
+            return fail(settings, reply);
+        }
         if (settings.json()) {
-            // 失敗しても標準出力は1つの JSON 文書にする。応答本文がなければ error だけの文書にする
-            if (body != null) {
-                root().printJson(body);
-            } else {
-                root().printJson(Json.MAPPER.createObjectNode().put("error", reply.error()));
-            }
-        } else if (body != null && ok) {
+            root().printJson(body);
+        } else {
             textLines(body).forEach(root().out()::println);
         }
-        if (!ok) {
-            root().err().println("エラー: " + String.join("\n  ", Render.failure(reply)).replaceFirst("^error: ", ""));
-        }
-        return ok ? 0 : 1;
+        return 0;
     }
 }

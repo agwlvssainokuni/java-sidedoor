@@ -30,6 +30,7 @@ import cherry.sidedoor.record.CallRecorder;
 import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.record.RequestRecording;
+import cherry.sidedoor.stub.RollbackScript;
 import cherry.sidedoor.web.RecordViews.CallView;
 import cherry.sidedoor.web.RecordViews.ComparisonView;
 import cherry.sidedoor.web.RecordViews.RecordView;
@@ -92,8 +93,8 @@ class RecordViewsTest {
                 + "\"method\":\"c()\",\"arguments\":[],\"outcome\":\"RETURNED\",\"transactionInside\":true}");
         RequestRecord record = new RequestRecord(1, OffsetDateTime.parse("2026-01-02T03:04:05.678+09:00"), "POST /", 200,
                 null, false, List.of(call), 0, 0);
-        assertThat(json.format(ComparisonView.of(record, record))).endsWith(
-                "\"rollbackPoints\":[{\"className\":\"a.B\",\"method\":\"c()\",\"transactionInside\":true}]}");
+        assertThat(json.format(ComparisonView.of(record, record))).endsWith("\"rollbackPoints\":[{\"className\":\"a.B\","
+                + "\"method\":\"c()\",\"transactionInside\":true,\"script\":" + json.format(RollbackScript.of(true)) + "}]}");
     }
 
     /** 要約は同じでも、12件目からが違う並びを返す。 */
@@ -122,6 +123,7 @@ class RecordViewsTest {
     @Test
     void 取消しになったかどうかは比較の違いにならない() {
         assertThat(json.format(ComparisonView.of(record(true, true), record(false, false)))).isEqualTo(
-                "{\"base\":1,\"target\":1,\"differences\":[],\"rollbackPoints\":[{\"className\":\"a.B\",\"method\":\"c0()\"}]}");
+                "{\"base\":1,\"target\":1,\"differences\":[],\"rollbackPoints\":[{\"className\":\"a.B\",\"method\":\"c0()\",\"script\":"
+                        + json.format(RollbackScript.of(false)) + "}]}");
     }
 }

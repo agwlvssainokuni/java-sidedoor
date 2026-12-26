@@ -396,7 +396,7 @@ class CallRecordingTest {
             assertThat(rolledBack(thrown)).isEmpty();
 
             client.putStub(CustomerService.class, "register", RollbackStubTest.ROLLBACK
-                    + "throw new (Java.type('java.lang.IllegalStateException'))('x')");
+                    + "\nthrow new (Java.type('java.lang.IllegalStateException'))('x')");
             JsonNode cancelled = recorded("/api/customers/bob", 500);
             assertThat(calls(cancelled).get(0).get("outcome").stringValue()).isEqualTo("THREW");
             assertThat(rolledBack(cancelled)).isEmpty();

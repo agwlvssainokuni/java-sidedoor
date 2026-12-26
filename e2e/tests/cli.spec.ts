@@ -136,7 +136,7 @@ for (const keyed of [false, true]) {
       // 記録を省いても、番号で指定しても、同じ組を比べる。
       const compared = await stack.runCli(['record', 'compare'])
       expect(compared.code).toBe(0)
-      expect(compared.stdout.trimEnd().split(/\r?\n/).at(-1)).toMatch(/^candidate: EXCEPTION .*\.PaymentGateway#charge\(java\.lang\.String,java\.math\.BigDecimal\)$/)
+      expect(compared.stdout.trimEnd().split(/\r?\n/).at(-1)).toMatch(/^candidate: \[\d+\] EXCEPTION .*\.PaymentGateway#charge\(java\.lang\.String,java\.math\.BigDecimal\)$/)
       expect((await stack.runCli(['record', 'compare', '--base', '1', '--target', '#2'])).stdout).toBe(compared.stdout)
 
       const show = await stack.runCli(['record', 'show', '2'])
@@ -146,6 +146,48 @@ for (const keyed of [false, true]) {
 
       expect((await stack.runCli(['record', 'stop'])).stdout).toContain('recording=false')
       expect((await stack.runCli(['record', 'clear'])).stdout).toContain('removed=2')
+    })
+
+    test('record stub と stub put だけで、2回目に失敗する注文を、成功するまで直せる', async () => {
+      const order = async (orderNo: string) =>
+        (await stack.demoFetch('/api/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ orderNo, customerId: 'C001', productCode: 'P002', quantity: 1 }),
+        })).status
+      const dir = scriptDir({})
+      const cli = async (...args: string[]) => {
+        const r = await stack.runCli(args)
+        expect(r.code, r.stderr).toBe(0)
+        return r.stdout
+      }
+      await cli('record', 'start')
+      expect(await order('CLI-2')).toBe(201)
+      const made: string[] = []
+      while (await order('CLI-2') !== 201) {
+        expect(made.length).toBeLessThan(3)
+        made.push(await cli('record', 'stub', dir))
+        await cli('stub', 'put', dir)
+      }
+      expect(made.map((out) => /target: .*\.(\w+#\w+)\(/.exec(out)?.[1])).toEqual(['PaymentGateway#charge', 'OrderRepository#insert'])
+
+      // 別の注文の分は、登録済みのスクリプトに書き足す。直したファイルを消さないよう、上書きには --force が要る。
+      expect(await order('CLI-3')).toBe(201)
+      expect(await order('CLI-3')).toBe(409)
+      expect((await stack.runCli(['record', 'stub', dir])).stderr).toContain('--force')
+      expect(await cli('record', 'stub', dir, '--force')).toContain('form: combined')
+      await cli('stub', 'put', dir)
+      expect(await order('CLI-3')).toBe(409)
+      await cli('record', 'stub', dir, '--force')
+      await cli('stub', 'put', dir)
+      expect(await order('CLI-3')).toBe(201)
+      expect(await order('CLI-2')).toBe(201)
+
+      // 更新だけを取り消すスタブ。
+      await cli('stub', 'clear')
+      expect(await cli('record', 'stub', dir, '--rollback')).toMatch(/target: .*OrderService#place\(/)
+      await cli('record', 'stop')
+      await cli('record', 'clear')
     })
 
     test('存在しない DIR は 2', async () => {

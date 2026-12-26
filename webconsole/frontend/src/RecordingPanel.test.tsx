@@ -21,7 +21,6 @@ import { App } from './App'
 import { type FakeServer, installFakeServer } from './testing/fakeServer'
 import { type User, deferred, flush, json, settle, tick, useTimers } from './testing/helpers'
 import { reveal } from './reveal'
-import { ROLLBACK_INSIDE_SCRIPT } from './recording'
 import type { ListedRecord, SuggestedPair } from './types'
 
 // スクロールの量は reveal.test.ts で確かめる。ここでは、呼ばれるかどうかだけを見る。
@@ -32,7 +31,8 @@ const SVC = 'a.b.CustomerService'
 const REPO = 'a.b.CustomerRepository'
 const REGISTER = 'register(java.lang.String)'
 const FIND = 'findByName(java.lang.String)'
-const ROLLBACK_HEAD = "const tx = Java.type('org.springframework.transaction.interceptor.TransactionAspectSupport').currentTransactionStatus()"
+/** 応答に付く、更新だけを取り消すスクリプト。 */
+const ROLLBACK = 'const result = proceed()\ntx.setRollbackOnly()\nresult'
 
 const summary = (id: number, request: string, status: number, callCount = 2): ListedRecord => ({
   id, startedAt: '2026-12-24T10:00:05.123+09:00', request, status, callCount,
@@ -78,7 +78,7 @@ const diffPresence = {
 }
 const COMPARISON = {
   base: 12, target: 13, differences: [diffPresence], suggested: 0,
-  rollbackPoints: [{ className: SVC, method: REGISTER }],
+  rollbackPoints: [{ className: SVC, method: REGISTER, script: ROLLBACK }],
 }
 
 const SCRIPT_OK = { className: REPO, method: FIND, script: '// 記録 #12\nOptional.empty()', notes: [] as string[], conditional: false, registered: false }
@@ -811,7 +811,7 @@ describe('記録のタブ: 比較の結果', () => {
     const ORDER = '候補の呼出しを囲むものを、先に並べています。'
     await compare(user)
     expect(inRec().getByRole('region', { name: '更新を取り消す場所' })).not.toHaveTextContent(ORDER)
-    comparison = () => json(200, { ...COMPARISON, rollbackPoints: [...COMPARISON.rollbackPoints, { className: REPO, method: FIND }] })
+    comparison = () => json(200, { ...COMPARISON, rollbackPoints: [...COMPARISON.rollbackPoints, { className: REPO, method: FIND, script: ROLLBACK }] })
     await compare(user)
     await waitFor(() => expect(inRec().getByRole('region', { name: '更新を取り消す場所' })).toHaveTextContent(ORDER))
   })
@@ -915,12 +915,7 @@ describe('記録のタブ: スタブへの橋渡し', () => {
     expect(screen.getByRole('tab', { name: 'スタブ' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByLabelText('クラス')).toHaveValue(SVC)
     await waitFor(() => expect(screen.getByLabelText('メソッド')).toHaveValue(REGISTER))
-    const text = stubEditorText()
-    expect(text.split('\n')).toHaveLength(5)
-    expect(text.startsWith(ROLLBACK_HEAD + '\nconst result = proceed()\n')).toBe(true)
-    expect(text).toContain('tx.flush()')
-    expect(text).toContain('tx.setRollbackOnly()')
-    expect(text.endsWith('\nresult')).toBe(true)
+    expect(stubEditorText()).toBe(ROLLBACK)
     await settle()
     expect(server.count('PUT /stub')).toBe(0)
     expect(screen.getByRole('button', { name: '登録' })).toHaveAttribute('aria-disabled', 'false')
@@ -2232,11 +2227,11 @@ describe('記録のタブ: 更新を取り消した印', () => {
     expect(within(rows[1]!).queryByText(/トランザクションを開始/)).not.toBeInTheDocument()
   })
 
-  it('トランザクションが中で始まる場所では、外側にトランザクションを作るスクリプトと、その説明を入れる', async () => {
-    comparison = () => json(200, { ...COMPARISON, rollbackPoints: [{ className: SVC, method: REGISTER, transactionInside: true }] })
+  it('トランザクションが中で始まる場所では、応答のスクリプトと、外側の1つにまとめる説明を入れる', async () => {
+    comparison = () => json(200, { ...COMPARISON, rollbackPoints: [{ className: SVC, method: REGISTER, transactionInside: true, script: 'outer(proceed)' }] })
     const user = await openComparison()
     await user.click(inRec().getByRole('button', { name: /^取消しのスタブを用意/ }))
-    await waitFor(() => expect(stubEditorText()).toBe(ROLLBACK_INSIDE_SCRIPT))
+    await waitFor(() => expect(stubEditorText()).toBe('outer(proceed)'))
     expect(screen.getByLabelText('クラス')).toHaveValue(SVC)
     await waitFor(() => expect(msgOf()).toHaveTextContent('メソッドの中で始まるトランザクションを、外側の1つにまとめて取り消します。'))
     expect(msgOf()).toHaveTextContent('確定をきっかけに動く処理(監査の記録など)は動きません。')

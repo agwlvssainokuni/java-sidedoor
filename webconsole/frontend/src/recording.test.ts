@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { firstCallLabel, foldMessage, kindLabel, recordNo, recordsReset, ROLLBACK_INSIDE_SCRIPT, ROLLBACK_SCRIPT, selectPair, startedTransaction, stubTarget } from './recording'
+import { firstCallLabel, foldMessage, kindLabel, recordNo, recordsReset, selectPair, startedTransaction, stubTarget } from './recording'
 import type { RecordCall } from './types'
 
 /** 比較の片側の呼出し。 */
@@ -41,20 +41,6 @@ describe('recording', () => {
   it('kind の日本語', () => {
     expect(kindLabel('EXCEPTION')).toBe('例外が違う')
     expect(kindLabel('TYPE')).toBe('戻り値の型が違う')
-  })
-
-  it('取消しのスクリプトは5行で、tx を元の処理より先に取る', () => {
-    const lines = ROLLBACK_SCRIPT.split('\n')
-    expect(lines).toHaveLength(5)
-    expect(lines[0]).toMatch(/^const tx = /)
-    expect(lines[1]).toBe('const result = proceed()')
-  })
-
-  it('中で始まるトランザクションの取消しのスクリプトは、外側に作ったトランザクションの中で元の処理を動かす', () => {
-    const lines = ROLLBACK_INSIDE_SCRIPT.split('\n').map((l) => l.replace(/\s*\/\/.*/, '').trim())
-    expect(lines.slice(2)).toEqual([
-      'new Template(manager).execute(tx => {', 'const result = proceed()', 'tx.flush()', 'tx.setRollbackOnly()', 'return result', '})',
-    ])
   })
 })
 

@@ -111,27 +111,6 @@ export function stubTarget(
   return side ? { className: side.className, method: side.method } : null
 }
 
-/** 更新だけを取り消すスタブの戻り値のスクリプト(docs/architecture.md §3.7 の最初の書き方)。 */
-export const ROLLBACK_SCRIPT = [
-  "const tx = Java.type('org.springframework.transaction.interceptor.TransactionAspectSupport').currentTransactionStatus()",
-  'const result = proceed()',
-  'tx.flush()            // JPA で、まだ送っていない SQL を送る',
-  'tx.setRollbackOnly()  // 更新だけを取り消す',
-  'result',
-].join('\n')
-
-/** 同じく、トランザクションがメソッドの中で始まるときのもの(同 §3.7 の2つ目の書き方)。外側に作って、中のものをまとめる。 */
-export const ROLLBACK_INSIDE_SCRIPT = [
-  "const manager = appctx.getBean(Java.type('org.springframework.transaction.PlatformTransactionManager').class)",
-  "const Template = Java.type('org.springframework.transaction.support.TransactionTemplate')",
-  'new Template(manager).execute(tx => {',
-  '    const result = proceed()',
-  '    tx.flush()            // JPA で、まだ送っていない SQL を送る',
-  '    tx.setRollbackOnly()  // 更新だけを取り消す',
-  '    return result',
-  '})',
-].join('\n')
-
 /** 例外のメッセージを畳む閾値。文字数(コードポイント)か行数のどちらかを超えたら畳む。 */
 export const MESSAGE_MAX_CHARS = 200
 export const MESSAGE_MAX_LINES = 4

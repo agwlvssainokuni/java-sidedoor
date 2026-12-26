@@ -192,6 +192,8 @@ export interface RollbackPoint {
   method: string
   /** スタブが動く時点では、まだトランザクションが始まっていない。true のときだけ付く。 */
   transactionInside?: boolean
+  /** そこに登録する、更新だけを取り消すスクリプト。 */
+  script: string
 }
 
 export interface Comparison {
