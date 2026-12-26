@@ -41,17 +41,41 @@ export function recordsReset(prev: RecordSummary[], next: RecordSummary[]): bool
   return newest(next) < newest(prev) || next.some((r) => startedAt.has(r.id) && startedAt.get(r.id) !== r.startedAt)
 }
 
-/** 最初の呼出しが同じか。どちらにもなければ(古い対象アプリ)同じとみなし、片方だけにあれば違うとする。 */
-export function sameFirstCall(a: RecordSummary, b: RecordSummary): boolean {
-  return JSON.stringify(a.firstCall) === JSON.stringify(b.firstCall)
+/**
+ * 目印(場所:値)のうち、値の違うものの数。
+ *
+ * どちらかにしかない場所は数えない。失敗したリクエストは途中で終わり、エラー応答の処理のように、失敗したときだけ動くものもある。
+ * 同じ場所が1つもなければ、別の処理なので、すべて違うとする。
+ */
+const differing = (target: string[], base: string[]): number => {
+  const place = (mark: string) => mark.slice(0, mark.indexOf(':'))
+  const values = new Set(base)
+  const places = new Set(base.map(place))
+  const common = target.filter((m) => places.has(place(m)))
+  return common.length === 0 ? target.length : common.filter((m) => !values.has(m)).length
 }
+
+/**
+ * 比較先から見た、基準との引数の値の違い。[値の違い, 毎回変わりそうな値の違い] の数で、どちらも小さいほど近い。
+ *
+ * 古い対象アプリでは目印がないので、最初の呼出しが同じかを見る。
+ * それもどちらにもなければ同じとみなし、片方だけにあれば違うとする。
+ */
+export function inputDistance(target: RecordSummary, base: RecordSummary): [number, number] {
+  if (target.inputs && base.inputs) {
+    return [differing(target.inputs.values, base.inputs.values), differing(target.inputs.changing, base.inputs.changing)]
+  }
+  return [JSON.stringify(target.firstCall) === JSON.stringify(base.firstCall) ? 0 : 1, 0]
+}
+
+/** 数の並びの大小。先のものほど優先する。 */
+const compareRanks = (a: number[], b: number[]): number => a.map((n, i) => n - b[i]!).find((d) => d !== 0) ?? 0
 
 /** スタブが結果を差し替えたか。古い対象アプリには replaced がないので、stubbed で代える。 */
 export const isReplaced = (x: { stubbed?: boolean; replaced?: boolean }): boolean => x.replaced ?? !!x.stubbed
 
-/** 基準にする成功の優先順。値が小さいほど優先: 最初の呼出しが同じ、スタブで差し替えていない。 */
-const baseRank = (target: RecordSummary, r: RecordSummary): number =>
-  (sameFirstCall(target, r) ? 0 : 2) + (isReplaced(r) ? 1 : 0)
+/** 基準にする成功の優先順。小さいほど優先: 引数の値が近い、スタブで差し替えていない。 */
+const baseRank = (target: RecordSummary, r: RecordSummary): number[] => [...inputDistance(target, r), isReplaced(r) ? 1 : 0]
 
 /** records[i] より古い、同じリクエストの成功のうち、基準にふさわしいもの。同順位なら新しいもの。records は新しい順。 */
 const previousSuccess = (records: RecordSummary[], i: number): RecordSummary | undefined => {
@@ -59,7 +83,7 @@ const previousSuccess = (records: RecordSummary[], i: number): RecordSummary | u
   let best: RecordSummary | undefined
   for (const r of records.slice(i + 1)) {
     if (r.request !== target.request || isFailedStatus(r.status)) continue
-    if (!best || baseRank(target, r) < baseRank(target, best)) best = r
+    if (!best || compareRanks(baseRank(target, r), baseRank(target, best)) < 0) best = r
   }
   return best
 }
@@ -79,7 +103,7 @@ export function suggestPair(records: RecordSummary[]): { baseId: number; targetI
 
 /**
  * 比べる組。手で選んだ記録(picked)は動かさず、選んでいないほうを一覧から求める。
- * 比較先だけなら、基準は previousSuccess で。基準だけなら、同じリクエストの失敗のうち、最初の呼出しが同じもの、新しいものの順に比較先にする
+ * 比較先だけなら、基準は previousSuccess で。基準だけなら、同じリクエストの失敗のうち、引数の値が近いもの、新しいものの順に比較先にする
  * (基準より古くてもよい)。どちらも手で選んでいなければ、suggestPair。求められないほうは null。
  */
 export function selectPair(records: RecordSummary[], picked: PairIds): PairIds {
@@ -92,22 +116,33 @@ export function selectPair(records: RecordSummary[], picked: PairIds): PairIds {
   if (baseId !== null) {
     const base = records.find((r) => r.id === baseId)
     const failures = records.filter((r) => r.id !== baseId && r.request === base?.request && isFailedStatus(r.status))
-    const failed = failures.find((r) => sameFirstCall(base!, r)) ?? failures[0]
+    // sort は、同順位のものの順(新しい順)を保つ。
+    const [failed] = [...failures].sort((a, b) => compareRanks(inputDistance(a, base!), inputDistance(b, base!)))
     return { baseId, targetId: failed?.id ?? null }
   }
   return suggestPair(records) ?? picked
 }
 
-/** 一覧に添える最初の呼出し。例: OrderService#place("A-001", 1)。メソッドは引数の型を除く。 */
-export function firstCallLabel(c: RecordFirstCall): string {
+/** 一覧に添えるときの、引数1つの長さの上限。後ろの引数も見えるようにする。 */
+const MAX_ARGUMENT_LABEL = 40
+
+/**
+ * リクエストを代表する呼出し。例: OrderService#place("A-001", 1)。メソッドは引数の型を除く。
+ * short なら、長い引数を途中で切る。
+ */
+export function firstCallLabel(c: RecordFirstCall, short = false): string {
   const name = c.method.slice(0, c.method.indexOf('('))
-  return `${c.className.slice(c.className.lastIndexOf('.') + 1)}#${name}(${c.arguments.join(', ')})`
+  const args = c.arguments.map((a) => {
+    const chars = Array.from(a)
+    return short && chars.length > MAX_ARGUMENT_LABEL ? `${chars.slice(0, MAX_ARGUMENT_LABEL - 1).join('')}…` : a
+  })
+  return `${c.className.slice(c.className.lastIndexOf('.') + 1)}#${name}(${args.join(', ')})`
 }
 
-/** 選んだ組についての注意。基準と比較先の、片方でも最初の呼出しがなければ引数は見ない。 */
+/** 選んだ組についての注意。基準と比較先の、片方でも手がかりがなければ引数は見ない。毎回変わりそうな値の違いは知らせない。 */
 export function pairWarnings(base: RecordSummary, target: RecordSummary): { argumentsDiffer: boolean; baseReplaced: boolean } {
   return {
-    argumentsDiffer: !!base.firstCall && !!target.firstCall && !sameFirstCall(base, target),
+    argumentsDiffer: !!base.firstCall && !!target.firstCall && inputDistance(target, base)[0] > 0,
     baseReplaced: isReplaced(base),
   }
 }
@@ -116,7 +151,7 @@ export function pairWarnings(base: RecordSummary, target: RecordSummary): { argu
  * 比べた結果から作るスクリプトの条件から、別の処理と見分けるための引数が外れるか。
  *
  * サーバは、比べた相手と値の違う引数を条件に含めない。日時のように毎回変わる引数なら、それでよい。
- * 最初の呼出しの引数も違う組(別の注文など)では、外れるのは見分けに要る引数なので、ほかの処理にも効いてしまう。
+ * 内容の違うリクエストの組(別の注文など)では、外れるのは見分けに要る引数なので、ほかの処理にも効いてしまう。
  */
 export function losesIdentifyingArguments(comparison: Comparison, records: RecordSummary[], call: number, targetCall: number): boolean {
   const base = records.find((r) => r.id === comparison.base)

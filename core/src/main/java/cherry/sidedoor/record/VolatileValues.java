@@ -56,7 +56,7 @@ final class VolatileValues {
         }
         return switch (base) {
             case Scalar scalar when target instanceof Scalar other -> scalar.type() == other.type()
-                    && (isPointInTime(scalar.type()) || (isRandom(scalar) && isRandom(other)
+                    && (isPointInTime(scalar) || (isRandom(scalar) && isRandom(other)
                             && scalar.text().length() == other.text().length()));
             case OptionalValue(var _, var content) when target instanceof OptionalValue(var _, var other) ->
                 content != null && other != null && isSame(content, other);
@@ -82,12 +82,14 @@ final class VolatileValues {
                 && IntStream.range(0, items.size()).allMatch(i -> isSame(items.get(i), others.get(i)));
     }
 
-    private static boolean isPointInTime(Class<?> type) {
-        return Temporal.class.isAssignableFrom(type) || Date.class.isAssignableFrom(type) || type == UUID.class;
+    /** 日時か。 */
+    static boolean isPointInTime(Scalar scalar) {
+        return Temporal.class.isAssignableFrom(scalar.type()) || Date.class.isAssignableFrom(scalar.type());
     }
 
-    private static boolean isRandom(Scalar scalar) {
-        return (scalar.type() == String.class && TOKEN.matcher(scalar.text()).matches())
+    /** 乱数から作ったような値か。 */
+    static boolean isRandom(Scalar scalar) {
+        return scalar.type() == UUID.class || (scalar.type() == String.class && TOKEN.matcher(scalar.text()).matches())
                 || (scalar.type() == byte[].class && scalar.text().length() >= MIN_BYTES_TEXT);
     }
 }

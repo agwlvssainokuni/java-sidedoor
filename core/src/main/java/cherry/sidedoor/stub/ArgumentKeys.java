@@ -59,7 +59,7 @@ final class ArgumentKeys {
 
         ValueSnapshot value(CallRecord call) {
             ValueSnapshot argument = call.argumentValues().get(position);
-            return item == null ? argument : unwrap(itemOf(argument, item));
+            return item == null ? argument : itemOf(argument, item).unwrapped();
         }
 
         String label() {
@@ -89,7 +89,7 @@ final class ArgumentKeys {
     /** リクエストの内容を表すのに、スクリプトから読めず、条件に使えない項目。 */
     private final List<String> lost = new ArrayList<>();
 
-    /** リクエストの内容を表す、最初の呼出しの引数の値。 */
+    /** リクエストの内容を表す、コントローラから直に呼んだ処理の引数の値。 */
     private final Set<ValueSnapshot> request;
 
     /**
@@ -102,9 +102,11 @@ final class ArgumentKeys {
     ArgumentKeys(List<Class<?>> declared, RequestRecord record, List<CallRecord> calls,
             @Nullable CallRecord counterpart, boolean uniform) {
         this.calls = calls;
-        this.request = record.firstCall().argumentValues().stream()
+        List<CallRecord> preceding = preceding(record, calls);
+        this.request = (preceding.isEmpty() ? record.outermostCalls().subList(0, 1) : preceding).stream()
+                .flatMap(call -> call.argumentValues().stream())
                 .flatMap(argument -> argument instanceof Fields(var _, var values)
-                        ? values.values().stream().map(ArgumentKeys::unwrap) : Stream.of(argument))
+                        ? values.values().stream().map(ValueSnapshot::unwrapped) : Stream.of(argument))
                 .filter(Scalar.class::isInstance).collect(Collectors.toSet());
         for (int i = 0; i < calls.getFirst().argumentValues().size(); i++) {
             List<Key> readable = readable(i);
@@ -118,7 +120,8 @@ final class ArgumentKeys {
         }
         List<Key> items = keys.stream().filter(key -> key.item() != null).toList();
         // 結果が違うときは、呼出しを分けられるよう、すべて使う。
-        if (calls.stream().noneMatch(call -> call.index() == record.firstCall().index())) {
+        // 最初の呼出し自身なら、どの項目もリクエストの内容になる。
+        if (!preceding.isEmpty()) {
             findLost(counterpart);
         }
         if (uniform) {
@@ -127,6 +130,12 @@ final class ArgumentKeys {
         }
         items.stream().map(Key::position).distinct()
                 .forEach(position -> describeItems(position, declared.get(position)));
+    }
+
+    /** コントローラから直に呼んだ処理のうち、先に始まったもの。後のものの引数には、処理の途中で決まる値が入りうる。 */
+    private static List<CallRecord> preceding(RequestRecord record, List<CallRecord> calls) {
+        int index = calls.stream().mapToInt(CallRecord::index).min().orElseThrow();
+        return record.outermostCalls().stream().filter(call -> call.index() < index).toList();
     }
 
     /** その引数から、スクリプトで読めて、どの呼出しにもある値。なければ理由を残す。 */
@@ -149,7 +158,7 @@ final class ArgumentKeys {
             String expression = expression("arg" + position, fields, item, values);
             if (expression != null) {
                 readable.add(new Key(position, item, expression));
-            } else if (values.stream().map(ArgumentKeys::unwrap).anyMatch(Omitted.class::isInstance)
+            } else if (values.stream().map(ValueSnapshot::unwrapped).anyMatch(Omitted.class::isInstance)
                     || Set.copyOf(values).size() > 1) {
                 unclear.add(item);
             }
@@ -177,12 +186,6 @@ final class ArgumentKeys {
         return argument instanceof Fields(var _, var values) ? values.getOrDefault(item, absent) : absent;
     }
 
-    /** 値を1つだけ包んだオブジェクトなら、中の値。 */
-    private static ValueSnapshot unwrap(ValueSnapshot value) {
-        return value instanceof Fields(var _, var values) && values.size() == 1 ? values.values().iterator().next()
-                : value;
-    }
-
     private List<ValueSnapshot> values(Key key) {
         return calls.stream().map(key::value).toList();
     }
@@ -202,7 +205,7 @@ final class ArgumentKeys {
     }
 
     /**
-     * リクエストの内容を表す、最初の呼出しの引数と同じ値の項目に絞る。金額や状態のように処理の途中で決まる値を条件にすると、
+     * リクエストの内容を表す値({@link #request})と同じ値の項目に絞る。金額や状態のように処理の途中で決まる値を条件にすると、
      * ほかのスタブを替えただけで、スタブが効かなくなるためである。
      */
     private List<Key> narrow(List<Key> items) {
@@ -247,7 +250,7 @@ final class ArgumentKeys {
     /** 項目の値を読む式。すべての呼出しで単純な値でなければ、また、スクリプトから読めなければ null。 */
     private static @Nullable String expression(String variable, Fields fields, String item,
             List<ValueSnapshot> values) {
-        List<ValueSnapshot> scalars = values.stream().map(ArgumentKeys::unwrap).toList();
+        List<ValueSnapshot> scalars = values.stream().map(ValueSnapshot::unwrapped).toList();
         if (!scalars.stream().allMatch(Scalar.class::isInstance) || fields.isHiding(item)) {
             return null;
         }

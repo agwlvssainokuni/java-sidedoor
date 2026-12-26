@@ -145,8 +145,9 @@ class RecordingApiTest {
         assertThat(startedAt).matches("\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}(Z|[+-]\\d\\d:\\d\\d)");
 
         String summary = "\"id\":%d,\"startedAt\":\"%s\",\"request\":\"GET /ctx/items/1?a=b%%20c&d=\",\"status\":200,\"callCount\":2,"
-                + "\"firstCall\":{\"className\":\"%s\",\"method\":\"load(int)\",\"arguments\":[\"1\"]}";
-        summary = summary.formatted(id, startedAt, SERVICE);
+                + "\"firstCall\":{\"className\":\"%s\",\"method\":\"load(int)\",\"arguments\":[\"1\"]},\"inputs\":%s";
+        assertThat(record.at("/inputs/values/0").stringValue()).matches("[0-9a-f]{1,8}:[0-9a-f]{1,8}");
+        summary = summary.formatted(id, startedAt, SERVICE, record.get("inputs"));
         assertThat(client.get("/records").body()).isEqualTo("{\"records\":[{" + summary + "}]}");
         assertThat(client.get("/record?id=" + id).body()).isEqualTo("{" + summary + ",\"calls\":["
                 + "{\"index\":0,\"depth\":0,\"className\":\"" + SERVICE + "\",\"method\":\"load(int)\","
@@ -297,7 +298,7 @@ class RecordingApiTest {
         JsonNode plain = records.get(1);
 
         assertThat(stubbed.propertyNames()).containsExactly("id", "startedAt", "request", "status", "callCount",
-                "stubbed", "replaced", "firstCall");
+                "stubbed", "replaced", "firstCall", "inputs");
         assertThat(stubbed.get("stubbed").booleanValue()).isTrue();
         assertThat(stubbed.get("replaced").booleanValue()).isTrue();
         assertThat(stubbed.get("firstCall").toString())
@@ -309,7 +310,7 @@ class RecordingApiTest {
 
         JsonNode detail = detail(stubbed);
         assertThat(detail.propertyNames()).containsExactly("id", "startedAt", "request", "status", "callCount",
-                "stubbed", "replaced", "firstCall", "calls");
+                "stubbed", "replaced", "firstCall", "inputs", "calls");
         assertThat(detail.get("firstCall")).isEqualTo(stubbed.get("firstCall"));
     }
 
@@ -476,7 +477,7 @@ class RecordingApiTest {
         assertThat(call.get("outcome").stringValue()).isEqualTo("THREW");
         assertThat(call.get("exception")).isEqualTo(record.get("exception"));
         assertThat(record.propertyNames()).containsExactly("id", "startedAt", "request", "status", "exception",
-                "callCount", "firstCall", "calls");
+                "callCount", "firstCall", "inputs", "calls");
     }
 
     /** 記録が1つあり、その呼出しが指定した件数になるまで待つ。 */
