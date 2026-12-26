@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package cherry.sidedoor.record;
+package cherry.sidedoor.value;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -43,11 +43,16 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.aop.framework.ProxyFactory;
 
-import cherry.sidedoor.record.ValueSnapshot.Fields;
-import cherry.sidedoor.record.ValueSnapshot.Items;
-import cherry.sidedoor.record.ValueSnapshot.Null;
-import cherry.sidedoor.record.ValueSnapshot.Omitted;
-import cherry.sidedoor.record.ValueSnapshot.Scalar;
+import cherry.sidedoor.record.CallRecord;
+import cherry.sidedoor.record.CallRecorder;
+import cherry.sidedoor.record.CallRecording;
+import cherry.sidedoor.record.CallTarget;
+import cherry.sidedoor.record.RequestRecording;
+import cherry.sidedoor.value.ValueSnapshot.Fields;
+import cherry.sidedoor.value.ValueSnapshot.Items;
+import cherry.sidedoor.value.ValueSnapshot.Null;
+import cherry.sidedoor.value.ValueSnapshot.Omitted;
+import cherry.sidedoor.value.ValueSnapshot.Scalar;
 
 /** 戻り値と引数の写し。アプリやフレームワークのクラスのメソッドは、1つも呼ばない。 */
 @SuppressWarnings("UnusedVariable") // 項目は写しだけが読む。

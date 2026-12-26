@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package cherry.sidedoor.record;
+package cherry.sidedoor.value;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -35,10 +35,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import cherry.sidedoor.record.RecordComparison.Place;
-import cherry.sidedoor.record.ValueSnapshot.Fields;
-import cherry.sidedoor.record.ValueSnapshot.Null;
-import cherry.sidedoor.record.ValueSnapshot.Omitted;
+import cherry.sidedoor.value.ValueDifferences.Place;
+import cherry.sidedoor.value.ValueSnapshot.Fields;
+import cherry.sidedoor.value.ValueSnapshot.Null;
+import cherry.sidedoor.value.ValueSnapshot.Omitted;
 
 /** 2つの戻り値の、違う場所。 */
 class ValueDifferencesTest {

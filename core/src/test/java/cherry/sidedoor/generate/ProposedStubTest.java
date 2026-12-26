@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package cherry.sidedoor.stub;
+package cherry.sidedoor.generate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -27,6 +27,9 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationContext;
 
+import cherry.sidedoor.generate.ProposedStub.Form;
+import cherry.sidedoor.generate.ProposedStub.Kind;
+import cherry.sidedoor.generate.StubScriptGenerator.Counterpart;
 import cherry.sidedoor.record.CallRecorder;
 import cherry.sidedoor.record.CallRecording;
 import cherry.sidedoor.record.CallTarget;
@@ -36,9 +39,6 @@ import cherry.sidedoor.resolve.ClassResolver;
 import cherry.sidedoor.resolve.MethodNotation;
 import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ValueConverter;
-import cherry.sidedoor.stub.ProposedStub.Form;
-import cherry.sidedoor.stub.ProposedStub.Kind;
-import cherry.sidedoor.stub.StubScriptGenerator.Counterpart;
 
 /** 選べる形を勧める順と、形ごとの注意。 */
 class ProposedStubTest {

@@ -22,6 +22,8 @@ import java.util.List;
 
 import org.jspecify.annotations.Nullable;
 
+import cherry.sidedoor.value.ThrownException;
+
 /**
  * 終わったリクエストの記録。
  *

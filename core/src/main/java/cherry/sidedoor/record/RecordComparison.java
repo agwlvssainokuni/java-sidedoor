@@ -31,6 +31,9 @@ import org.jspecify.annotations.Nullable;
 import cherry.sidedoor.record.CallAlignment.Gap;
 import cherry.sidedoor.record.CallAlignment.Matched;
 import cherry.sidedoor.record.CallAlignment.Step;
+import cherry.sidedoor.value.ValueDifferences;
+import cherry.sidedoor.value.ValueDifferences.Place;
+import cherry.sidedoor.value.ValueSnapshot;
 
 /**
  * 2つのリクエストの記録の比較。
@@ -84,16 +87,6 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
                     gap.target().isEmpty() ? null : gap.target().getFirst(), List.of(), gap.base().size(),
                     gap.target().size());
         }
-    }
-
-    /**
-     * 戻り値の中の、違う場所。
-     *
-     * @param path {@code customer.address.city} や {@code [11].stock} の形。戻り値そのものなら空
-     * @param base 基準の値を短い文字列にしたもの。比べる側にしかなければ null
-     * @param target 比べる値を短い文字列にしたもの。基準の側にしかなければ null
-     */
-    public record Place(String path, @Nullable String base, @Nullable String target) {
     }
 
     /**

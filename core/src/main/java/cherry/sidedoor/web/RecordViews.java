@@ -23,13 +23,14 @@ import org.jspecify.annotations.Nullable;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 
+import cherry.sidedoor.generate.RollbackScript;
 import cherry.sidedoor.record.CallRecord;
 import cherry.sidedoor.record.RecordComparison;
 import cherry.sidedoor.record.RecordPairs;
 import cherry.sidedoor.record.RecordPairs.Pair;
 import cherry.sidedoor.record.RequestRecord;
-import cherry.sidedoor.record.ThrownException;
-import cherry.sidedoor.stub.RollbackScript;
+import cherry.sidedoor.value.ThrownException;
+import cherry.sidedoor.value.ValueDifferences.Place;
 import cherry.sidedoor.web.InvocationView.Outcome;
 
 /** 呼出しの記録の応答。 */
@@ -166,7 +167,7 @@ final class RecordViews {
         static DifferenceView of(RecordComparison.Difference difference) {
             CallRecord base = difference.base();
             CallRecord target = difference.target();
-            List<RecordComparison.Place> places = difference.places();
+            List<Place> places = difference.places();
             return new DifferenceView(difference.kind(), base == null ? null : CallView.of(base),
                     target == null ? null : CallView.of(target),
                     places.isEmpty() ? null : places.stream().limit(MAX_PLACES).map(PlaceView::of).toList(),
@@ -178,7 +179,7 @@ final class RecordViews {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record PlaceView(String path, @Nullable String base, @Nullable String target) {
 
-        static PlaceView of(RecordComparison.Place place) {
+        static PlaceView of(Place place) {
             return new PlaceView(place.path(), place.base(), place.target());
         }
     }

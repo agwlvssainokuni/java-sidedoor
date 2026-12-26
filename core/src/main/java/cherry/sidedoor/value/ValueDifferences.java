@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package cherry.sidedoor.record;
+package cherry.sidedoor.value;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -26,23 +26,32 @@ import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
 
-import cherry.sidedoor.record.RecordComparison.Place;
-import cherry.sidedoor.record.ValueSnapshot.Entries;
-import cherry.sidedoor.record.ValueSnapshot.Entry;
-import cherry.sidedoor.record.ValueSnapshot.Fields;
-import cherry.sidedoor.record.ValueSnapshot.Items;
-import cherry.sidedoor.record.ValueSnapshot.Omitted;
-import cherry.sidedoor.record.ValueSnapshot.OptionalValue;
-import cherry.sidedoor.record.ValueSnapshot.Scalar;
+import cherry.sidedoor.value.ValueSnapshot.Entries;
+import cherry.sidedoor.value.ValueSnapshot.Entry;
+import cherry.sidedoor.value.ValueSnapshot.Fields;
+import cherry.sidedoor.value.ValueSnapshot.Items;
+import cherry.sidedoor.value.ValueSnapshot.Omitted;
+import cherry.sidedoor.value.ValueSnapshot.OptionalValue;
+import cherry.sidedoor.value.ValueSnapshot.Scalar;
 
 /** 2つの戻り値の写しの、違うところ。要約と違い、内側のオブジェクトや、長い並びの後ろのほうも比べる。 */
-final class ValueDifferences {
+public final class ValueDifferences {
 
     /** 違うところを示す文字列の、長さの上限。 */
     private static final int MAX_TEXT = 100;
 
     /** 長い文字列の途中から示すときに、違うところの前に残す長さ。 */
     private static final int LEADING = 30;
+
+    /**
+     * 戻り値の中の、違う場所。
+     *
+     * @param path {@code customer.address.city} や {@code [11].stock} の形。戻り値そのものなら空
+     * @param base 基準の値を短い文字列にしたもの。比べる側にしかなければ null
+     * @param target 比べる値を短い文字列にしたもの。基準の側にしかなければ null
+     */
+    public record Place(String path, @Nullable String base, @Nullable String target) {
+    }
 
     /**
      * 違うところ。中身をたどれる限り、内側のものを挙げる。
@@ -89,7 +98,7 @@ final class ValueDifferences {
     }
 
     /** 比べる。どちらかの写しがなければ、違うところも分からない。 */
-    static ValueDifferences of(@Nullable ValueSnapshot base, @Nullable ValueSnapshot target) {
+    public static ValueDifferences of(@Nullable ValueSnapshot base, @Nullable ValueSnapshot target) {
         ValueDifferences differences = new ValueDifferences();
         if (base != null && target != null) {
             differences.compare("", base, target);
@@ -98,17 +107,17 @@ final class ValueDifferences {
     }
 
     /** 違うと言い切れるところがあるか。 */
-    boolean isCertain() {
+    public boolean isCertain() {
         return leaves.stream().anyMatch(Leaf::isCertain);
     }
 
     /** 毎回変わりそうな値だけが違うか。違うところが分からなければ false。 */
-    boolean isOnlyVolatile() {
+    public boolean isOnlyVolatile() {
         return !leaves.isEmpty() && leaves.stream().allMatch(Leaf::isVolatile);
     }
 
     /** 違うと言い切れるところ。 */
-    List<Place> places() {
+    public List<Place> places() {
         return leaves.stream().filter(Leaf::isCertain).map(Leaf::toPlace).toList();
     }
 

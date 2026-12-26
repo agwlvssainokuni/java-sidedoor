@@ -25,7 +25,12 @@ import java.util.stream.IntStream;
 
 import org.jspecify.annotations.Nullable;
 
-import cherry.sidedoor.record.SecretMask.Scope;
+import cherry.sidedoor.value.SecretMask;
+import cherry.sidedoor.value.ThrownException;
+import cherry.sidedoor.value.ValueCapture;
+import cherry.sidedoor.value.ValueCapture.Captured;
+import cherry.sidedoor.value.ValueSnapshot;
+import cherry.sidedoor.value.ValueSummary;
 
 /**
  * 処理中のリクエストの記録。
@@ -38,18 +43,9 @@ public final class RequestRecording {
 
     private static final int MAX_REQUEST = 1000;
 
-    /** 1つの戻り値の写しの、大きさの上限。 */
-    private static final int MAX_RESULT = 2_000;
-
-    /** 1つの引数の写しの、大きさの上限。項目の中をたどらないので、{@link #MAX_RESULT} より小さくてよい。 */
-    private static final int MAX_ARGUMENT = 1_000;
-
-    /** リクエストの全体で残す写しの、大きさの上限。戻り値と引数を、別々に数える。 */
-    private static final int MAX_SNAPSHOTS = 20_000;
-
     private static final int INTERNAL_SERVER_ERROR = 500;
 
-    private final SecretMask mask;
+    private final ValueCapture capture;
 
     private final OffsetDateTime startedAt = OffsetDateTime.now(ZoneId.systemDefault());
 
@@ -65,11 +61,6 @@ public final class RequestRecording {
     /** コントローラに入る前の呼出しの数。まだ入っていなければ -1。 */
     private int beforeHandler = -1;
 
-    private final Snapshots results = new Snapshots(MAX_RESULT);
-
-    /** 引数の写しのために、戻り値を写せなくならないようにする。 */
-    private final Snapshots argumentValues = new Snapshots(MAX_ARGUMENT);
-
     private boolean truncated;
 
     private @Nullable ThrownException exception;
@@ -77,32 +68,9 @@ public final class RequestRecording {
     /** 保持されている記録の番号。まだ保持されていなければ 0。{@link CallRecorder} だけが使う。 */
     long id;
 
-    /** 残した写しの大きさを数え、上限を超えるものを写さない。 */
-    private final class Snapshots {
-
-        /** 1つの写しの上限。 */
-        private final int limit;
-
-        /** 残した写しの大きさ。 */
-        private int size;
-
-        Snapshots(int limit) {
-            this.limit = limit;
-        }
-
-        ValueSnapshot take(Function<SnapshotReader, ValueSnapshot> read) {
-            SnapshotReader reader = new SnapshotReader(mask, Math.min(limit, MAX_SNAPSHOTS - size));
-            ValueSnapshot snapshot = read.apply(reader);
-            if (!(snapshot instanceof ValueSnapshot.Omitted)) {
-                size += reader.size();
-            }
-            return snapshot;
-        }
-    }
-
     RequestRecording(String request, SecretMask mask) {
-        this.mask = mask;
-        this.request = SummaryWriter.limit(mask.maskQuery(request), MAX_REQUEST);
+        this.capture = new ValueCapture(mask);
+        this.request = capture.request(request, MAX_REQUEST);
     }
 
     /**
@@ -133,38 +101,31 @@ public final class RequestRecording {
         // 同じ名前のトランザクションの中から、オーバーロードしたメソッドなどが呼ばれても、始めたのは外側の呼出しである。
         boolean startsTransaction = ownTransaction.equals(transaction)
                 && !(innermost != null && ownTransaction.equals(innermost.transaction()));
-        List<Scope> scopes = mask.argumentScopes(target, parameters, arguments);
-        List<String> texts = IntStream.range(0, arguments.length)
-                .mapToObj(i -> ValueSummary.of(arguments[i], mask, scopes.get(i)).text()).toList();
-        List<ValueSnapshot> values = IntStream.range(0, arguments.length)
-                .mapToObj(i -> argumentValues.take(reader -> reader.readArgument(arguments[i], scopes.get(i))))
-                .toList();
+        List<Captured> captured = capture.arguments(target.className(), target.method(), parameters, arguments);
         boolean transactionActive = CurrentTransaction.isActive();
         boolean readOnly = CurrentTransaction.isReadOnly();
         if (transactionActive && !startsTransaction && innermost != null) {
             innermost.enteredInTransaction(readOnly);
         }
-        CallRecording call = new CallRecording(this, innermost, target, texts, values, returnsVoid, transaction,
+        CallRecording call = new CallRecording(this, innermost, target,
+                captured.stream().map(each -> each.summary().text()).toList(),
+                captured.stream().map(Captured::snapshot).toList(), returnsVoid, transaction,
                 startsTransaction, transactionActive, readOnly, stubbed);
         calls.add(call);
         innermost = call;
         return call;
     }
 
-    ValueSummary summary(@Nullable Object value, CallTarget target) {
-        return ValueSummary.of(value, mask, mask.resultScope(target));
-    }
-
-    synchronized ValueSnapshot snapshot(@Nullable Object value, CallTarget target) {
-        return results.take(reader -> reader.read(value, mask.resultScope(target)));
+    synchronized Captured captureResult(CallTarget target, @Nullable Object value) {
+        return capture.result(target.className(), target.method(), value);
     }
 
     ThrownException thrown(Throwable thrown) {
-        return ThrownException.of(thrown, mask);
+        return capture.thrown(thrown);
     }
 
-    synchronized ValueSnapshot snapshotThrown(Throwable thrown) {
-        return results.take(reader -> reader.readThrown(thrown));
+    synchronized ValueSnapshot contentsOf(Throwable thrown) {
+        return capture.contentsOf(thrown);
     }
 
     synchronized void finish(CallRecording call, @Nullable ValueSummary result, @Nullable ValueSnapshot snapshot,
@@ -198,6 +159,6 @@ public final class RequestRecording {
         int skipped = (int) calls.stream().limit(Math.max(beforeHandler, 0)).filter(CallRecording::isFinished).count();
         return new RequestRecord(id, startedAt, request, exception == null ? status : INTERNAL_SERVER_ERROR, exception,
                 truncated, IntStream.range(0, finished.size()).mapToObj(i -> finished.get(i).toRecord(i)).toList(),
-                results.size + argumentValues.size, skipped < finished.size() ? skipped : 0);
+                capture.size(), skipped < finished.size() ? skipped : 0);
     }
 }

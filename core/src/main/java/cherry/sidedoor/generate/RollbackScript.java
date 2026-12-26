@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package cherry.sidedoor.stub;
+package cherry.sidedoor.generate;
 
 /** 元の処理を最後まで動かし、データベースの更新だけを取り消すスタブのスクリプト。 */
 public final class RollbackScript {

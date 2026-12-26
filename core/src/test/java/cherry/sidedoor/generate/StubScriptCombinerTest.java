@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package cherry.sidedoor.stub;
+package cherry.sidedoor.generate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
@@ -40,18 +40,20 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
 import org.springframework.context.ApplicationContext;
 
+import cherry.sidedoor.generate.StubScript.Form;
 import cherry.sidedoor.record.CallRecorder;
 import cherry.sidedoor.record.CallRecording;
 import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.record.RequestRecording;
-import cherry.sidedoor.record.ValueSnapshot;
 import cherry.sidedoor.resolve.ClassResolver;
 import cherry.sidedoor.resolve.MethodNotation;
 import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ValueConverter;
-import cherry.sidedoor.stub.StubScript.Form;
-import cherry.sidedoor.stub.StubScriptGeneratorTest.Slip;
+import cherry.sidedoor.stub.StubInterception;
+import cherry.sidedoor.stub.StubRegistry;
+import cherry.sidedoor.generate.StubScriptGeneratorTest.Slip;
+import cherry.sidedoor.value.ValueSnapshot;
 
 /** 登録済みのスクリプトへの書き足し。実際に登録して、どの引数でも正しく動くことを確かめる。 */
 class StubScriptCombinerTest {
@@ -84,7 +86,7 @@ class StubScriptCombinerTest {
             this.stubs = stubs;
         }
 
-        @Around("execution(* cherry.sidedoor.stub.StubScriptCombinerTest.Samples.*(..))")
+        @Around("execution(* cherry.sidedoor.generate.StubScriptCombinerTest.Samples.*(..))")
         public Object around(ProceedingJoinPoint pjp) throws Throwable {
             return stubs.around(pjp);
         }
@@ -288,7 +290,7 @@ class StubScriptCombinerTest {
 
     /** どの型の値でも、作った文の範囲を見分けられる。 */
     @ParameterizedTest
-    @MethodSource("cherry.sidedoor.stub.StubScriptGeneratorTest#values")
+    @MethodSource("cherry.sidedoor.generate.StubScriptGeneratorTest#values")
     void 値の書き方によらず作り直せば古い分を除く(String method, @Nullable Object value, String expected) {
         ValueSnapshot snapshot = ValueSnapshot.of(value);
         // make で作る形も含める。

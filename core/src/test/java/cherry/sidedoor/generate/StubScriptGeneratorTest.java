@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package cherry.sidedoor.stub;
+package cherry.sidedoor.generate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
@@ -81,16 +81,19 @@ import cherry.sidedoor.ErrorCode;
 import cherry.sidedoor.SidedoorException;
 import cherry.sidedoor.record.CallRecord;
 import cherry.sidedoor.record.CallRecorder;
-import cherry.sidedoor.record.SecretMask;
 import cherry.sidedoor.record.CallRecording;
 import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.record.RequestRecording;
-import cherry.sidedoor.record.ValueSnapshot.Omitted;
 import cherry.sidedoor.resolve.ClassResolver;
 import cherry.sidedoor.resolve.MethodNotation;
 import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ValueConverter;
+import cherry.sidedoor.stub.StubExecutionException;
+import cherry.sidedoor.stub.StubInterception;
+import cherry.sidedoor.stub.StubRegistry;
+import cherry.sidedoor.value.SecretMask;
+import cherry.sidedoor.value.ValueSnapshot.Omitted;
 
 /** 記録した呼出しから作ったスクリプト。実際に登録して、同じ結果になることを確かめる。 */
 // 項目は写しだけが読む。古い日付の型は、値の例として使う。
@@ -849,7 +852,7 @@ public class StubScriptGeneratorTest {
             this.stubs = stubs;
         }
 
-        @Around("execution(* cherry.sidedoor.stub.StubScriptGeneratorTest.*.*(..))")
+        @Around("execution(* cherry.sidedoor.generate.StubScriptGeneratorTest.*.*(..))")
         public Object around(ProceedingJoinPoint pjp) throws Throwable {
             return stubs.around(pjp);
         }

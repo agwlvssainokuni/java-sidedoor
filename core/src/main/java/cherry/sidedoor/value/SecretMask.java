@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package cherry.sidedoor.record;
+package cherry.sidedoor.value;
 
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
@@ -34,7 +34,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 import org.jspecify.annotations.Nullable;
 
-import cherry.sidedoor.record.ValueSnapshot.Scalar;
+import cherry.sidedoor.value.ValueSnapshot.Scalar;
 
 /**
  * パスワードなどの秘密の値を見分け、記録には、値の代わりに {@code ***(a1b2c3)} の形の印を残す。
@@ -50,7 +50,7 @@ public final class SecretMask {
     public static final List<String> DEFAULT_NAMES = List.of("password", "passwd", "pwd", "passphrase", "secret");
 
     /** 何も隠さないもの。 */
-    static final SecretMask NONE = new SecretMask(List.of());
+    public static final SecretMask NONE = new SecretMask(List.of());
 
     private static final String ALGORITHM = "HmacSHA256";
 
@@ -124,12 +124,14 @@ public final class SecretMask {
     /**
      * 引数ごとの、隠す範囲。
      *
+     * @param className 呼び出したクラス
+     * @param method 呼び出したメソッドの表記
      * @param parameters 引数の名前。分からなければ null
      */
-    List<Scope> argumentScopes(CallTarget target, String @Nullable [] parameters, @Nullable Object[] arguments) {
+    List<Scope> argumentScopes(String className, String method, String @Nullable [] parameters, @Nullable Object[] arguments) {
         List<String> known = parameters == null || parameters.length != arguments.length
                 ? Stream.generate(() -> "").limit(arguments.length).toList() : List.of(parameters);
-        return scopes(known, matches(target) && Stream.of(arguments).noneMatch(this::holdsSecret),
+        return scopes(known, matches(className, method) && Stream.of(arguments).noneMatch(this::holdsSecret),
                 Scope.TEXT_AND_FIELDS);
     }
 
@@ -140,15 +142,13 @@ public final class SecretMask {
     }
 
     /** 戻り値の、隠す範囲。 */
-    Scope resultScope(CallTarget target) {
-        return matches(target) ? Scope.TEXT : Scope.SHAPE;
+    Scope resultScope(String className, String method) {
+        return matches(className, method) ? Scope.TEXT : Scope.SHAPE;
     }
 
-    private boolean matches(CallTarget target) {
-        String type = target.className();
-        String method = target.method();
+    private boolean matches(String className, String method) {
         int end = method.indexOf('(');
-        return matches(type.substring(type.lastIndexOf('.') + 1)) || matches(end < 0 ? method : method.substring(0, end));
+        return matches(className.substring(className.lastIndexOf('.') + 1)) || matches(end < 0 ? method : method.substring(0, end));
     }
 
     /**

@@ -37,6 +37,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 
+import cherry.sidedoor.value.SecretMask;
+import cherry.sidedoor.value.ValueCapture;
+
 /**
  * トランザクションが取消しになっていた呼出しの印。
  *
@@ -212,7 +215,7 @@ class RolledBackCallTest {
         assertThatNoException().isThrownBy(() -> call.returned("result"));
         assertThat(calls()).singleElement().satisfies(each -> {
             assertThat(each.rolledBack()).isFalse();
-            assertThat(each.result()).isEqualTo(ValueSummary.of("result", SecretMask.NONE, SecretMask.Scope.SHAPE));
+            assertThat(each.result()).isEqualTo(new ValueCapture(SecretMask.NONE).result("", "", "result").summary());
             assertThat(each.transaction()).isEqualTo(REGISTER);
         });
     }

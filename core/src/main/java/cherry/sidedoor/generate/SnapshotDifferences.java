@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package cherry.sidedoor.stub;
+package cherry.sidedoor.generate;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -22,14 +22,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import cherry.sidedoor.record.ValueSnapshot;
-import cherry.sidedoor.record.ValueSnapshot.Entries;
-import cherry.sidedoor.record.ValueSnapshot.Entry;
-import cherry.sidedoor.record.ValueSnapshot.Fields;
-import cherry.sidedoor.record.ValueSnapshot.Items;
-import cherry.sidedoor.record.ValueSnapshot.Omitted;
-import cherry.sidedoor.record.ValueSnapshot.OptionalValue;
-import cherry.sidedoor.record.ValueSnapshot.Scalar;
+import cherry.sidedoor.value.ValueSnapshot;
+import cherry.sidedoor.value.ValueSnapshot.Entries;
+import cherry.sidedoor.value.ValueSnapshot.Entry;
+import cherry.sidedoor.value.ValueSnapshot.Fields;
+import cherry.sidedoor.value.ValueSnapshot.Items;
+import cherry.sidedoor.value.ValueSnapshot.Omitted;
+import cherry.sidedoor.value.ValueSnapshot.OptionalValue;
+import cherry.sidedoor.value.ValueSnapshot.Scalar;
 
 /** 記録した値と、スクリプトから作った値の違い。値そのものは示さず、場所と種類だけを示す。 */
 final class SnapshotDifferences {

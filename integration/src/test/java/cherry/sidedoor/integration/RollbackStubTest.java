@@ -46,13 +46,13 @@ import org.springframework.transaction.UnexpectedRollbackException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import cherry.sidedoor.generate.RollbackScript;
 import cherry.sidedoor.integration.ApiClient.Response;
 import cherry.sidedoor.integration.app.domain.Customer;
 import cherry.sidedoor.integration.app.domain.CustomerJdbcRepository;
 import cherry.sidedoor.integration.app.domain.CustomerRepository;
 import cherry.sidedoor.integration.app.domain.Product;
 import cherry.sidedoor.integration.app.service.CustomerService;
-import cherry.sidedoor.stub.RollbackScript;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 

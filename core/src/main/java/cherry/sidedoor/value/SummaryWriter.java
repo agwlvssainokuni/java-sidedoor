@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package cherry.sidedoor.record;
+package cherry.sidedoor.value;
 
 import java.lang.reflect.Array;
 import java.lang.reflect.Field;
@@ -28,7 +28,7 @@ import java.util.function.IntConsumer;
 
 import org.jspecify.annotations.Nullable;
 
-import cherry.sidedoor.record.SecretMask.Scope;
+import cherry.sidedoor.value.SecretMask.Scope;
 
 /** 1つの値を、短い文字列に要約する。形は {@code docs/architecture.md} の「呼出しの記録と比較」に示す。 */
 final class SummaryWriter {

@@ -20,6 +20,10 @@ import java.util.List;
 
 import org.jspecify.annotations.Nullable;
 
+import cherry.sidedoor.value.ThrownException;
+import cherry.sidedoor.value.ValueSnapshot;
+import cherry.sidedoor.value.ValueSummary;
+
 /**
  * 終わった呼出しの記録。
  *

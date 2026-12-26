@@ -20,6 +20,11 @@ import java.util.List;
 
 import org.jspecify.annotations.Nullable;
 
+import cherry.sidedoor.value.ThrownException;
+import cherry.sidedoor.value.ValueCapture.Captured;
+import cherry.sidedoor.value.ValueSnapshot;
+import cherry.sidedoor.value.ValueSummary;
+
 /** 処理中の呼出しの記録。どのメソッドも、例外を投げない。 */
 public final class CallRecording {
 
@@ -123,7 +128,8 @@ public final class CallRecording {
             if (returnsVoid) {
                 recording.finish(this, null, null, null);
             } else {
-                recording.finish(this, recording.summary(value, target), recording.snapshot(value, target), null);
+                Captured captured = recording.captureResult(target, value);
+                recording.finish(this, captured.summary(), captured.snapshot(), null);
             }
         } catch (Throwable e) {
             // 記録に残らないだけで、元の処理は続ける。
@@ -143,7 +149,7 @@ public final class CallRecording {
     public void threw(Throwable thrown) {
         try {
             rolledBack = false;
-            recording.finish(this, null, recording.snapshotThrown(thrown), recording.thrown(thrown));
+            recording.finish(this, null, recording.contentsOf(thrown), recording.thrown(thrown));
         } catch (Throwable e) {
             // 記録に残らないだけで、元の処理は続ける。
         }

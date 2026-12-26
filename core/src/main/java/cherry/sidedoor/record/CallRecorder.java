@@ -24,6 +24,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.jspecify.annotations.Nullable;
 
+import cherry.sidedoor.value.SecretMask;
+
 /**
  * リクエストごとに、横取り点を通った呼出しを記録する。複数のスレッドから同時に使える。
  *

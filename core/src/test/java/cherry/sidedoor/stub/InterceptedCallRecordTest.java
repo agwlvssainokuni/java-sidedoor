@@ -57,13 +57,13 @@ import cherry.sidedoor.record.CallRecorder.Binding;
 import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.record.RequestRecording;
-import cherry.sidedoor.record.ThrownException;
-import cherry.sidedoor.record.ValueSummary;
 import cherry.sidedoor.resolve.ClassResolver;
 import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ValueConverter;
 import cherry.sidedoor.stub.InterceptedCallRecordTest.CglibConfig;
 import cherry.sidedoor.stub.InterceptedCallRecordTest.JdkConfig;
+import cherry.sidedoor.value.ThrownException;
+import cherry.sidedoor.value.ValueSummary;
 
 /** 横取り点を通った呼出しの記録。CGLIB プロキシと JDK プロキシの両方で確かめる。 */
 @ParameterizedClass(name = "{0}")

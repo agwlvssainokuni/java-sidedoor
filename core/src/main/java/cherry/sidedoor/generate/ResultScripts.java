@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package cherry.sidedoor.stub;
+package cherry.sidedoor.generate;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -29,18 +29,18 @@ import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import org.springframework.core.MethodParameter;
 
+import cherry.sidedoor.generate.ScriptWriter.Property;
 import cherry.sidedoor.record.CallRecord;
-import cherry.sidedoor.record.ThrownException;
-import cherry.sidedoor.record.ValueSnapshot;
-import cherry.sidedoor.record.ValueSnapshot.Entries;
-import cherry.sidedoor.record.ValueSnapshot.Fields;
-import cherry.sidedoor.record.ValueSnapshot.Items;
-import cherry.sidedoor.record.ValueSnapshot.Omitted;
-import cherry.sidedoor.record.ValueSnapshot.OptionalValue;
 import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ScriptException;
 import cherry.sidedoor.script.ValueConverter;
-import cherry.sidedoor.stub.ScriptWriter.Property;
+import cherry.sidedoor.value.ThrownException;
+import cherry.sidedoor.value.ValueSnapshot;
+import cherry.sidedoor.value.ValueSnapshot.Entries;
+import cherry.sidedoor.value.ValueSnapshot.Fields;
+import cherry.sidedoor.value.ValueSnapshot.Items;
+import cherry.sidedoor.value.ValueSnapshot.Omitted;
+import cherry.sidedoor.value.ValueSnapshot.OptionalValue;
 import tools.jackson.databind.exc.UnrecognizedPropertyException;
 
 /**

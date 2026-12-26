@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package cherry.sidedoor.stub;
+package cherry.sidedoor.generate;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -35,15 +35,12 @@ import org.springframework.core.MethodParameter;
 
 import cherry.sidedoor.ErrorCode;
 import cherry.sidedoor.SidedoorException;
+import cherry.sidedoor.generate.ProposedStub.Kind;
+import cherry.sidedoor.generate.ResultScripts.Code;
+import cherry.sidedoor.generate.ResultScripts.Outcome;
+import cherry.sidedoor.generate.StubScript.Form;
 import cherry.sidedoor.record.CallRecord;
 import cherry.sidedoor.record.RequestRecord;
-import cherry.sidedoor.record.ThrownException;
-import cherry.sidedoor.record.ValueSnapshot;
-import cherry.sidedoor.record.ValueSnapshot.Entries;
-import cherry.sidedoor.record.ValueSnapshot.Fields;
-import cherry.sidedoor.record.ValueSnapshot.Items;
-import cherry.sidedoor.record.ValueSnapshot.Omitted;
-import cherry.sidedoor.record.ValueSnapshot.OptionalValue;
 import cherry.sidedoor.resolve.ClassResolver;
 import cherry.sidedoor.resolve.MethodNotation;
 import cherry.sidedoor.resolve.MethodResolver;
@@ -51,10 +48,13 @@ import cherry.sidedoor.resolve.MethodSelection;
 import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ScriptException;
 import cherry.sidedoor.script.ValueConverter;
-import cherry.sidedoor.stub.ProposedStub.Kind;
-import cherry.sidedoor.stub.ResultScripts.Code;
-import cherry.sidedoor.stub.ResultScripts.Outcome;
-import cherry.sidedoor.stub.StubScript.Form;
+import cherry.sidedoor.value.ThrownException;
+import cherry.sidedoor.value.ValueSnapshot;
+import cherry.sidedoor.value.ValueSnapshot.Entries;
+import cherry.sidedoor.value.ValueSnapshot.Fields;
+import cherry.sidedoor.value.ValueSnapshot.Items;
+import cherry.sidedoor.value.ValueSnapshot.Omitted;
+import cherry.sidedoor.value.ValueSnapshot.OptionalValue;
 import tools.jackson.databind.exc.UnrecognizedPropertyException;
 
 /**
