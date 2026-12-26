@@ -108,8 +108,16 @@ test.describe('呼出しの記録と比較', () => {
     const again = await stack.demoFetch(STUBBED1_URL)
     expect(again.status).toBe(200)
     expect(await again.text()).toBe(first)
-    // 記録にない引数では、元の処理を行う。
-    expect(await (await stack.demoFetch('/api/sample/stubbed1/int?p1=10&p2=20')).text()).toBe('30')
+    // 別のスタブになるので、失敗させていたスタブは残る。記録にない引数では、そこへ進む。
+    const other = () => stack.demoFetch('/api/sample/stubbed1/int?p1=10&p2=20')
+    expect((await other()).status).toBe(500)
+    const list = page.getByRole('region', { name: 'スタブ一覧' })
+    await expect(list.getByRole('listitem').first()).toContainText('1 toBeStubbed1(Integer,Integer)@3,4')
+    // それだけを外すと、元の処理まで進む。
+    await list.getByRole('button', { name: /^解除: .*toBeStubbed1\(Integer,Integer\)$/ }).click()
+    await expect(page.getByText('toBeStubbed1(Integer,Integer) を解除しました。')).toBeVisible()
+    expect(await (await other()).text()).toBe('30')
+    expect(await (await stack.demoFetch(STUBBED1_URL)).text()).toBe(first)
   })
 
   test('ノートパソコンの高さの画面でも、記録がたまっていても、比べた結果がすぐ見える', async ({ page }) => {
