@@ -389,7 +389,8 @@ class RecordingApiTest {
             Response response = client.get(path);
             assertError(response, 404, "RECORD_NOT_FOUND");
             assertThat(response.text("/message")).as(path).isEqualTo("記録 " + id
-                    + " は、新しい記録に押し出されて消えました(残るのは新しい100件まで)。同じリクエストを送り直して、記録し直してください。");
+                    + " は、新しい記録に押し出されて消えました(残るのは新しい100件まで)。リクエストを送り直して、記録し直してください。"
+                    + "同じ内容では成功しないときは、番号などの値を変えて送ってください。");
         }
 
         client.delete("/records");

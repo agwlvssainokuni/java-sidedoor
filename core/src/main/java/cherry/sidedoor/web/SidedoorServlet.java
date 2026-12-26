@@ -313,7 +313,9 @@ public class SidedoorServlet extends HttpServlet {
         RequestRecord record = recorder.find(id);
         if (record == null) {
             throw new SidedoorException(ErrorCode.RECORD_NOT_FOUND, recorder.isPushedOut(id)
-                    ? "記録 %d は、新しい記録に押し出されて消えました(残るのは新しい%d件まで)。同じリクエストを送り直して、記録し直してください。"
+                    // 2回目が失敗するリクエストは、同じ内容で送り直しても、成功の記録を取れない。
+                    ? ("記録 %d は、新しい記録に押し出されて消えました(残るのは新しい%d件まで)。リクエストを送り直して、記録し直してください。"
+                            + "同じ内容では成功しないときは、番号などの値を変えて送ってください。")
                             .formatted(id, CallRecorder.MAX_RECORDS)
                     : "記録がありません: " + id);
         }
