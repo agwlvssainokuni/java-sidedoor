@@ -149,7 +149,7 @@ export function ComparisonView({ comparison, script, onPrepare, onPrepareRollbac
       {rollbackPoints.length > 0 && (
         <section className="rollback" aria-label="更新を取り消す場所">
           <h3>更新を取り消す場所</h3>
-          <p className="hint">基準の中でトランザクションを始めたメソッドです。ここに更新だけを取り消すスタブを登録すると、同じリクエストを繰り返せます。</p>
+          <p className="hint">基準の中でトランザクションを始めたメソッドです。ここに更新だけを取り消すスタブを登録すると、同じリクエストを繰り返せます。決済やメールの送信のような、データベースの外への作用は取り消せないので、別に差し替えてください。</p>
           <ul className="plain">
             {rollbackPoints.map((p) => (
               <li key={`${p.className}#${p.method}`}>

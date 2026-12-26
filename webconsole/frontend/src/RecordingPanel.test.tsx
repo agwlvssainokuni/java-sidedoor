@@ -788,6 +788,7 @@ describe('記録のタブ: 比較の結果', () => {
     await inRec().findAllByRole('listitem')
     await compare(user)
     const rollback = inRec().getByRole('region', { name: '更新を取り消す場所' })
+    expect(rollback).toHaveTextContent('データベースの外への作用は取り消せないので、別に差し替えてください。')
     const candidate = inRec().getByRole('region', { name: 'スタブの候補' })
     expect(rollback.compareDocumentPosition(candidate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(candidate).toHaveTextContent('原因ではないことが多くあります')
