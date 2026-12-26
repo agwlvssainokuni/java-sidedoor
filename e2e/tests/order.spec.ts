@@ -290,6 +290,8 @@ test.describe('注文のシナリオ', () => {
     await expect(candidate).toContainText('OrderRepository#findByOrderNo(String)')
     await candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
     await expect(page.getByLabel('クラス')).toHaveValue(`${SHOP}.repository.OrderRepository`)
+    // 戻り値は、総称型の中まで示す。
+    await expect(page.getByLabel('メソッド').locator('option:checked')).toHaveText('findByOrderNo(String) → Optional<Order>')
     // 長いスクリプトでも、「登録」と、形の切替えが画面の中にある。
     await expect(page.getByRole('button', { name: '登録' })).toBeInViewport({ ratio: 1 })
     await expect(page.getByRole('radio', { name: 'いつも返す' })).toBeInViewport({ ratio: 1 })

@@ -31,9 +31,10 @@ describe('targets', () => {
     expect(toShortMethod('f(java.lang.String[],a.b.Outer$Inner,int)')).toBe('f(String[],Inner,int)')
   })
 
-  it('選択肢には、実際の型があれば引数の後ろに添える', () => {
+  it('選択肢には、実際の型があれば引数の後ろに添え、戻り値は実際の型で示す', () => {
     const m = { method: 'f(java.lang.Object,int)', shortMethod: 'f(Object,int)', returnType: 'java.util.List', declaringClass: 'app.Svc' }
     expect(methodLabel(m)).toBe('f(Object,int) → List')
     expect(methodLabel({ ...m, actualMethod: 'f(Item[],int)' })).toBe('f(Object,int) [実際の型: Item[],int] → List')
+    expect(methodLabel({ ...m, actualMethod: 'f(Item[],int)', actualReturnType: 'List<Item>' })).toBe('f(Object,int) [実際の型: Item[],int] → List<Item>')
   })
 })
