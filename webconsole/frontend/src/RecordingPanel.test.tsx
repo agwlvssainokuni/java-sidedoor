@@ -1967,3 +1967,128 @@ describe('記録のタブ: スクリプトの形の選択', () => {
     expect(candidate().getByText(/基準と同じ引数のときに、基準の結果を返すスクリプトを作ります。「スタブを用意」は、対象を選ぶだけで、スクリプトは変えません。/)).toBeInTheDocument()
   })
 })
+
+describe('記録のタブ: 長い例外のメッセージの畳み', () => {
+  const LONG = `${'x'.repeat(250)}END`
+  const withMessage = (message: string, target = 13) => {
+    const d = structuredClone(detail13)
+    d.calls[0]!.exception!.message = message
+    ;(d as any).exception = { type: 'a.b.DuplicateException', message }
+    details[target] = d
+  }
+  const openDetail = async (user: User) => {
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+    await user.click(inRec().getByRole('button', { name: /^内容: #13 / }))
+    return await inRec().findByRole('region', { name: '記録の内容' })
+  }
+  const toggles = (root: HTMLElement) => within(root).queryAllByRole('button', { name: /^例外の(全文|先頭だけ)を表示$/ })
+
+  it('閾値以下のメッセージは、そのまま示し、ボタンを出さない', async () => {
+    withMessage('x'.repeat(200))
+    const user = userEvent.setup()
+    const region = await openDetail(user)
+    expect(await within(region).findAllByText(`: ${'x'.repeat(200)}`)).toHaveLength(2)
+    expect(toggles(region)).toHaveLength(0)
+  })
+
+  it('1文字超えると畳み、ボタンの開閉で全文と先頭が替わる。aria-expanded が追い、フォーカスはボタンに残る', async () => {
+    withMessage('x'.repeat(201))
+    const user = userEvent.setup()
+    const region = await openDetail(user)
+    await within(region).findAllByText(`: ${'x'.repeat(160)}…`)
+    const btns = toggles(region)
+    expect(btns).toHaveLength(2) // 呼出しと、記録そのもの
+    const b = btns[0]!
+    expect(b).toHaveTextContent('全文を表示')
+    expect(b).toHaveAttribute('aria-expanded', 'false')
+    await user.click(b)
+    await waitFor(() => expect(b).toHaveAttribute('aria-expanded', 'true'))
+    expect(b).toHaveTextContent('先頭だけを表示')
+    expect(b).toHaveAccessibleName('例外の先頭だけを表示')
+    expect(b).toHaveFocus()
+    expect(within(region).getAllByText(`: ${'x'.repeat(201)}`)).toHaveLength(1)
+    await user.click(b)
+    await waitFor(() => expect(b).toHaveAttribute('aria-expanded', 'false'))
+    expect(b).toHaveFocus()
+    expect(within(region).queryByText(`: ${'x'.repeat(201)}`)).not.toBeInTheDocument()
+  })
+
+  it('行数だけが超えるときも畳む。先頭の3行だけを示し、型名は畳まない', async () => {
+    withMessage('l1\nl2\nl3\nl4\nl5')
+    const user = userEvent.setup()
+    const region = await openDetail(user)
+    await waitFor(() => expect(toggles(region)).toHaveLength(2))
+    expect(region.textContent).toContain('a.b.DuplicateException: l1\nl2\nl3…')
+    expect(region.textContent).not.toContain('l4')
+  })
+
+  it('引数と戻り値は、長くても畳まない', async () => {
+    const d = structuredClone(detail13)
+    d.calls[0]!.arguments = [`"${'a'.repeat(300)}"`]
+    d.calls[1]!.result = 'r'.repeat(300)
+    details[13] = d
+    const user = userEvent.setup()
+    const region = await openDetail(user)
+    await within(region).findByText(`"${'a'.repeat(300)}"`)
+    expect(within(region).getByText('r'.repeat(300))).toBeInTheDocument()
+    expect(toggles(region)).toHaveLength(0)
+  })
+
+  it('一覧が自動で更新されても、開いた例外は開いたまま', async () => {
+    withMessage(LONG)
+    enabled = true
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      render(<App />)
+      await flush()
+      await fireUser.click(screen.getByRole('tab', { name: '記録' }))
+      await fireUser.click(inRec().getByRole('button', { name: /^内容: #13 / }))
+      const region = inRec().getByRole('region', { name: '記録の内容' })
+      await fireUser.click(toggles(region)[0]!)
+      expect(within(region).getAllByText(`: ${LONG}`)).toHaveLength(1)
+      records = [summary(14, 'GET /api/new', 200, 1), ...RECORDS]
+      await tick(2000)
+      expect(inRec().getByText('GET /api/new')).toBeInTheDocument()
+      expect(toggles(region)[0]).toHaveAttribute('aria-expanded', 'true')
+      expect(within(region).getAllByText(`: ${LONG}`)).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('別の記録を開き直すと、畳んだ状態から始める', async () => {
+    withMessage(LONG)
+    const user = userEvent.setup()
+    const region = await openDetail(user)
+    await user.click((await within(region).findAllByRole('button', { name: '例外の全文を表示' }))[0]!)
+    await user.click(inRec().getByRole('button', { name: /^内容: #12 / }))
+    await user.click(await inRec().findByRole('button', { name: /^内容: #13 / }))
+    const again = await inRec().findByRole('region', { name: '記録の内容' })
+    await waitFor(() => expect(toggles(again)[0]).toHaveAttribute('aria-expanded', 'false'))
+  })
+
+  it('比べ直して別のメッセージになると、畳んだ状態から始める', async () => {
+    const mk = (message: string) => ({
+      kind: 'EXCEPTION',
+      base: { index: 0, className: SVC, method: REGISTER, arguments: ['"bob"'], outcome: 'RETURNED', result: 'ok' },
+      target: { index: 0, className: SVC, method: REGISTER, arguments: ['"bob"'], outcome: 'THREW', exception: { type: 'a.b.E', message } },
+    })
+    comparison = () => json(200, { ...COMPARISON, differences: [mk(LONG)] })
+    const user = userEvent.setup()
+    render(<App />)
+    await openRecording(user)
+    await inRec().findAllByRole('listitem')
+    await compare(user)
+    const view = () => inRec().getByRole('region', { name: '比較の結果' })
+    await user.click((await within(view()).findAllByRole('button', { name: '例外の全文を表示' }))[0]!)
+    await within(view()).findByText(`: ${LONG}`)
+    comparison = () => json(200, { ...COMPARISON, differences: [mk(`${LONG}2`)] })
+    await user.click(compareButton())
+    await within(view()).findAllByText(`: ${'x'.repeat(160)}…`)
+    const after = within(view()).getAllByRole('button', { name: '例外の全文を表示' })
+    expect(after.length).toBeGreaterThan(0)
+    for (const b of after) expect(b).toHaveAttribute('aria-expanded', 'false')
+  })
+})

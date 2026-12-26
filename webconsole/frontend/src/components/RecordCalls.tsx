@@ -19,6 +19,7 @@ import { isReplaced, shortName, startedTransaction } from '../recording'
 import { toShortMethod } from '../targets'
 import type { DifferenceSide, RecordCall, RecordDetail } from '../types'
 import { Button } from './Button'
+import { ExceptionMessage } from './ExceptionMessage'
 import { ScriptButton } from './ScriptButton'
 import type { ScriptOps } from './ScriptButton'
 
@@ -37,7 +38,7 @@ export function CallValues({ call }: { call: Partial<RecordCall> }) {
           <dt>例外</dt>
           <dd className="mono exception-type">
             {call.exception?.type}
-            {call.exception?.message ? <span className="exception-message">{`: ${call.exception.message}`}</span> : null}
+            <ExceptionMessage message={call.exception?.message} />
           </dd>
         </>
       )}
@@ -83,7 +84,7 @@ export function RecordCalls({
       {detail.exception && (
         <p className="mono wrap exception-type">
           {detail.exception.type}
-          {detail.exception.message ? <span className="exception-message">{`: ${detail.exception.message}`}</span> : null}
+          <ExceptionMessage message={detail.exception.message} />
         </p>
       )}
       {detail.truncated && (

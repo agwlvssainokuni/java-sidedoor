@@ -10,8 +10,11 @@ const shipForm = $('ship-form');
 
 /** 最後に取得した在庫と注文。 */
 let snapshot = { customers: [], stocks: [], orders: [] };
-/** この画面から送った注文番号。注文が取り消されても、新しい注文番号に使い回さない。 */
-let sentOrderNos = new Set();
+/**
+ * この画面から送った注文番号。注文が取り消されても、初期の状態に戻しても、新しい注文番号に使い回さない。
+ * その番号に当てたスタブが残っていると、初めての注文のつもりでも効いてしまうため。
+ */
+const sentOrderNos = new Set();
 
 function el(tag, text, className) {
   const e = document.createElement(tag);
@@ -61,6 +64,15 @@ function addResult(title, outcome, rows) {
   if (rows.length > 0) item.append(list);
   $('results').prepend(item);
   while ($('results').children.length > MAX_RESULTS) $('results').lastElementChild.remove();
+  return item;
+}
+
+/** 一覧を取り直し、成功したのに反映されていなければ、結果に添える。取り直せなければ、分からないので何も添えない。 */
+async function reloadAndCheck(item, isReflected, missing) {
+  if (await reload() && item && !snapshot.orders.some(isReflected)) {
+    item.append(el('p', '成功と返りましたが、' + missing
+      + '。スタブが結果を差し替えたか、更新を取り消した可能性があります。', 'result-note'));
+  }
 }
 
 function failureRows(outcome) {
@@ -182,13 +194,14 @@ orderForm.addEventListener('submit', async (event) => {
     const outcome = await call('POST', '/api/orders', {
       orderNo: no, customerId: $('customer').value, productCode: $('product').value, quantity: count,
     });
+    let item = null;
     if (outcome.ok && outcome.data) {
-      addResult('注文 ' + no, outcome, orderRows(outcome.data, [['決済番号', outcome.data.paymentNo]]));
+      item = addResult('注文 ' + no, outcome, orderRows(outcome.data, [['決済番号', outcome.data.paymentNo]]));
       $('ship-order-no').value = no;
     } else {
       addResult('注文 ' + no, outcome, failureRows(outcome));
     }
-    await reload();
+    await reloadAndCheck(item, (o) => o.orderNo === no, '注文の一覧にありません');
   });
 });
 
@@ -199,12 +212,13 @@ shipForm.addEventListener('submit', async (event) => {
   const no = input.value.trim();
   await once(shipForm, async () => {
     const outcome = await call('POST', '/api/shipments', { orderNo: no });
+    let item = null;
     if (outcome.ok && outcome.data) {
-      addResult('出荷 ' + no, outcome, orderRows(outcome.data, [['伝票番号', outcome.data.trackingNo]]));
+      item = addResult('出荷 ' + no, outcome, orderRows(outcome.data, [['伝票番号', outcome.data.trackingNo]]));
     } else {
       addResult('出荷 ' + no, outcome, failureRows(outcome));
     }
-    await reload();
+    await reloadAndCheck(item, (o) => o.orderNo === no && o.status === 'SHIPPED', '注文の一覧では出荷済みになっていません');
   });
 });
 
@@ -244,7 +258,6 @@ $('reset-yes').addEventListener('click', async () => {
   for (const b of confirmBox.querySelectorAll('button')) b.disabled = false;
   if (outcome.ok && outcome.data) {
     snapshot = outcome.data;
-    sentOrderNos = new Set();
     render();
     $('order-no').value = newOrderNo();
     $('ship-order-no').value = '';

@@ -159,3 +159,22 @@ export const ROLLBACK_SCRIPT = [
   'tx.setRollbackOnly()  // 更新だけを取り消す',
   'result',
 ].join('\n')
+
+/** 例外のメッセージを畳む閾値。文字数(コードポイント)か行数のどちらかを超えたら畳む。 */
+export const MESSAGE_MAX_CHARS = 200
+export const MESSAGE_MAX_LINES = 4
+/** 畳んだときに残す、先頭の行数と文字数。 */
+export const MESSAGE_HEAD_LINES = 3
+export const MESSAGE_HEAD_CHARS = 160
+
+/**
+ * 長い例外のメッセージの、畳んだときの表示。短ければ null(畳まない)。
+ * 文字数はコードポイントで数え、サロゲートペアの途中では切らない。画面での高さは測らない。
+ */
+export function foldMessage(message: string): string | null {
+  const chars = Array.from(message)
+  const lines = message.split(/\r\n|\r|\n/)
+  if (chars.length <= MESSAGE_MAX_CHARS && lines.length <= MESSAGE_MAX_LINES) return null
+  const head = lines.slice(0, MESSAGE_HEAD_LINES).join('\n')
+  return `${Array.from(head).slice(0, MESSAGE_HEAD_CHARS).join('')}…`
+}

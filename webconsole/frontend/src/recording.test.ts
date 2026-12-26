@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { firstCallLabel, isUnsupported, kindLabel, pairWarnings, ROLLBACK_SCRIPT, selectPair, startedTransaction, stubTarget, suggestPair } from './recording'
+import { firstCallLabel, foldMessage, isUnsupported, kindLabel, pairWarnings, ROLLBACK_SCRIPT, selectPair, startedTransaction, stubTarget, suggestPair } from './recording'
 
 describe('recording', () => {
   it('経路がない 404 だけを、記録に対応していない応答とみなす', () => {
@@ -237,5 +237,39 @@ describe('firstCallLabel と pairWarnings', () => {
     expect(pairWarnings({ ...a, stubbed: true }, a).baseReplaced).toBe(true)
     expect(pairWarnings(a, { ...base, id: 2 }).argumentsDiffer).toBe(false)
     expect(pairWarnings(base, b).argumentsDiffer).toBe(false)
+  })
+})
+
+describe('foldMessage', () => {
+  it('200文字ちょうど(4行以内)は畳まず、1文字超えると先頭の160文字と「…」にする', () => {
+    expect(foldMessage('a'.repeat(200))).toBeNull()
+    expect(foldMessage('a'.repeat(201))).toBe(`${'a'.repeat(160)}…`)
+  })
+
+  it('4行ちょうどは畳まず、5行になると先頭の3行と「…」にする', () => {
+    expect(foldMessage('1\n2\n3\n4')).toBeNull()
+    expect(foldMessage('1\n2\n3\n4\n5')).toBe('1\n2\n3…')
+  })
+
+  it('行数だけが超えたときも、先頭の3行が160文字を超えるなら160文字までにする', () => {
+    const line = 'b'.repeat(100)
+    expect(foldMessage([line, line, line, 'x', 'y'].join('\n'))).toBe(`${[line, 'b'.repeat(59)].join('\n')}…`)
+  })
+
+  it('改行が CRLF でも行を数える', () => {
+    expect(foldMessage('1\r\n2\r\n3\r\n4\r\n5')).toBe('1\n2\n3…')
+  })
+
+  it('文字数はコードポイントで数え、サロゲートペアの途中で切らない', () => {
+    const emoji = '😀'
+    expect(foldMessage(emoji.repeat(200))).toBeNull() // UTF-16 では400だが、コードポイントでは200
+    expect(foldMessage(emoji.repeat(201))).toBe(`${emoji.repeat(160)}…`)
+    const cut = foldMessage(`${'a'.repeat(159)}${emoji}${'c'.repeat(100)}`)!
+    expect(cut).toBe(`${'a'.repeat(159)}${emoji}…`)
+    expect(cut).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/)
+  })
+
+  it('空のメッセージは畳まない', () => {
+    expect(foldMessage('')).toBeNull()
   })
 })

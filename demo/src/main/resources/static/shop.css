@@ -13,6 +13,8 @@
   --danger-soft: #fbe9e7;
   --ok: #1b6e3c;
   --ok-soft: #e3f4ea;
+  --warn: #8a5a00;
+  --warn-soft: #fff3d6;
   --code-bg: #f8f9fb;
   --focus: #1f5fbf;
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', 'Noto Sans Mono CJK JP', monospace;
@@ -34,6 +36,8 @@
     --danger-soft: #3a2220;
     --ok: #6fd39a;
     --ok-soft: #1c3326;
+    --warn: #f2c35b;
+    --warn-soft: #3a2f16;
     --code-bg: #171b22;
     --focus: #8bb8f8;
   }
@@ -165,6 +169,7 @@ button.small { min-height: 1.6rem; padding: 0.1rem 0.5rem; font-size: 0.86em; }
 .result-body dt::after { content: ':'; }
 .result-body dt { flex: none; }
 .result-body dd { margin: 0; flex: 1; min-width: 0; }
+.result-note { margin: 0.35rem 0 0.1rem; padding: 0.25rem 0.5rem; border-radius: 3px; background: var(--warn-soft); color: var(--warn); font-size: 0.92em; }
 
 /* 表 */
 .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 4px; }

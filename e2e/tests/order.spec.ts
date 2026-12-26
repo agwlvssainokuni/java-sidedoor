@@ -63,8 +63,17 @@ test.describe('注文のシナリオ', () => {
       await page.getByRole('button', { name: '比べる' }).click()
       await expect(page.getByText(`基準 #1 と比較先 #${i + 2} を比べました。`)).toBeVisible()
       await expect(candidate).toContainText(cause)
+      // SQL を含む長い例外でも、比べた結果の先頭とボタンが一緒に見える。
+      const prepare = candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ })
+      await expect(candidate.getByRole('heading', { name: 'スタブの候補' })).toBeInViewport({ ratio: 1 })
+      await expect(prepare).toBeInViewport({ ratio: 1 })
+      if (cause.includes('#insert')) {
+        await expect(candidate).not.toContainText('SQL statement')
+        await candidate.getByRole('button', { name: /全文を表示/ }).click()
+        await expect(candidate).toContainText('SQL statement')
+      }
 
-      await candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
+      await prepare.click()
       await expect(page.getByText('記録と同じ結果になることを確かめたスクリプトを入れました。')).toBeVisible()
       await page.getByRole('button', { name: '登録' }).click()
       await expect(page.getByText('登録しました。')).toBeVisible()
