@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { kindLabel, shortName, stubTarget } from '../recording'
+import { isReplaced, kindLabel, shortName, stubTarget } from '../recording'
 import type { Comparison, Difference, RollbackPoint } from '../types'
 import { Button } from './Button'
 import { SideView } from './RecordCalls'
@@ -93,6 +93,7 @@ function DiffTitle({ diff }: { diff: Difference }) {
     <>
       <span className="badge ng">{kindLabel(diff.kind)}</span>{' '}
       {side?.method && <span className="mono wrap">{shortName(side.className, side.method)}</span>}
+      {diff.target && isReplaced(diff.target) && <> <span className="badge warn">スタブで差し替え</span></>}
     </>
   )
 }
@@ -107,6 +108,12 @@ export function ComparisonView({ comparison, script, onPrepare, onPrepareRollbac
       <p className="candidate-title">
         <DiffTitle diff={candidate} />
       </p>
+      {candidate.base && candidate.target?.outcome === 'RETURNED' && isReplaced(candidate.target) && (
+        <p className="notice warn">
+          比較先の結果は、スタブの値です。基準との違いを確かめてください。記録から作ったスタブなら、写せない項目が足りないためで、作り直しても直りません。
+          {rollbackPoints.length > 0 ? 'スクリプトに書き足すか、更新を取り消すスタブを試してください。' : 'スクリプトに書き足してください。'}
+        </p>
+      )}
       <DiffBody
         diff={candidate}
         onPrepare={onPrepare}

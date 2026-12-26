@@ -52,10 +52,11 @@ public sealed interface ValueSnapshot {
     }
 
     /**
-     * 標準の、1つの値を表すもの(数値、文字列、日時など)と列挙型。
+     * 標準の、1つの値を表すもの(数値、文字列、日時など)と列挙型。{@code byte[]} も、ハッシュ値や文書のように、まとまって1つの値を
+     * 表すことが多いので含める。
      *
      * @param text 値を正確に表す文字列。列挙型は定数の名前、{@code Date} と {@code Timestamp} は {@code Instant} の表記。
-     *     {@code java.sql} の日付と時刻は、日付だけ・時刻だけで表せなければミリ秒
+     *     {@code java.sql} の日付と時刻は、日付だけ・時刻だけで表せなければミリ秒。{@code byte[]} は Base64
      */
     record Scalar(Class<?> type, String text) implements ValueSnapshot {
 

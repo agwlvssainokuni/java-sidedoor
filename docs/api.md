@@ -237,7 +237,7 @@
 | 項目 | 内容 |
 | :--- | :--- |
 | `differences` | 結果の違い。終わった順。`base`・`target` は `calls` の要素と同じ形(上の例では一部を略した) |
-| `suggested` | スタブの候補として最も見込みのある違いの、`differences` での位置。最初の `EXCEPTION` か `PRESENCE`、なければ最初の `VALUE`、それもなければ `CALL`。違いがなければ省略 |
+| `suggested` | スタブの候補として最も見込みのある違いの、`differences` での位置。最初の `EXCEPTION` か `PRESENCE`、なければ最初の `VALUE`、それもなければ `CALL`。同じ順位の中では、`target` がスタブの値を返したもの(`replaced` が `true` で、例外でない)を後にする。違いがなければ省略 |
 | `outsideCalls` | ステータスは違うのに、`EXCEPTION`・`PRESENCE`・`CALL` の違いがないとき `true`(それ以外は省略)。トランザクションの確定時など、記録した呼出しの外で失敗した可能性がある |
 | `rollbackPoints` | `base` の中で、トランザクションを始めたか、中で始まったメソッド。更新を取り消すスタブを登録する場所になる。記録した呼出しの中になければ空。`transactionInside` が `true` なら、スタブが動く時点ではまだ始まっていないので、スクリプトの[書き方](architecture.md#更新を取り消して同じリクエストを何度でも実行する)が違う |
 

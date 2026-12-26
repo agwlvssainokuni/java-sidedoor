@@ -116,6 +116,26 @@ public class StubScriptGeneratorTest {
     public record Paged<T>(List<T> content, long total) {
     }
 
+    public static class Ticket {
+
+        private final byte[] hash;
+
+        private final String owner;
+
+        Ticket(byte[] hash, String owner) {
+            this.hash = hash;
+            this.owner = owner;
+        }
+
+        public byte[] getHash() {
+            return hash;
+        }
+
+        public String getOwner() {
+            return owner;
+        }
+    }
+
     public record Holder(Object value) {
     }
 
@@ -905,7 +925,12 @@ public class StubScriptGeneratorTest {
                 Arguments.of("collection", new ArrayList<>(List.of("a")), "[\"a\"]"),
                 Arguments.of("tags", new Tags(new HashSet<>(Set.of("a", "b"))), "({tags: [\"a\", \"b\"]})"),
                 Arguments.of("ints", new int[] { 1, 2 }, "[1, 2]"),
-                Arguments.of("bytes", new byte[] { 1, -2 }, "[1, -2]"),
+                Arguments.of("bytes", new byte[] { 1, -2 }, "\"Af4=\""),
+                Arguments.of("bytes", new byte[0], "[]"),
+                Arguments.of("holder", new Holder(new byte[] { 1, -2 }),
+                        "({value: Java.type(\"java.util.Base64\").getDecoder().decode(\"Af4=\")})"),
+                Arguments.of("holder", new Holder(new byte[0]),
+                        "({value: Java.type(\"java.util.Base64\").getDecoder().decode(\"\")})"),
                 Arguments.of("arrays", new String[][] { { "a" }, {} }, "[[\"a\"], []]"),
                 Arguments.of("counts", counts, "({a: 1, \"b-c\": null, [\"__proto__\"]: 3})"),
                 Arguments.of("counts", numbered, "new Map([[\"b\", 1], [\"10\", 2], [\"9\", 3]])"),
@@ -1364,7 +1389,7 @@ public class StubScriptGeneratorTest {
                 ZoneId.of("Asia/Tokyo"), new UUID(1, 2), Locale.JAPAN, new Date(1),
                 Timestamp.from(Instant.parse("2026-01-02T03:04:05.000000006Z")), java.sql.Date.valueOf("2026-01-02"),
                 new java.sql.Date(1_700_000_012_345L), java.sql.Time.valueOf("01:02:03"), Double.NaN, Float.NaN, -0.0,
-                0.0);
+                0.0, new byte[] { 1, -2 }, new byte[0]);
     }
 
     @ParameterizedTest
@@ -1376,6 +1401,31 @@ public class StubScriptGeneratorTest {
         assertThat(invoke("lookup", key, "")).isEqualTo("一致");
         assertThat(invoke("lookup", "ほか", "")).isEqualTo("ほかの結果");
         assertThat(invoke("lookup", null, "")).isEqualTo("元の処理: null");
+    }
+
+    /** ハッシュ値などを想定する。長いものは、スクリプトに書かない。 */
+    @Test
+    void バイト列の引数は中身で比べ長いものは条件に使わない() {
+        start("lookup", new byte[] { 1, 2, 3 }, "").returned("一致");
+        StubScript script = generate(0);
+        assertThat(script.conditional()).isTrue();
+        assertThat(script.script()).contains(
+                "if (Java.type(\"java.util.Objects\").deepEquals(arg0, Java.type(\"java.util.Base64\").getDecoder().decode(\"AQID\"))");
+        assertThat(invoke("lookup", new byte[] { 1, 2, 3 }, "")).isEqualTo("一致");
+        assertThat(invoke("lookup", new byte[] { 1, 2, 4 }, "")).asString().startsWith("元の処理: ");
+        assertThat(invoke("lookup", List.of(1, 2, 3), "")).asString().startsWith("元の処理: ");
+
+        start("lookup", new Ticket(new byte[] { 1, 2, 3 }, "bob"), "").returned("一致");
+        assertThat(comments(generate(0))).containsExactly(
+                "// arg0 は、Ticket であることと、hash、owner で見分けています");
+        assertThat(invoke("lookup", new Ticket(new byte[] { 1, 2, 3 }, "bob"), "")).isEqualTo("一致");
+        assertThat(invoke("lookup", new Ticket(new byte[] { 1, 2, 4 }, "bob"), "")).asString()
+                .startsWith("元の処理: ");
+
+        start("lookup", new byte[256], "").returned("上限");
+        assertThat(comments(generate(0))).isEmpty();
+        start("lookup", new byte[257], "").returned("長い");
+        assertThat(comments(generate(0))).containsExactly("// arg0 は、写せない値なので、条件に含めていません");
     }
 
     @Test

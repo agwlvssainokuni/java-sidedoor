@@ -151,6 +151,10 @@ record ScriptWriter(boolean explicit, Set<Property> excluded) {
         if (type == Long.class || (type == BigInteger.class && !explicit)) {
             return isSafeInteger(text) ? text : text + "n";
         }
+        // 空文字は、文字列のほかには変換できない。
+        if (type == byte[].class && text.isEmpty() && !explicit) {
+            return "[]";
+        }
         return explicit || isDate(type) ? expression(scalar) : quote(text);
     }
 
@@ -173,6 +177,9 @@ record ScriptWriter(boolean explicit, Set<Property> excluded) {
         }
         if (type == BigDecimal.class || type == BigInteger.class) {
             return "new (" + javaType + ")(" + text + ")";
+        }
+        if (type == byte[].class) {
+            return "Java.type(\"java.util.Base64\").getDecoder().decode(" + text + ")";
         }
         if (isDate(type)) {
             if (!type.getName().equals("java.sql.Date") && !type.getName().equals("java.sql.Time")) {
@@ -228,6 +235,9 @@ record ScriptWriter(boolean explicit, Set<Property> excluded) {
         // これらの text は、toString() の結果と違う。
         if (isDate(type) || type == Locale.class) {
             return expression(scalar) + ".equals(" + variable + ")";
+        }
+        if (type == byte[].class) {
+            return "Java.type(\"java.util.Objects\").deepEquals(" + variable + ", " + expression(scalar) + ")";
         }
         return "String(" + variable + ") === " + quote(text);
     }
