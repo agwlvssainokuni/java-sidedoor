@@ -137,6 +137,7 @@
 - [x] Web コンソールの履歴で、失敗した呼出しに印を付ける
 - [x] Web コンソールのメソッドの候補で、戻り値を総称型の中まで示す(`Optional<Customer>` など)
 - [x] スタブが動いた回数を数え、Web コンソールのスタブ一覧に示す
+- [x] Web コンソールで、書いている間にスタブがほかで登録し直されたことを知らせる
 
 ## 検証の記録
 
@@ -148,6 +149,6 @@
 | demo(JUnit) | 58 |
 | cli(JUnit) | 39 |
 | webconsole サーバ(JUnit) | 39 |
-| webconsole 画面(Vitest) | 342 |
+| webconsole 画面(Vitest) | 349 |
 | integration(JUnit) | 94 |
-| e2e(Playwright、共有キーなし・あり) | 86 |
+| e2e(Playwright、共有キーなし・あり) | 88 |

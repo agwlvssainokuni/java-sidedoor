@@ -56,9 +56,18 @@ type Registered =
 
 const keyOf = (className: string, method: string) => `${className}#${method}`
 
+/** 登録されているスクリプト。未登録なら null、まだ分からなければ undefined。 */
+const scriptOf = (r: Registered): string | null | undefined =>
+  r.state === 'found' ? r.stub.script : r.state === 'none' ? null : undefined
+
+/** 登録の内容が同じか。動いた回数は、呼ばれるたびに変わるので比べない。 */
+const sameRegistered = (a: Registered, b: Registered) =>
+  scriptOf(a) !== undefined ? scriptOf(a) === scriptOf(b) : sameJson(a, b)
+
 // 登録状況と操作結果は、どの対象についてのものかを key で持つ。
 // 表示は現在の対象と key が一致するものだけにして、別の対象に前の結果が出ないようにする。
-interface KeyedReg { key: string; status: Registered }
+/** seen は、利用者がこの画面で最後に確かめたか自分で変えた登録内容。いまの内容がこれと違えば、ほかで変えられている。 */
+interface KeyedReg { key: string; status: Registered; seen?: string | null }
 /** shown は、shapes を出してよい間のエディタの内容(選んでいる形のスクリプトのまま)。chosen は選んでいる形。 */
 interface KeyedMsg { key: string; msg: OpMessage; shown?: string; shapes?: ScriptShape[]; chosen?: ScriptShapeId }
 const NO_MSG: OpMessage = { kind: 'none' }
@@ -90,6 +99,11 @@ export function App() {
   // 再描画の前に届いた応答とも比べられるよう、同期的に更新する参照も持つ。
   const regRef = useRef(reg)
   const setReg = (r: KeyedReg) => { regRef.current = r; setRegState(r) }
+  /** いまの登録内容を、利用者が確かめたものとする。 */
+  const acknowledge = (key: string) => {
+    const r = regRef.current
+    if (r?.key === key) setReg({ ...r, seen: scriptOf(r.status) })
+  }
   const [stubMsg, setStubMsg] = useState<KeyedMsg>({ key: '', msg: NO_MSG })
   /** エディタを置き換える。前の内容についての案内は残さない。 */
   const replaceStub = (text: string) => {
@@ -119,6 +133,7 @@ export function App() {
   const [listMsg, setListMsg] = useState<OpMessage>(NO_MSG)
 
   const registered: Registered | null = reg && reg.key === targetKey ? reg.status : null
+  const changedElsewhere = registered?.state === 'found' && reg?.seen !== undefined && reg.seen !== registered.stub.script
   const shownStubMsg = stubMsg.key === targetKey ? stubMsg.msg : NO_MSG
   const stubShapes = stubMsg.key === targetKey ? stubMsg.shapes : undefined
 
@@ -170,7 +185,9 @@ export function App() {
     lookupRef.current?.ctl.abort()
     const ctl = new AbortController()
     lookupRef.current = { key, ctl, quiet }
-    if (!quiet) setReg({ key, status: { state: 'checking' } })
+    // 同じ対象の取り直しでは、確かめた内容を引き継ぐ。
+    const seen = () => (regRef.current?.key === key ? regRef.current.seen : undefined)
+    if (!quiet) setReg({ key, status: { state: 'checking' }, seen: seen() })
     const r = await api.fetchStub(className, m, ctl.signal)
     if (ctl.signal.aborted) return // 古い応答は捨てる
     lookupRef.current = null
@@ -181,11 +198,12 @@ export function App() {
     else status = { state: 'error', failure: r.failure }
     if (quiet) {
       const prev = regRef.current
-      if (prev?.key === key && sameJson(prev.status, status)) return
+      if (prev?.key === key && sameRegistered(prev.status, status)) return
       // 登録状況が替わったので、その対象についてタブに残る「登録しました。」などは、もう事実と違う。
       setStubMsg((p) => (p.key === key ? { key: '', msg: NO_MSG } : p))
     }
-    setReg({ key, status })
+    const before = seen()
+    setReg({ key, status, seen: before === undefined ? scriptOf(status) : before })
   }, [])
 
   useEffect(() => {
@@ -204,11 +222,15 @@ export function App() {
   }
   /** 現在の対象についてのときだけ登録状況を反映する。 */
   const setRegFor = (key: string, status: Registered) => {
-    if (targetKeyRef.current === key) setReg({ key, status })
+    if (targetKeyRef.current === key) setReg({ key, status, seen: scriptOf(status) })
   }
   /** 操作が失敗して状況が分からなくなったので、確認し直す。 */
   const relookup = (className: string, m: string) => {
-    if (targetKeyRef.current === keyOf(className, m)) void lookup(className, m)
+    const key = keyOf(className, m)
+    if (targetKeyRef.current !== key) return
+    // 失敗と返っても、操作は届いているかもしれない。自分の変更を、ほかでの変更と取り違えない。
+    setReg({ key, status: { state: 'checking' } })
+    void lookup(className, m)
   }
 
   // ---- 呼出し ----
@@ -351,7 +373,7 @@ export function App() {
     // 一覧の値をそのまま使い、候補の取得を待たずに対象を確定させる。
     target.applyTarget({ className: s.className, method: s.method, beanName: '' })
     replaceStub(s.script)
-    setReg({ key: keyOf(s.className, s.method), status: { state: 'found', stub: s } })
+    setReg({ key: keyOf(s.className, s.method), status: { state: 'found', stub: s }, seen: s.script })
     setTab('stub')
   }
 
@@ -359,6 +381,8 @@ export function App() {
   function prepareStub(className: string, m: string, script?: string, message?: OpMessage, shapes?: ScriptShape[]) {
     target.applyTarget({ className, method: m, beanName: '' })
     if (script !== undefined) {
+      // いまの登録内容を踏まえて作ったもので、置き換わることも message で示す。
+      acknowledge(keyOf(className, m))
       replaceStub(script)
       setInserted((n) => n + 1)
     }
@@ -460,7 +484,11 @@ export function App() {
               <RegisteredNote
                 registered={registered}
                 stubScript={stubScript}
-                onLoad={(s) => replaceStub(s.script)}
+                changedElsewhere={changedElsewhere}
+                onLoad={(s) => {
+                  acknowledge(keyOf(s.className, s.method))
+                  replaceStub(s.script)
+                }}
               />
               <div className="editor-label">戻り値のスクリプト</div>
               <Editor
@@ -525,10 +553,12 @@ export function App() {
 function RegisteredNote({
   registered,
   stubScript,
+  changedElsewhere,
   onLoad,
 }: {
   registered: Registered | null
   stubScript: string
+  changedElsewhere: boolean
   onLoad: (s: StubInfo) => void
 }) {
   let body = null
@@ -549,6 +579,9 @@ function RegisteredNote({
             <Button className="small" onClick={() => onLoad(registered.stub)}>
               エディタへ読み込む
             </Button>
+            {changedElsewhere && stubScript.trim() !== '' && (
+              <div className="notice warn">ほかで登録内容が変わりました。このまま登録すると上書きします。</div>
+            )}
           </>
         )}
       </>
