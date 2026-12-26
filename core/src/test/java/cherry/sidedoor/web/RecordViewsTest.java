@@ -20,12 +20,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
 
 import cherry.sidedoor.record.CallRecord;
+import cherry.sidedoor.record.CallRecorder;
 import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.record.RequestRecord;
+import cherry.sidedoor.record.RequestRecording;
 import cherry.sidedoor.web.RecordViews.CallView;
 import cherry.sidedoor.web.RecordViews.ComparisonView;
 import cherry.sidedoor.web.RecordViews.RecordView;
@@ -91,6 +95,29 @@ class RecordViewsTest {
                 null, false, List.of(call), 0, 0);
         assertThat(json.format(ComparisonView.of(record, record))).endsWith(
                 "\"rollbackPoints\":[{\"className\":\"a.B\",\"method\":\"c()\",\"transactionInside\":true}]}");
+    }
+
+    /** 要約は同じでも、12件目からが違う並びを返す。 */
+    private static RequestRecord returning(int differing) {
+        CallRecorder recorder = new CallRecorder();
+        RequestRecording recording = recorder.start("POST /");
+        List<Integer> value = IntStream.range(0, 30).mapToObj(i -> i < 30 - differing ? 7 : 8).toList();
+        Objects.requireNonNull(recording.start(new CallTarget("a.B", "c()"), "", false, false, null, new Object[0]))
+                .returned(value);
+        recorder.finish(recording, 200);
+        return recorder.records().getFirst();
+    }
+
+    @Test
+    void 違う場所は10件までとし残りの数を添える() {
+        String two = json.format(ComparisonView.of(returning(0), returning(2)));
+        assertThat(two).contains("\"places\":[{\"path\":\"[28]\",\"base\":\"7\",\"target\":\"8\"},"
+                + "{\"path\":\"[29]\",\"base\":\"7\",\"target\":\"8\"}]}]").doesNotContain("morePlaces");
+        assertThat(json.format(ComparisonView.of(returning(0), returning(10)))).contains("\"path\":\"[29]\"")
+                .doesNotContain("morePlaces");
+        assertThat(json.format(ComparisonView.of(returning(0), returning(12))))
+                .contains("\"path\":\"[27]\"", "}],\"morePlaces\":2}").doesNotContain("\"path\":\"[28]\"");
+        assertThat(json.format(ComparisonView.of(returning(0), returning(0)))).contains("\"differences\":[]");
     }
 
     @Test

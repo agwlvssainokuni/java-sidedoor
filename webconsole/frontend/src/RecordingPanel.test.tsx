@@ -635,6 +635,44 @@ describe('記録のタブ: 比較の結果', () => {
     expect(all[0]).toBe(cand) // 候補が先頭
   })
 
+  describe('違うところ', () => {
+    const withPlaces = (extra: object) => {
+      comparison = () => json(200, { ...COMPARISON, differences: [{ ...diffPresence, kind: 'VALUE', ...extra }] })
+    }
+
+    it('候補と違いの一覧の両方に、場所と両側の値を示す', async () => {
+      withPlaces({ places: [{ path: 'customer.address.city', base: '"東京"', target: '"大阪"' }] })
+      await openComparison()
+      const lists = inRec().getAllByRole('list', { name: '違うところ' })
+      expect(lists).toHaveLength(2)
+      const cand = inRec().getByRole('region', { name: 'スタブの候補' })
+      expect(within(cand).getByRole('list', { name: '違うところ' })).toHaveTextContent('customer.address.city: 基準 "東京" → 比較先 "大阪"')
+      for (const l of lists) expect(l).toHaveTextContent('customer.address.city')
+    })
+
+    it('path が空なら戻り値、ない側はなしと示す', async () => {
+      withPlaces({ places: [{ path: '', base: 'abc', target: 'abd' }, { path: 'lines[11]', target: 'Line' }] })
+      await openComparison()
+      const [first, second] = within(inRec().getAllByRole('list', { name: '違うところ' })[0]!).getAllByRole('listitem')
+      expect(first).toHaveTextContent('戻り値: 基準 abc → 比較先 abd')
+      expect(second).toHaveTextContent('lines[11]: 基準 なし → 比較先 Line')
+    })
+
+    it('morePlaces があれば、ほか何か所かを添える', async () => {
+      withPlaces({ places: [{ path: 'a', base: '1', target: '2' }], morePlaces: 3 })
+      await openComparison()
+      expect(inRec().getAllByText('ほか 3 か所').length).toBeGreaterThan(0)
+    })
+
+    it('places がなければ何も出さない', async () => {
+      withPlaces({ morePlaces: 3 })
+      await openComparison()
+      expect(inRec().queryByRole('list', { name: '違うところ' })).not.toBeInTheDocument()
+      expect(inRec().queryByText('違うところ')).not.toBeInTheDocument()
+      expect(inRec().queryByText(/ほか 3 か所/)).not.toBeInTheDocument()
+    })
+  })
+
   it.each([
     ['EXCEPTION', '例外が違う', { outcome: 'THREW', exception: { type: 'a.b.Boom', message: 'bang' } }, 'a.b.Boom'],
     ['PRESENCE', '戻り値が null・空・0・false かどうかが違う', { outcome: 'RETURNED', result: '0' }, '0'],

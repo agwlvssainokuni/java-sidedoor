@@ -149,11 +149,24 @@ export interface RecordDetail extends RecordSummary {
 
 export type DifferenceKind = 'EXCEPTION' | 'PRESENCE' | 'TYPE' | 'VALUE' | 'CALL'
 
+/** 戻り値の中で値が違う場所。 */
+export interface DifferencePlace {
+  /** 戻り値の中の場所。戻り値そのものなら空文字列。 */
+  path: string
+  /** その場所の値を表示用にした文字列。ない側は省略。 */
+  base?: string
+  target?: string
+}
+
 export interface Difference {
   kind: DifferenceKind
   /** 比較の結果の片側。calls の要素と同じ形。 */
   base?: RecordCall
   target?: RecordCall
+  /** 違う場所。最大10件。1つもなければ省略。 */
+  places?: DifferencePlace[]
+  /** places に収まらなかった数。なければ省略。 */
+  morePlaces?: number
 }
 
 export interface RollbackPoint {

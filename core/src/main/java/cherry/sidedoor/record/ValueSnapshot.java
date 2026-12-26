@@ -90,6 +90,11 @@ public sealed interface ValueSnapshot {
      * @param kind {@code List}、{@code Set}、{@code SequencedSet}(順のある集合)、{@code Collection}、または配列の型の名前
      */
     record Items(String kind, List<ValueSnapshot> items) implements ValueSnapshot {
+
+        /** 要素の位置に意味のないものか。 */
+        public boolean isSet() {
+            return kind.equals("Set") || kind.equals("SequencedSet");
+        }
     }
 
     /** マップ。 */

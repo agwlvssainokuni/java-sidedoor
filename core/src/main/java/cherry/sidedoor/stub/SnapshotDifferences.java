@@ -105,11 +105,10 @@ final class SnapshotDifferences {
             case OptionalValue(var type, var content) when made instanceof OptionalValue other
                     && other.type() == type && content != null && other.content() != null ->
                 compare(path, content, other.content());
-            case Items(var kind, var items) when made instanceof Items other && other.kind().equals(kind)
-                    && !isSet(kind) ->
+            case Items set when set.isSet() && made instanceof Items other && other.isSet() ->
+                compareSets(path, set.items(), other.items(), set.kind().equals("SequencedSet"));
+            case Items(var kind, var items) when made instanceof Items other && other.kind().equals(kind) ->
                 compareItems(path, items, other.items());
-            case Items(var kind, var items) when made instanceof Items other && isSet(kind) && isSet(other.kind()) ->
-                compareSets(path, items, other.items(), kind.equals("SequencedSet"));
             // どちらでもないコレクションを返せるのは、宣言の型が Collection などのときなので、List でもよい。
             case Items(var kind, var items) when made instanceof Items other && kind.equals("Collection")
                     && other.kind().equals("List") ->
@@ -122,10 +121,6 @@ final class SnapshotDifferences {
                 noteOmissions(path, recorded);
             }
         }
-    }
-
-    private static boolean isSet(String kind) {
-        return kind.equals("Set") || kind.equals("SequencedSet");
     }
 
     private void compareItems(String path, List<ValueSnapshot> recorded, List<ValueSnapshot> made) {
