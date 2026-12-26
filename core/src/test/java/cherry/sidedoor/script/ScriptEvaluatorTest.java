@@ -36,6 +36,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
@@ -210,6 +211,35 @@ class ScriptEvaluatorTest {
         assertThatExceptionOfType(ScriptException.class).isThrownBy(() -> eval(script));
         assertThatExceptionOfType(ScriptException.class).as("入れ子")
                 .isThrownBy(() -> eval(script.replaceFirst("(?s)([^;]*)$", " [{x: ($1)}]")));
+    }
+
+    /** 項目を JavaScript のオブジェクトのように読む書き間違い。 */
+    @ParameterizedTest
+    @ValueSource(strings = { "arg0.name", "[arg0.name]", "({x: arg0.name})", "({name: arg0.name})", "new Map([[1, arg0.name]])" })
+    void Javaのメソッドを呼び出さずに値にすると書き方を示す(String script) {
+        assertThatExceptionOfType(ScriptException.class).isThrownBy(() -> evaluator.evaluate(script, new Person("a")))
+                .withMessage("Java のメソッドは、値にできません: %s.name。name() のように、括弧を付けて呼び出してください"
+                        .formatted(Person.class.getName()))
+                .satisfies(e -> assertThat(e.hostException()).isNull());
+    }
+
+    @Test
+    void Javaのオブジェクトを展開して写そうとすると書き方を示す() {
+        assertThatExceptionOfType(ScriptException.class)
+                .isThrownBy(() -> evaluator.evaluate("({...arg0, name: 'b'})", new Person("a")))
+                .withMessageContaining("{ ...値 } で写せません");
+        assertThat(evaluator.evaluate("({...{x: 1}, hashCode: 2})").value()).isEqualTo(Map.of("x", 1, "hashCode", 2));
+    }
+
+    public record Person(String name) {
+    }
+
+    /** 関数型インタフェースの値も呼び出せるが、メソッドとは違い、そのまま値になる。 */
+    @Test
+    void 呼び出せるJavaの値はそのまま渡す() {
+        Supplier<String> supplier = () -> "a";
+        assertThat(evaluator.evaluate("arg0", supplier).value()).isSameAs(supplier);
+        assertThat(eval("Java.type('java.lang.Integer')")).isEqualTo(Integer.class);
     }
 
     @Test

@@ -72,6 +72,11 @@ final class ScriptValues {
             return null;
         }
         if (value.isHostObject()) {
+            if (isJavaMethod(value)) {
+                String method = value.toString();
+                throw new ScriptException("Java のメソッドは、値にできません: %s。%s() のように、括弧を付けて呼び出してください"
+                        .formatted(method, method.substring(method.lastIndexOf('.') + 1)), null);
+            }
             return value.asHostObject();
         }
         if (value.isProxyObject()) {
@@ -112,6 +117,15 @@ final class ScriptValues {
             };
         } finally {
             ancestors.remove(value);
+        }
+    }
+
+    /** Java のオブジェクトやクラスから、呼び出さずに取り出したメソッドか。オブジェクトとみなされるのに、Java の値がない。 */
+    private static boolean isJavaMethod(Value value) {
+        try {
+            return value.isHostObject() && value.canExecute() && value.asHostObject() == null;
+        } catch (UnsupportedOperationException e) {
+            return true;
         }
     }
 
@@ -157,6 +171,11 @@ final class ScriptValues {
     }
 
     private Map<String, @Nullable Object> objectToMap(Value value, Set<Value> ancestors) {
+        // Java のオブジェクトを { ...値 } で写すと、値ではなく、hashCode を含むすべてのメソッドが入る。
+        if (value.hasMember("hashCode") && isJavaMethod(value.getMember("hashCode"))) {
+            throw new ScriptException(
+                    "Java のオブジェクトは、{ ...値 } で写せません。{name: 値.name()} のように、項目を1つずつ書いてください", null);
+        }
         Map<String, @Nullable Object> map = new LinkedHashMap<>();
         for (String key : value.getMemberKeys()) {
             map.put(key, toJava(value.getMember(key), ancestors));
