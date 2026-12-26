@@ -185,6 +185,7 @@
   - [x] 成功した記録を、まとめてスタブにする
   - [x] スタブのファイルの入れ替え(`stub put --replace`)、重なったファイルと読めない名前、非同期の呼出し
   - [x] 対象アプリの再起動で消えたスタブの登録し直しと、接続先の表示
+- [x] スクリプトで、結果の一部の項目だけを変えられるようにする(`copy`)
 
 ## 検証の記録
 
@@ -192,10 +193,10 @@
 
 | 対象 | 件数 |
 | :--- | ---: |
-| core(JUnit) | 1479 |
+| core(JUnit) | 1553 |
 | demo(JUnit) | 77 |
 | cli(JUnit) | 78 |
 | webconsole サーバ(JUnit) | 41 |
 | webconsole 画面(Vitest) | 439 |
-| integration(JUnit) | 104 |
+| integration(JUnit) | 109 |
 | e2e(Playwright、共有キーなし・あり) | 109 |
