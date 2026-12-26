@@ -29,6 +29,10 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 import cherry.sidedoor.record.CallRecorder.Binding;
+import cherry.sidedoor.value.SecretMask;
+import cherry.sidedoor.value.ThrownException;
+import cherry.sidedoor.value.ValueCapture;
+import cherry.sidedoor.value.ValueSnapshot;
 
 /** 記録の保持。 */
 class CallRecorderTest {
@@ -227,7 +231,7 @@ class CallRecorderTest {
         assertThat(records).hasSize(26);
         assertThat(records.getLast().calls()).allSatisfy(call -> {
             assertThat(call.snapshot()).isInstanceOf(ValueSnapshot.Omitted.class);
-            assertThat(call.result()).isEqualTo(ValueSummary.of(numbers, SecretMask.NONE, SecretMask.Scope.SHAPE));
+            assertThat(call.result()).isEqualTo(new ValueCapture(SecretMask.NONE).result("", "", numbers).summary());
         });
         assertThat(records.get(24).calls())
                 .allSatisfy(call -> assertThat(call.snapshot()).isInstanceOf(ValueSnapshot.Items.class));

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package cherry.sidedoor.record;
+package cherry.sidedoor.value;
 
 import java.lang.reflect.Array;
 import java.math.BigDecimal;
@@ -85,7 +85,7 @@ import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
 
-import cherry.sidedoor.record.ValueSnapshot.Scalar;
+import cherry.sidedoor.value.ValueSnapshot.Scalar;
 
 /**
  * JDK の標準のクラスの値を調べる。

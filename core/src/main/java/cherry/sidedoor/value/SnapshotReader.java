@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package cherry.sidedoor.record;
+package cherry.sidedoor.value;
 
 import java.lang.reflect.Array;
 import java.lang.reflect.Field;
@@ -37,15 +37,15 @@ import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
 
-import cherry.sidedoor.record.SecretMask.Scope;
-import cherry.sidedoor.record.ValueSnapshot.Entries;
-import cherry.sidedoor.record.ValueSnapshot.Entry;
-import cherry.sidedoor.record.ValueSnapshot.Fields;
-import cherry.sidedoor.record.ValueSnapshot.Items;
-import cherry.sidedoor.record.ValueSnapshot.Null;
-import cherry.sidedoor.record.ValueSnapshot.Omitted;
-import cherry.sidedoor.record.ValueSnapshot.OptionalValue;
-import cherry.sidedoor.record.ValueSnapshot.Scalar;
+import cherry.sidedoor.value.SecretMask.Scope;
+import cherry.sidedoor.value.ValueSnapshot.Entries;
+import cherry.sidedoor.value.ValueSnapshot.Entry;
+import cherry.sidedoor.value.ValueSnapshot.Fields;
+import cherry.sidedoor.value.ValueSnapshot.Items;
+import cherry.sidedoor.value.ValueSnapshot.Null;
+import cherry.sidedoor.value.ValueSnapshot.Omitted;
+import cherry.sidedoor.value.ValueSnapshot.OptionalValue;
+import cherry.sidedoor.value.ValueSnapshot.Scalar;
 
 /** 1つの値の写しを作る。{@link SummaryWriter} と同じく、アプリやフレームワークのクラスのメソッドは、間接にも呼ばない。 */
 final class SnapshotReader {

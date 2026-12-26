@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package cherry.sidedoor.stub;
+package cherry.sidedoor.generate;
 
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
@@ -35,10 +35,10 @@ import org.springframework.util.ClassUtils;
 
 import cherry.sidedoor.record.CallRecord;
 import cherry.sidedoor.record.RequestRecord;
-import cherry.sidedoor.record.ValueSnapshot;
-import cherry.sidedoor.record.ValueSnapshot.Fields;
-import cherry.sidedoor.record.ValueSnapshot.Omitted;
-import cherry.sidedoor.record.ValueSnapshot.Scalar;
+import cherry.sidedoor.value.ValueSnapshot;
+import cherry.sidedoor.value.ValueSnapshot.Fields;
+import cherry.sidedoor.value.ValueSnapshot.Omitted;
+import cherry.sidedoor.value.ValueSnapshot.Scalar;
 
 /** 同じメソッドの呼出しを引数で見分けるために、スクリプトの条件に使う値。引数そのものと、オブジェクトの引数の項目がある。 */
 final class ArgumentKeys {

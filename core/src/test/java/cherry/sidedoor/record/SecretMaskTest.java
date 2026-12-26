@@ -34,9 +34,12 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import cherry.sidedoor.record.ValueSnapshot.Fields;
-import cherry.sidedoor.record.ValueSnapshot.Omitted;
-import cherry.sidedoor.record.ValueSnapshot.Scalar;
+import cherry.sidedoor.value.SecretMask;
+import cherry.sidedoor.value.ValueDifferences;
+import cherry.sidedoor.value.ValueSnapshot;
+import cherry.sidedoor.value.ValueSnapshot.Fields;
+import cherry.sidedoor.value.ValueSnapshot.Omitted;
+import cherry.sidedoor.value.ValueSnapshot.Scalar;
 
 /** 秘密の値を、要約、写し、目印、リクエスト、例外のどこにも残さないこと。 */
 class SecretMaskTest {
@@ -306,11 +309,12 @@ class SecretMaskTest {
     /** 写しに残る長さの終わりまで調べる。 */
     @Test
     void 長い文字列の終わりにあるハッシュ値も隠す() {
-        String text = "a".repeat(SnapshotReader.MAX_STRING - BCRYPT.length() - 1) + " " + BCRYPT;
+        String text = "a".repeat(10_000 - BCRYPT.length() - 1) + " " + BCRYPT;
         result(LOGIN, List.of(text));
         result(LOGIN, List.of("a" + text));
         List<CallRecord> calls = finish().calls();
-        assertThat(calls.get(0).snapshot()).isEqualTo(new Omitted(Omitted.SECRET));
+        assertThat(calls.get(0).snapshot()).isInstanceOfSatisfying(Omitted.class,
+                omitted -> assertThat(omitted.isSecret()).isTrue());
         assertThat(calls.get(1).snapshot()).as("長すぎるので、もとから残らない").isInstanceOfSatisfying(Omitted.class,
                 omitted -> assertThat(omitted.isSecret()).isFalse());
     }

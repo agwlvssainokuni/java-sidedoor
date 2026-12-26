@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package cherry.sidedoor.record;
+package cherry.sidedoor.value;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;

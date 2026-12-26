@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package cherry.sidedoor.stub;
+package cherry.sidedoor.generate;
 
 import java.util.List;
 import java.util.Objects;

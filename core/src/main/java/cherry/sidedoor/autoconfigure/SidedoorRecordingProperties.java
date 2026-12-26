@@ -21,7 +21,7 @@ import java.util.List;
 import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
-import cherry.sidedoor.record.SecretMask;
+import cherry.sidedoor.value.SecretMask;
 
 /**
  * 呼出しの記録の設定。

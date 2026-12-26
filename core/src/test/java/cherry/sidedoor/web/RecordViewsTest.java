@@ -25,12 +25,12 @@ import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
 
+import cherry.sidedoor.generate.RollbackScript;
 import cherry.sidedoor.record.CallRecord;
 import cherry.sidedoor.record.CallRecorder;
 import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.record.RequestRecording;
-import cherry.sidedoor.stub.RollbackScript;
 import cherry.sidedoor.web.RecordViews.CallView;
 import cherry.sidedoor.web.RecordViews.ComparisonView;
 import cherry.sidedoor.web.RecordViews.RecordView;

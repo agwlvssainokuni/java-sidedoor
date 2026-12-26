@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package cherry.sidedoor.stub;
+package cherry.sidedoor.generate;
 
 import java.lang.reflect.Modifier;
 import java.math.BigDecimal;
@@ -42,15 +42,15 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
-import cherry.sidedoor.record.ValueSnapshot;
-import cherry.sidedoor.record.ValueSnapshot.Entries;
-import cherry.sidedoor.record.ValueSnapshot.Entry;
-import cherry.sidedoor.record.ValueSnapshot.Fields;
-import cherry.sidedoor.record.ValueSnapshot.Items;
-import cherry.sidedoor.record.ValueSnapshot.Null;
-import cherry.sidedoor.record.ValueSnapshot.Omitted;
-import cherry.sidedoor.record.ValueSnapshot.OptionalValue;
-import cherry.sidedoor.record.ValueSnapshot.Scalar;
+import cherry.sidedoor.value.ValueSnapshot;
+import cherry.sidedoor.value.ValueSnapshot.Entries;
+import cherry.sidedoor.value.ValueSnapshot.Entry;
+import cherry.sidedoor.value.ValueSnapshot.Fields;
+import cherry.sidedoor.value.ValueSnapshot.Items;
+import cherry.sidedoor.value.ValueSnapshot.Null;
+import cherry.sidedoor.value.ValueSnapshot.Omitted;
+import cherry.sidedoor.value.ValueSnapshot.OptionalValue;
+import cherry.sidedoor.value.ValueSnapshot.Scalar;
 
 /**
  * 値の写しを、その値を表す JavaScript の式にする。

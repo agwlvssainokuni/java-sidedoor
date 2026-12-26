@@ -24,9 +24,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.zip.CRC32;
 
-import cherry.sidedoor.record.ValueSnapshot.Fields;
-import cherry.sidedoor.record.ValueSnapshot.Omitted;
-import cherry.sidedoor.record.ValueSnapshot.Scalar;
+import cherry.sidedoor.value.ValueSnapshot;
+import cherry.sidedoor.value.ValueSnapshot.Fields;
+import cherry.sidedoor.value.ValueSnapshot.Omitted;
+import cherry.sidedoor.value.ValueSnapshot.Scalar;
+import cherry.sidedoor.value.VolatileValues;
 
 /**
  * リクエストの内容を見分けるための、引数の値。場所ごとの値を、どちらも短いハッシュ値で持つ。写しを消した古い記録でも比べられるよう、

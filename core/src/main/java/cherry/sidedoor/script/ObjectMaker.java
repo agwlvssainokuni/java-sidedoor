@@ -32,7 +32,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.objenesis.SpringObjenesis;
 import org.springframework.util.ClassUtils;
 
-import cherry.sidedoor.record.ObjectFields;
+import cherry.sidedoor.value.ObjectFields;
 
 /**
  * クラスと項目の値から、オブジェクトを作る。

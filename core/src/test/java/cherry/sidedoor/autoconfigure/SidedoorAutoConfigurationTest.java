@@ -65,9 +65,9 @@ import org.springframework.web.servlet.HandlerMapping;
 
 import cherry.sidedoor.invoke.MethodInvoker;
 import cherry.sidedoor.record.CallRecorder;
-import cherry.sidedoor.record.SecretMask;
 import cherry.sidedoor.stub.StubFileLoader;
 import cherry.sidedoor.stub.StubInterception;
+import cherry.sidedoor.value.SecretMask;
 import cherry.sidedoor.web.RecordingFilter;
 import tools.jackson.databind.ObjectMapper;
 

@@ -14,18 +14,18 @@
  * limitations under the License.
  */
 
-package cherry.sidedoor.record;
+package cherry.sidedoor.value;
 
 import java.time.temporal.Temporal;
 import java.util.Date;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
-import cherry.sidedoor.record.ValueSnapshot.Omitted;
-import cherry.sidedoor.record.ValueSnapshot.Scalar;
+import cherry.sidedoor.value.ValueSnapshot.Omitted;
+import cherry.sidedoor.value.ValueSnapshot.Scalar;
 
 /** 同じ処理でも毎回変わりそうな値。日時、UUID、乱数から作ったトークンやハッシュ値など。形だけから見当を付ける。 */
-final class VolatileValues {
+public final class VolatileValues {
 
     /** 文と区別できるよう、区切りのない長いもので、英字と数字の両方を含むもの。 */
     private static final Pattern TOKEN = Pattern
@@ -50,12 +50,12 @@ final class VolatileValues {
     }
 
     /** 日時か。 */
-    static boolean isPointInTime(Scalar scalar) {
+    public static boolean isPointInTime(Scalar scalar) {
         return Temporal.class.isAssignableFrom(scalar.type()) || Date.class.isAssignableFrom(scalar.type());
     }
 
     /** 乱数から作ったような値か。 */
-    static boolean isRandom(Scalar scalar) {
+    public static boolean isRandom(Scalar scalar) {
         return scalar.type() == UUID.class || (scalar.type() == String.class && TOKEN.matcher(scalar.text()).matches())
                 || (scalar.type() == byte[].class && scalar.text().length() >= MIN_BYTES_TEXT);
     }
