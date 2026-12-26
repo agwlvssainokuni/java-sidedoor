@@ -38,7 +38,7 @@ import tools.jackson.databind.JsonNode;
 /** コマンドラインクライアントの入口。終了コードは 0(成功)、1(失敗あり)、2(引数エラー)。 */
 @Command(name = "java-sidedoor-cli", versionProvider = SidedoorCli.Version.class,
         description = "java-sidedoor の HTTP API を呼び出すクライアント",
-        subcommands = { InvokeCommand.class, StubCommand.class },
+        subcommands = { InvokeCommand.class, StubCommand.class, RecordCommand.class },
         footer = { "", "環境変数: SIDEDOOR_URL(接続先)、SIDEDOOR_API_KEY(共有キー)、SIDEDOOR_API_HEADER(共有キーのヘッダ名)" })
 public final class SidedoorCli {
 

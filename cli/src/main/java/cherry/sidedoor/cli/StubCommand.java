@@ -87,42 +87,23 @@ final class StubCommand {
         }
     }
 
-    /** list と clear に共通。失敗時は終了コード 1。 */
-    abstract static class Bulk extends BaseCommand {
+    /** list と clear に共通。 */
+    abstract static class Bulk extends SingleCommand {
         @Option(names = "--class", paramLabel = "NAME", description = "登録時のクラス名で絞り込む")
         @Nullable String className;
 
-        abstract String httpMethod();
-
-        abstract List<String> textLines(JsonNode body);
+        @Override
+        String path() {
+            return "/stubs";
+        }
 
         @Override
-        public Integer call() {
-            Settings settings = settings();
+        Map<String, String> query() {
             Map<String, String> query = new LinkedHashMap<>();
             if (className != null) {
                 query.put("className", className);
             }
-            Api.Reply reply;
-            try (Api api = new Api(settings)) {
-                reply = api.call(httpMethod(), "/stubs", query, null);
-            }
-            boolean ok = reply.ok();
-            JsonNode body = reply.body();
-            if (settings.json()) {
-                // 失敗しても標準出力は1つの JSON 文書にする。応答本文がなければ error だけの文書にする
-                if (body != null) {
-                    root().printJson(body);
-                } else {
-                    root().printJson(Json.MAPPER.createObjectNode().put("error", reply.error()));
-                }
-            } else if (body != null && ok) {
-                textLines(body).forEach(root().out()::println);
-            }
-            if (!ok) {
-                root().err().println("エラー: " + String.join("\n  ", Render.failure(reply)).replaceFirst("^error: ", ""));
-            }
-            return ok ? 0 : 1;
+            return query;
         }
     }
 
