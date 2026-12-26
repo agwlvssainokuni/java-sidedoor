@@ -54,7 +54,8 @@ export function FailureView({ failure }: { failure: Failure }) {
           <strong>
             <span className="mono">{code}</span>(HTTP {failure.status})
           </strong>
-          <p>{message}</p>
+          {/* 構文の誤りは、該当の場所を次の行の ^ で示すので、改行と桁を保つ。 */}
+          <p className={message.includes('\n') ? 'failure-message mono' : 'failure-message'}>{message}</p>
           {candidates && candidates.length > 0 && (
             <>
               <p className="sub">候補</p>
@@ -65,7 +66,7 @@ export function FailureView({ failure }: { failure: Failure }) {
               </ul>
             </>
           )}
-          {exception && <ExceptionView exception={exception} />}
+          {exception && <ExceptionView exception={exception} shown={message} />}
         </div>
       )
     }

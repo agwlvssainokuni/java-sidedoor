@@ -113,4 +113,24 @@ test.describe('demo の注文の画面', () => {
     await expect(first).toContainText('出荷 A-002')
     await expect(first).toContainText(`${note}、注文の一覧では出荷済みになっていません`)
   })
+
+  test('スタブの誤りで失敗したときは、原因の確かめ方を示す', async ({ page }) => {
+    await stack.demoFetch('/api/shop/reset', { method: 'POST' })
+    await stack.clearStubs()
+    const target = new URLSearchParams({ className: 'cherry.sidedoor.demo.shop.repository.StockRepository', method: 'decrease' })
+    const stubbed = await stack.demoFetch(`/sidedoor/v1/stub?${target}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ script: "'abc'" }),
+    })
+    expect(stubbed.status).toBe(200)
+
+    await page.goto(stack.demoUrl)
+    await expect(page.locator('#order-no')).toHaveValue('A-001')
+    await page.getByRole('button', { name: '注文する' }).click()
+    const first = page.getByRole('region', { name: '結果' }).getByRole('listitem').first()
+    await expect(first).toContainText('失敗 500')
+    await expect(first).toContainText('アプリの中でエラーが起きました。原因は、Web コンソールの「記録」')
+    await stack.clearStubs()
+  })
 })

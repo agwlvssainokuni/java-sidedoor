@@ -128,6 +128,8 @@
   - [x] Web コンソールの記録に印を付ける
 - [x] Web コンソールで、取消しのスタブを用意したときに、注意を含む説明を出す
 - [x] Web コンソールの履歴に、引数を1行で添える
+- [x] 注文の画面で、500 のときに原因の確かめ方を示す
+- [x] Web コンソールで、スクリプトの誤りのメッセージを、改行を保って1回だけ示す
 
 ## 検証の記録
 
@@ -139,6 +141,6 @@
 | demo(JUnit) | 57 |
 | cli(JUnit) | 39 |
 | webconsole サーバ(JUnit) | 39 |
-| webconsole 画面(Vitest) | 300 |
+| webconsole 画面(Vitest) | 301 |
 | integration(JUnit) | 94 |
-| e2e(Playwright、共有キーなし・あり) | 75 |
+| e2e(Playwright、共有キーなし・あり) | 78 |

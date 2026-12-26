@@ -203,6 +203,7 @@ button.small { min-height: 1.6rem; padding: 0.1rem 0.5rem; font-size: 0.86em; }
 .notice.error { background: var(--danger-soft); border-color: var(--danger); }
 .notice.ok { background: var(--ok-soft); border-color: var(--ok); }
 .notice.warn { background: var(--warn-soft); border-color: var(--warn); }
+.failure-message { white-space: pre-wrap; }
 .candidates { margin: 0.1rem 0; padding-left: 1.2rem; }
 
 .exception-chain { list-style: none; margin: 0.3rem 0; padding: 0; }
