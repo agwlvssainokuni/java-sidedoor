@@ -315,3 +315,6 @@ details > summary { cursor: pointer; color: var(--fg-muted); font-size: 0.88em; 
 .call-name { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
 .call-class { color: var(--fg-muted); font-size: 0.8em; overflow-wrap: anywhere; }
 .call-tx { font-size: 0.82em; overflow-wrap: anywhere; }
+
+/* 対象アプリの再起動で失われたスタブ */
+.lost-list { margin: 0.2rem 0 0.4rem; padding-left: 1.2rem; }

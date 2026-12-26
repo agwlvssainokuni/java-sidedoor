@@ -70,6 +70,13 @@ export interface StubInfo {
   skipped: number
 }
 
+/** `GET /stubs` の応答。 */
+export interface StubList {
+  /** 対象アプリが起動した時刻。起動し直すまで変わらない。 */
+  startedAt: string
+  stubs: StubInfo[]
+}
+
 /** 登録するスタブ。 */
 export type NewStub = Pick<StubInfo, 'className' | 'method' | 'name' | 'script'>
 

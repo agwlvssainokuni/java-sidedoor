@@ -186,7 +186,7 @@ class RelayController {
         for (Throwable t = e; t != null; t = t.getCause()) {
             // HttpConnectTimeoutException は HttpTimeoutException のサブクラスなので先に判定する。
             if (t instanceof HttpConnectTimeoutException || t instanceof ConnectException) {
-                error(response, 502, "BACKEND_UNAVAILABLE", "対象アプリへ接続できません");
+                error(response, 502, "BACKEND_UNAVAILABLE", "対象アプリへ接続できません: " + base);
                 return;
             }
             if (t instanceof HttpTimeoutException) {

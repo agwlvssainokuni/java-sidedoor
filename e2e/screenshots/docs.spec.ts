@@ -61,6 +61,9 @@ async function rewrite(route: Route) {
   return route.fulfill({ response, body: JSON.stringify(body), headers })
 }
 
+/** 接続先のポートは起動のたびに変わるので、既定の URL にそろえる。 */
+const pinTarget = (page: Page) => page.route('**/console/target', (route) => route.fulfill({ json: { url: 'http://localhost:8080' } }))
+
 async function pinDates(page: Page, pattern: string) {
   await page.clock.setFixedTime(BASE_TIME)
   await page.route(pattern, rewrite)
@@ -111,6 +114,7 @@ test.describe('文書用のキャプチャ', () => {
     const stack = await startStack({})
     try {
       await pinDates(page, '**/sidedoor/v1/**')
+      await pinTarget(page)
       await page.goto(stack.consoleUrl)
       await selectTarget(page, SAMPLE, 'toBeInvoked1(long,long)')
       await setScript(page, '引数のスクリプト', '[3, 4]')
@@ -138,6 +142,7 @@ test.describe('文書用のキャプチャ', () => {
     const stack = await startStack({})
     try {
       await pinDates(page, '**/sidedoor/v1/**')
+      await pinTarget(page)
       const shop = await context.newPage()
       await shop.clock.setFixedTime(BASE_TIME)
       await shop.route('**/api/**', rewrite)

@@ -180,7 +180,7 @@ class RecordingApiTest {
                 + "  return proceed()  // 記録にない引数では、次のスタブか元の処理へ進む\\n}\\nrecorded()\",\"notes\":[],\"warnings\":[]},"
                 + "{\"form\":\"UNCONDITIONAL\",\"script\":\"" + title + "\\\"item1\\\"\",\"notes\":[],"
                 + "\"warnings\":[\"" + ALWAYS + "\"]}]}");
-        assertThat(client.get("/stubs").body()).isEqualTo("{\"stubs\":[]}");
+        assertThat(client.get("/stubs").json().get("stubs")).isEmpty();
 
         assertError(client.get("/record-script?id=" + id + "&call=2"), 404, "RECORD_NOT_FOUND");
         assertError(client.get("/record-script?id=" + (id + 1) + "&call=0"), 404, "RECORD_NOT_FOUND");

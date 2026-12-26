@@ -36,10 +36,13 @@ function show(s: StubInfo): string {
       loaded
       failure={null}
       busy={false}
+      lost={[]}
       onSelect={() => {}}
       onRemove={() => {}}
       onClear={() => {}}
       onReload={() => {}}
+      onRestore={() => {}}
+      onDismiss={() => {}}
     />,
   )
   return screen.getByRole('listitem').textContent ?? ''
@@ -109,10 +112,13 @@ describe('StubList のまとめて保存', () => {
         loaded={loaded}
         failure={failure}
         busy={false}
+        lost={[]}
         onSelect={() => {}}
         onRemove={() => {}}
         onClear={() => {}}
         onReload={() => {}}
+        onRestore={() => {}}
+        onDismiss={() => {}}
       />,
     )
   }

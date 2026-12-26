@@ -46,6 +46,10 @@ export interface FakeServer {
   calls: Call[]
   /** 登録済みのスタブ。既定の handlers が読み書きする。 */
   stubs: Stub[]
+  /** 対象アプリが起動した時刻。GET /stubs に付く。restart で変わる。 */
+  startedAt: string
+  /** 対象アプリの起動し直し。起動の時刻が変わり、登録済みのスタブはなくなる。 */
+  restart: () => void
   /**
    * キー('PUT /stub'、または 'PUT /stub a()'、名前つきは 'PUT /stub a()@x' のように、メソッド名か id を足したもの)ごとに、応答を一度だけ遅らせる。
    * 解くまで、応答は返らない。
@@ -65,14 +69,22 @@ export interface FakeServer {
   bodies: () => any[]
 }
 
+const START_0 = '2026-12-27T10:00:00.000+09:00'
+
 export const notFound = (message: string) => json(404, { code: 'X', message })
 export const backendDown = () => json(502, { code: 'BACKEND_UNAVAILABLE', message: 'down' })
 
 /** 既定は、クラス app.Svc に a() と b() があり、スタブを保持する対象アプリ。 */
 export function installFakeServer(): FakeServer {
+  let starts = 0
   const server: FakeServer = {
     calls: [],
     stubs: [],
+    startedAt: START_0,
+    restart: () => {
+      server.startedAt = `2026-12-27T10:00:0${++starts}.000+09:00`
+      server.stubs = []
+    },
     gate: {},
     ignoreAbort: false,
     down: false,
@@ -86,7 +98,9 @@ export function installFakeServer(): FakeServer {
           method: x, shortMethod: x, returnType: 'int', declaringClass: c.params.get('className'),
         })),
       }),
-      'GET /stubs': () => json(200, { stubs: server.stubs.map(stubView) }),
+      'GET /stubs': () => json(200, { startedAt: server.startedAt, stubs: server.stubs.map(stubView) }),
+      // Web コンソール自身の API('/console')。対象アプリの API ではない。
+      'GET /console/target': () => json(200, { url: 'http://localhost:8080' }),
       'PUT /stub': (c) => {
         const cn = c.params.get('className')!
         const m = c.params.get('method')!
