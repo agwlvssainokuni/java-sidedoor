@@ -71,7 +71,7 @@ class RollbackStubTest {
             """;
 
     /** 文書に示した、トランザクションの外で動くときの書き方。 */
-    private static final String ROLLBACK_WITH_TEMPLATE = """
+    static final String ROLLBACK_WITH_TEMPLATE = """
             const manager = appctx.getBean(Java.type('org.springframework.transaction.PlatformTransactionManager').class)
             const Template = Java.type('org.springframework.transaction.support.TransactionTemplate')
             new Template(manager).execute(tx => {
