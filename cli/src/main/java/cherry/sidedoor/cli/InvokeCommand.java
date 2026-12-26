@@ -17,7 +17,7 @@
 package cherry.sidedoor.cli;
 
 import java.io.IOException;
-import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -44,22 +44,18 @@ final class InvokeCommand extends FileCommand {
 
     @Override
     boolean succeeded(Api.Reply reply) {
-        return reply.status() == 200 && reply.isObject() && "RETURNED".equals(Json.str(reply.body(), "outcome"));
+        return reply.ok() && "RETURNED".equals(Json.str(reply.body(), "outcome"));
     }
 
     @Override
     List<String> successDetails(JsonNode body) {
-        Map<String, String> m = new LinkedHashMap<>();
-        m.put("type", Json.str(body, "type"));
-        String text = Json.str(body, "text");
-        m.put("text", text != null ? text : String.valueOf(body.get("value")));
+        List<String> d = new ArrayList<>();
+        String type = Json.str(body, "type");
+        if (type != null) {
+            d.add("type: " + type);
+        }
+        d.add("text: " + Json.str(body, "text"));
         JsonNode err = body.get("serializationError");
-        List<String> d = new java.util.ArrayList<>();
-        m.forEach((k, v) -> {
-            if (v != null) {
-                d.add(k + ": " + v);
-            }
-        });
         if (err != null) {
             Render.exception(d, "serializationError", err, false);
         }

@@ -41,10 +41,6 @@ final class StubCommand {
         return q;
     }
 
-    private static boolean okObject(Api.Reply r) {
-        return r.status() == 200 && r.isObject();
-    }
-
     private static List<String> script(JsonNode body) {
         String s = Json.str(body, "script");
         return s == null ? List.of() : List.of("script: " + s);
@@ -57,11 +53,6 @@ final class StubCommand {
             ObjectNode body = Json.MAPPER.createObjectNode();
             body.put("script", ScriptFile.read(file.path()));
             return api.call("PUT", "/stub", target(file), Json.MAPPER.writeValueAsString(body));
-        }
-
-        @Override
-        boolean succeeded(Api.Reply reply) {
-            return okObject(reply);
         }
 
         @Override
@@ -78,11 +69,6 @@ final class StubCommand {
         }
 
         @Override
-        boolean succeeded(Api.Reply reply) {
-            return okObject(reply);
-        }
-
-        @Override
         List<String> successDetails(JsonNode body) {
             return List.of("removed: " + body.get("removed"));
         }
@@ -93,11 +79,6 @@ final class StubCommand {
         @Override
         Api.Reply send(Api api, ScriptFile file) {
             return api.call("GET", "/stub", target(file), null);
-        }
-
-        @Override
-        boolean succeeded(Api.Reply reply) {
-            return okObject(reply);
         }
 
         @Override
@@ -126,7 +107,7 @@ final class StubCommand {
             try (Api api = new Api(settings)) {
                 reply = api.call(httpMethod(), "/stubs", query, null);
             }
-            boolean ok = okObject(reply);
+            boolean ok = reply.ok();
             JsonNode body = reply.body();
             if (settings.json()) {
                 // 失敗しても標準出力は1つの JSON 文書にする。応答本文がなければ error だけの文書にする
