@@ -87,7 +87,8 @@
 | :---: | :--- | :--- | :--- |
 | T-CLI-1 | 出力形式 | テキストと JSON を選べる | |
 | T-CLI-2 | 失敗の判定 | HTTP エラー、接続エラー、`THREW` を失敗とする。期待値との比較は設けない | |
-| T-CLI-3 | コマンド体系 | `invoke` と `stub put/remove/show/list/clear` | API の操作と対応させる |
+| T-CLI-3 | コマンド体系 | `invoke`、`stub put/remove/show/list/clear`、`record start/stop/status/list/show/compare/clear`。2026-12-26 に `record` を加えた | API の操作と対応させる |
+| T-CLI-4 | 比較の終了コード | 比べられれば、違いの有無によらず 0 とする。決定日: 2026-12-26 | 違いがあるのは普通のことで、失敗ではない。採番や時刻だけの違いもある。判定に使うなら、JSON の `suggested` や `differences` を調べる |
 
 ## 6. アクセス制御
 

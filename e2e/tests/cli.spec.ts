@@ -113,6 +113,41 @@ for (const keyed of [false, true]) {
       expect(ok.response.value).toBe(3)
     })
 
+    test('record で記録を始めて比べ、失敗の原因の候補を示す', async () => {
+      const order = async () =>
+        (await stack.demoFetch('/api/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ orderNo: 'CLI-1', customerId: 'C001', productCode: 'P002', quantity: 1 }),
+        })).status
+      const none = await stack.runCli(['record', 'compare'])
+      expect(none.code).toBe(1)
+      expect(none.stderr).toContain('比べる相手の記録がありません')
+
+      expect((await stack.runCli(['record', 'start'])).stdout).toContain('recording=true')
+      expect(await order()).toBe(201)
+      expect(await order()).toBe(409)
+      const list = await stack.runCli(['record', 'list'])
+      expect(list.code).toBe(0)
+      expect(list.stdout).toContain('#2 409 POST /api/orders')
+      expect(list.stdout).toContain('OrderService#place("CLI-1", "C001", "P002", 1)')
+      expect(list.stdout).toContain('suggested: base=#1 target=#2')
+
+      // 記録を省いても、番号で指定しても、同じ組を比べる。
+      const compared = await stack.runCli(['record', 'compare'])
+      expect(compared.code).toBe(0)
+      expect(compared.stdout.trimEnd().split(/\r?\n/).at(-1)).toMatch(/^candidate: EXCEPTION .*\.PaymentGateway#charge\(java\.lang\.String,java\.math\.BigDecimal\)$/)
+      expect((await stack.runCli(['record', 'compare', '--base', '1', '--target', '#2'])).stdout).toBe(compared.stdout)
+
+      const show = await stack.runCli(['record', 'show', '2'])
+      expect(show.code).toBe(0)
+      expect(show.stdout).toMatch(/threw: .*DuplicatePaymentException/)
+      expect((await stack.runCli(['record', 'show', '99'])).stderr).toContain('記録 99 がありません')
+
+      expect((await stack.runCli(['record', 'stop'])).stdout).toContain('recording=false')
+      expect((await stack.runCli(['record', 'clear'])).stdout).toContain('removed=2')
+    })
+
     test('存在しない DIR は 2', async () => {
       const r = await stack.runCli(['invoke', path.join(tmpdir(), 'sidedoor-e2e-no-such-dir')])
       expect(r.code).toBe(2)

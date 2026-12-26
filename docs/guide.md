@@ -400,6 +400,7 @@ stubs/
 | `sidedoor stub show DIR…` | ファイルに対応するスタブの、登録内容を表示する |
 | `sidedoor stub list` | 登録済みのスタブを一覧する。`--class` でクラスを絞れる |
 | `sidedoor stub clear` | 登録済みのスタブをすべて解除する。`--class` でクラスを絞れる |
+| `sidedoor record …` | リクエストを記録して比べる([3.4](#34-記録して比べる)) |
 
 | オプション | 内容 |
 | :--- | :--- |
@@ -426,6 +427,42 @@ total=3 ok=2 ng=1
 | 2 | 引数の誤り、ディレクトリがない |
 
 `invoke` は、戻り値が期待どおりかを判定しません。確かめるときは、`--format json` の出力を `jq` などで調べてください。
+
+### 3.4 記録して比べる
+
+[Web コンソールの「記録」](#24-記録して比べる)と同じことを、コマンドで行えます。ブラウザを使えない環境や、CI で失敗したリクエストを調べるときに使います。
+
+```bash
+sidedoor record start        # 記録を始める
+# ここで、対象アプリに同じリクエストを2回送る(1回目は成功し、2回目は失敗するもの)
+sidedoor record compare      # 最も新しい失敗と、同じリクエストの成功を比べる
+sidedoor record stop         # 記録を止める
+```
+
+次のように、違いが終わった順に並び、最後に要点が出ます(違いの一部を略しています)。
+
+```text
+base=#1 target=#2
+EXCEPTION com.example.gateway.PaymentGateway#charge(java.lang.String,java.math.BigDecimal)
+  base: ("A-1", 800.00) -> PaymentReceipt{paymentNo="PAY-A-1", orderNo="A-1"}
+  target: ("A-1", 800.00) -> threw com.example.gateway.DuplicatePaymentException: 決済を受け付け済みです: A-1
+differences=5
+rollback: com.example.service.OrderService#place(java.lang.String,int)
+candidate: EXCEPTION com.example.gateway.PaymentGateway#charge(java.lang.String,java.math.BigDecimal)
+```
+
+- `candidate` が、スタブを当てる候補です。`rollback` は、[更新だけを取り消す](#更新だけを取り消す)スタブを当てる場所です。
+- スタブは、候補の行を元に `<クラス名>/<メソッド>.js` というファイルを作り、`stub put` で登録します。記録と同じ結果を返すスクリプトは、Web コンソールか API(`GET /record-script`)で作れます。
+
+| コマンド | 内容 |
+| :--- | :--- |
+| `sidedoor record start`、`stop`、`status` | 記録を始める、止める、記録しているかを確かめる |
+| `sidedoor record list` | 記録したリクエストを、新しい順に一覧する。`#3` のような番号が付く |
+| `sidedoor record show 3` | 番号 3 の記録の、呼出しの順番、引数、戻り値を表示する |
+| `sidedoor record compare --base 1 --target 3` | 比べる記録を選ぶ。片方だけを指定すると、もう片方は自動で選ばれる |
+| `sidedoor record clear` | 記録をすべて消す |
+
+`record compare` の終了コードは、比べられれば 0 です。違いがあっても 1 にはなりません。
 
 ## 4. スクリプトを書く
 

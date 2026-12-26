@@ -719,7 +719,8 @@ class RecordingApiTest {
 
         String compared = client.get("/comparison?base=" + base + "&target=" + target).body();
         assertThat(compared).startsWith("{\"base\":" + base + ",\"target\":" + target + ",\"differences\":[{");
-        for (String query : List.of("", "?base=" + base, "?target=" + target)) {
+        for (String query : List.of("", "?base=" + base, "?target=" + target,
+                "?base=" + number(base) + "&target=" + number(target))) {
             assertThat(client.get("/comparison" + query).body()).as(query).isEqualTo(compared);
         }
         for (String query : List.of("?base=" + target, "?target=" + base)) {
