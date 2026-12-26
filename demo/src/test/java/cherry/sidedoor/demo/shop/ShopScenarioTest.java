@@ -28,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -332,6 +333,74 @@ class ShopScenarioTest {
         assertThat(suggestions).containsExactly("StockRepository.decrease", "PaymentGateway.charge",
                 "OrderRepository.insert");
         assertThat(place().status()).isEqualTo(201);
+    }
+
+    /** 勧められたスタブをまとめて登録し、その名前を返す。 */
+    private List<String> replay(JsonNode records, boolean compared) {
+        Result plan = get("/sidedoor/v1/replay?base=" + baseId(records)
+                + (compared ? "&target=" + records.get(0).get("id").asLong() : ""));
+        assertThat(plan.status()).as(plan.body().toString()).isEqualTo(200);
+        assertThat(plan.body().get("unavailable")).isEmpty();
+        List<JsonNode> stubs = plan.body().get("stubs").valueStream().filter(each -> each.get("recommended").asBoolean())
+                .toList();
+        for (JsonNode stub : stubs) {
+            assertThat(stub.get("notes")).as(stub.toString()).isEmpty();
+            putStub(stub.get("className").stringValue(), stub.get("method").stringValue(),
+                    stub.get("name").stringValue(), stub.get("script").stringValue());
+        }
+        return stubs.stream().map(ShopScenarioTest::name).toList();
+    }
+
+    /** 在庫が1個なので、原因が3つ重なる。1つずつ直すと、3回送り直すことになる。 */
+    @Test
+    void 成功した記録をまとめてスタブにすると1回の登録で何度でも成功する() {
+        record(true);
+        assertThat(place().status()).isEqualTo(201);
+        assertThat(place().status()).isEqualTo(409);
+        // 顧客と商品の参照は、失敗の原因ではないので、差し替えない。
+        assertThat(replay(records(2), true)).containsExactly("StockRepository.decrease", "PaymentGateway.charge",
+                "OrderRepository.insert", "MailClient.send");
+        for (int i = 0; i < 3; i++) {
+            assertThat(place().status()).isEqualTo(201);
+        }
+        assertThat(stock()).isZero();
+    }
+
+    @Test
+    void 出荷と評価と取消しも成功した記録をまとめてスタブにすれば何度でも成功する() {
+        place();
+        repeat(this::ship, 201);
+        repeat(() -> review("C001"), 201);
+        // 出荷した注文は取り消せないので、別の注文で試す。
+        jdbc.sql("update stock set quantity = 1 where product_code = :code").param("code", productCode).update();
+        orderNo += "-2";
+        assertThat(place().status()).isEqualTo(201);
+        repeat(this::cancel, 200);
+    }
+
+    private void repeat(Supplier<Result> request, int status) {
+        reset();
+        record(true);
+        Result first = request.get();
+        assertThat(first.status()).isEqualTo(status);
+        assertThat(request.get().status()).isEqualTo(409);
+        replay(records(2), true);
+        for (int i = 0; i < 3; i++) {
+            assertThat(request.get()).isEqualTo(first);
+        }
+        reset();
+    }
+
+    /** 失敗を待たずに、成功した記録だけから作る。 */
+    @Test
+    void 成功した記録だけからまとめてスタブにしても何度でも成功し在庫は減らない() {
+        record(true);
+        assertThat(place().status()).isEqualTo(201);
+        assertThat(replay(records(1), false)).contains("CustomerRepository.findById", "OrderRepository.insert");
+        for (int i = 0; i < 3; i++) {
+            assertThat(place().status()).isEqualTo(201);
+        }
+        assertThat(get("/api/shop").body().get("orders")).hasSize(1);
     }
 
     /** 記録の中の、名前で指定した呼出しから、スクリプトを作る。 */

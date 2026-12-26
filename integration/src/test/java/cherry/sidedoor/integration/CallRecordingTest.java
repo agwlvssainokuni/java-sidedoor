@@ -202,6 +202,24 @@ class CallRecordingTest {
             });
         }
 
+        /** 顧客、商品、注文を、JPA で読み書きする処理。 */
+        @Test
+        void 成功した記録をまとめてスタブにすれば何度でも成功しデータベースは変わらない() {
+            JsonNode comparison = compareTwice("/api/customers/bob/orders/first", LINES);
+            List<JsonNode> stubs = client.get("/sidedoor/v1/replay?base=" + comparison.get("base").longValue() + "&target="
+                    + comparison.get("target").longValue()).json().get("stubs").valueStream()
+                    .filter(stub -> stub.get("recommended").booleanValue()).toList();
+            assertThat(stubs).extracting(stub -> stub.get("method").stringValue()).contains(
+                    "findByCustomerNameOrderById(java.lang.String)", "save(java.lang.Object)");
+            stubs.forEach(stub -> assertThat(client.putStub(stub.get("className").stringValue(),
+                    stub.get("method").stringValue(), stub.get("script").stringValue()).status()).isEqualTo(200));
+            long count = orders.count();
+            for (int i = 0; i < 3; i++) {
+                assertThat(user.send("POST", "/api/customers/bob/orders/first", LINES).body()).isEqualTo("1");
+            }
+            assertThat(orders.count()).isEqualTo(count);
+        }
+
         @Test
         void 確定時の例外は記録に残る() {
             compareTwice("/api/customers/bob", null);

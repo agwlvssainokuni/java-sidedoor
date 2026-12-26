@@ -22,7 +22,7 @@ import type { PairIds } from './recording'
 import { sameJson } from './sameJson'
 import { useLatest } from './useLatest'
 import { useVisible } from './useVisible'
-import type { CallRef, Comparison, Failure, ListedRecord, RecordDetail, RecordingState, RecordList, RecordScript } from './types'
+import type { ApiResult, CallRef, Comparison, Failure, ListedRecord, RecordDetail, RecordingState, RecordList, RecordScript, ReplayPlan } from './types'
 
 export type RecordingStatus =
   | { kind: 'idle' } // 記録のタブをまだ開いていない
@@ -33,7 +33,7 @@ export type RecordingStatus =
 export type ComparisonState =
   | { kind: 'idle' }
   | { kind: 'running' }
-  | { kind: 'done'; comparison: Comparison }
+  | { kind: 'done'; comparison: Comparison; plan: ApiResult<ReplayPlan> }
   | { kind: 'failed'; failure: Failure }
 
 export type DetailState =
@@ -47,6 +47,13 @@ export type ScriptState =
   | { kind: 'idle' }
   | { kind: 'loading'; key: string }
   | { kind: 'failed'; key: string; failure: Failure }
+
+/** 開いている記録だけから作る、スタブの組。 */
+export type PlanState =
+  | { kind: 'idle' }
+  | { kind: 'loading' }
+  | { kind: 'done'; plan: ReplayPlan }
+  | { kind: 'failed'; failure: Failure }
 
 const NO_MSG: OpMessage = { kind: 'none' }
 const NO_PICK: PairIds = { baseId: null, targetId: null }
@@ -66,6 +73,7 @@ export function useRecording(active: boolean) {
   const [comparison, setComparison] = useState<ComparisonState>({ kind: 'idle' })
   const [detail, setDetail] = useState<DetailState>({ kind: 'idle' })
   const [script, setScript] = useState<ScriptState>({ kind: 'idle' })
+  const [plan, setPlan] = useState<PlanState>({ kind: 'idle' })
   const [auto, setAuto] = useState(true)
   const visible = useVisible()
 
@@ -76,6 +84,7 @@ export function useRecording(active: boolean) {
   const compareReq = useLatest()
   const detailReq = useLatest()
   const scriptReq = useLatest()
+  const planReq = useLatest()
   // 自動の取り直しの要求。手動の一覧の要求(listReq)とは別に持ち、手動の要求を中断しない。
   const autoReq = useLatest()
   // 最初にタブを開いたときの読込みの直後は、すぐには取り直さない(二重に要求しないため)。
@@ -94,15 +103,22 @@ export function useRecording(active: boolean) {
     setScript({ kind: 'idle' })
   }, [scriptReq])
 
+  /** 前に開いていた記録のスタブの組を、待っているものも含めて捨てる。 */
+  const resetPlan = useCallback(() => {
+    planReq.cancel()
+    setPlan({ kind: 'idle' })
+  }, [planReq])
+
   /** 前の記録についての選択・比較・内容・スクリプトの作成を、待っているものも含めて捨てる。 */
   const dropRecords = useCallback(() => {
     compareReq.cancel()
     detailReq.cancel()
     resetScript()
+    resetPlan()
     setManual(NO_PICK)
     setComparison({ kind: 'idle' })
     setDetail({ kind: 'idle' })
-  }, [compareReq, detailReq, resetScript])
+  }, [compareReq, detailReq, resetScript, resetPlan])
 
   /** 一覧の取得結果を反映する。手動と自動の取得で共通。 */
   const reflectList = useCallback((next: RecordList) => {
@@ -286,16 +302,19 @@ export function useRecording(active: boolean) {
     if (!canCompare || comparison.kind === 'running') return
     resetScript()
     setComparison({ kind: 'running' })
-    const r = await compareReq.run((signal) => api.fetchComparison(baseId, targetId, signal))
+    // 後から上に割り込むと、押そうとしたボタンがずれるので、そろってから出す。
+    const r = await compareReq.run((signal) => Promise.all([api.fetchComparison(baseId, targetId, signal), api.fetchReplay(baseId, signal, targetId)]))
     if (!r) return
-    if (r.ok) setComparison({ kind: 'done', comparison: r.data })
-    else setComparison({ kind: 'failed', failure: r.failure })
+    const [compared, plan] = r
+    if (compared.ok) setComparison({ kind: 'done', comparison: compared.data, plan })
+    else setComparison({ kind: 'failed', failure: compared.failure })
   }
 
   /** 内容を開く。開いている記録をもう一度選べば閉じる。 */
   const toggleDetail = async (id: number) => {
     detailReq.cancel()
     resetScript()
+    resetPlan()
     if (detail.kind !== 'idle' && openId(detail) === id) {
       setDetail({ kind: 'idle' })
       return
@@ -320,6 +339,15 @@ export function useRecording(active: boolean) {
     } else setScript({ kind: 'failed', key, failure: r.failure })
   }
 
+  /** 開いている記録だけから、スタブの組を作る。 */
+  const makePlan = async (id: number) => {
+    if (planReq.running) return
+    setPlan({ kind: 'loading' })
+    const r = await planReq.run((signal) => api.fetchReplay(id, signal))
+    if (!r) return
+    setPlan(r.ok ? { kind: 'done', plan: r.data } : { kind: 'failed', failure: r.failure })
+  }
+
   return {
     status,
     records,
@@ -336,6 +364,8 @@ export function useRecording(active: boolean) {
     comparison,
     detail,
     script,
+    plan,
+    makePlan,
     auto,
     setAuto,
     makeScript,

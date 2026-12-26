@@ -75,7 +75,7 @@ describe('操作中の対象の切替え', () => {
     g.release()
     await settle()
     expect(statuses()).not.toMatch(/登録済み|登録しました/)
-    await user.selectOptions(meth(), A) // 戻れば、A の登録は確認し直した結果として出る
+    await user.selectOptions(meth(), A) // 戻れば、A の登録は一覧の内容として出る
     await within(panel()).findByText('登録済み')
   })
 
@@ -125,14 +125,15 @@ describe('操作中の対象の切替え', () => {
 })
 
 describe('登録状況の確認', () => {
-  it('確認(GET /stub)の古い応答が、登録後の状態を上書きしない', async () => {
+  it('対象を選んだときに出した一覧の取得の応答が遅れて届いても、登録後の状態を上書きしない', async () => {
     server.ignoreAbort = true
     const user = userEvent.setup()
     render(<App />)
     await typeStub(user, '111')
     const g = deferred()
-    server.gate['GET /stub a()'] = g.p
+    server.gate['GET /stubs'] = g.p // この時点の応答は、登録される前のもの
     await open(user, A)
+    expect(server.gate['GET /stubs']).toBeUndefined()
     await register(user)
     await screen.findByText('登録しました。')
     g.release()
@@ -141,15 +142,17 @@ describe('登録状況の確認', () => {
     expect(within(panel()).getByText('登録済み')).toBeInTheDocument()
   })
 
-  it('確認の古い応答が、別の対象に切り替えたあとの表示を上書きしない', async () => {
+  it('前の対象を選んだときの応答が遅れて届いても、別の対象に切り替えたあとの表示を上書きしない', async () => {
     server.ignoreAbort = true
-    server.stubs = [{ className: SS, method: A, script: '1' }]
+    server.stubs = [{ className: SS, method: B, script: '1' }]
     const user = userEvent.setup()
     render(<App />)
     await user.click(screen.getByRole('tab', { name: 'スタブ' }))
     const g = deferred()
-    server.gate['GET /stub a()'] = g.p
+    server.gate['GET /stubs'] = g.p // この時点の応答には、b() がある
     await open(user, A)
+    expect(server.gate['GET /stubs']).toBeUndefined()
+    server.stubs = []
     await user.selectOptions(meth(), B)
     await within(panel()).findByText('この対象のスタブは登録されていません。')
     g.release()

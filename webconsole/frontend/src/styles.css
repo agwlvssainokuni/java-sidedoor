@@ -276,6 +276,7 @@ details > summary { cursor: pointer; color: var(--fg-muted); font-size: 0.88em; 
 
 .comparison { margin-top: 0.8rem; border-top: 1px solid var(--border); padding-top: 0.6rem; }
 .candidate { border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 6px; padding: 0.5rem 0.8rem; margin: 0.4rem 0; }
+.candidate.secondary { border-color: var(--border); background: none; }
 .candidate h3, .notice h3 { margin-top: 0; }
 .candidate-title { margin: 0.2rem 0; }
 .diff-sides { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; margin-top: 0.3rem; }
@@ -293,6 +294,12 @@ details > summary { cursor: pointer; color: var(--fg-muted); font-size: 0.88em; 
 .plain { list-style: none; margin: 0; padding: 0; }
 .plain li { padding: 0.15rem 0; }
 .rollback { margin: 0.4rem 0; }
+/* まとめて登録するスタブ。長い名前は折り返し、開いたスクリプトは行の幅いっぱいに出す。 */
+.replay > li { border-top: 1px solid var(--border); padding: 0.35rem 0; min-width: 0; }
+.replay-more { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.7rem; min-width: 0; padding-left: 1.3rem; }
+.replay-more details { min-width: 0; }
+.replay-more details[open] { flex: 1 1 100%; }
+.replay .notice { margin-left: 1.3rem; }
 .script-failure { flex: 1 1 100%; order: 1; min-width: 0; }
 .script-failure .notice { margin: 0.2rem 0; }
 .calls > li {

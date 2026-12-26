@@ -70,6 +70,9 @@ export interface StubInfo {
   skipped: number
 }
 
+/** 登録するスタブ。 */
+export type NewStub = Pick<StubInfo, 'className' | 'method' | 'name' | 'script'>
+
 export interface InvokeReturned {
   outcome: 'RETURNED'
   className: string
@@ -256,4 +259,31 @@ export interface RecordScript {
   className: string
   method: string
   forms: ProposedForm[]
+}
+
+/** 成功した記録と同じ結果にする、スタブの組。 */
+export interface ReplayPlan {
+  /** メソッドごとに1つ。呼び出した順。 */
+  stubs: ReplayStub[]
+  /** スクリプトを作れなかった呼出し。 */
+  unavailable: UnavailableCall[]
+}
+
+export interface ReplayStub extends ProposedForm {
+  /** 元にした呼出しの index。 */
+  call: number
+  className: string
+  method: string
+  /** 失敗した記録との違い。CALL なら、失敗した記録では行われなかった。違いがないか、比べていなければ省かれる。 */
+  difference?: DifferenceKind
+  /** 登録を勧めるか。 */
+  recommended: boolean
+}
+
+export interface UnavailableCall {
+  call: number
+  className: string
+  method: string
+  difference?: DifferenceKind
+  reason: string
 }

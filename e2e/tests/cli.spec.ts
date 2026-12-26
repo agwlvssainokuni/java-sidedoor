@@ -198,7 +198,7 @@ for (const keyed of [false, true]) {
       expect((await stack.runCli(['record', 'clear'])).stdout).toContain('removed=2')
     })
 
-    test('record stub と stub put だけで、2回目に失敗する注文を、成功するまで直せる', async () => {
+    test('record stub と stub put を1回ずつ行えば、2回目に失敗する注文が、何度でも成功する', async () => {
       const order = async (orderNo: string) =>
         (await stack.demoFetch('/api/orders', {
           method: 'POST',
@@ -212,28 +212,22 @@ for (const keyed of [false, true]) {
         return r.stdout
       }
       await cli('record', 'start')
-      expect(await order('CLI-2')).toBe(201)
-      const made: string[] = []
-      while (await order('CLI-2') !== 201) {
-        expect(made.length).toBeLessThan(3)
-        made.push(await cli('record', 'stub', dir))
+      // 原因は2つ(決済の二重受付、注文番号の重複)あるが、まとめて直る。
+      for (const orderNo of ['CLI-2', 'CLI-3']) {
+        expect(await order(orderNo)).toBe(201)
+        expect(await order(orderNo)).toBe(409)
+        const made = await cli('record', 'stub', dir)
+        expect([...made.matchAll(/target: .*\.(\w+#\w+)\(/g)].map((m) => m[1])).toEqual(
+          ['PaymentGateway#charge', 'OrderRepository#insert', 'MailClient#send'])
         await cli('stub', 'put', dir)
+        expect(await order(orderNo)).toBe(201)
       }
-      expect(made.map((out) => /target: .*\.(\w+#\w+)\(/.exec(out)?.[1])).toEqual(['PaymentGateway#charge', 'OrderRepository#insert'])
-
       // 別の注文の分は、名前の違う別のファイルになるので、先の分も効いたまま。
-      expect(await order('CLI-3')).toBe(201)
-      for (let i = 0; i < 2; i++) {
-        expect(await order('CLI-3')).toBe(409)
-        await cli('record', 'stub', dir)
-        await cli('stub', 'put', dir)
-      }
-      expect(await order('CLI-3')).toBe(201)
       expect(await order('CLI-2')).toBe(201)
       const list = await cli('stub', 'list')
       expect(list).toMatch(/PaymentGateway#charge\(.*\)@CLI-2,800\.00\n/)
       expect(list).toMatch(/PaymentGateway#charge\(.*\)@CLI-3,800\.00\n/)
-      expect(list).toContain('total=4')
+      expect(list).toContain('total=6')
 
       // 更新だけを取り消すスタブ。
       await cli('stub', 'clear')

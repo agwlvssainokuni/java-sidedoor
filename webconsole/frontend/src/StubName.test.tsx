@@ -19,7 +19,6 @@ import { EditorView } from '@codemirror/view'
 import { App } from './App'
 import { type FakeServer, installFakeServer } from './testing/fakeServer'
 import { deferred, flush, list, meth, panel, stubEditor, tick, typeClass, useTimers } from './testing/helpers'
-import { NAME_LOOKUP_DELAY_MS } from './useStubEditor'
 
 // 名前を付けたスタブ。時間は setTimeout だけを偽物にして進める(応答の処理は実時間のまま)。
 const SS = 'app.Svc'
@@ -40,7 +39,6 @@ afterEach(() => {
 
 const nameBox = () => screen.getByLabelText('スタブの名前(任意)') as HTMLInputElement
 const statuses = () => within(panel()).getAllByRole('status').map((x) => x.textContent).join(' | ')
-const stubGets = () => server.calls.filter((c) => c.key === 'GET /stub')
 
 /** クラスとメソッドを選んで、スタブのタブを開く。 */
 async function open(method = A) {
@@ -55,10 +53,9 @@ async function open(method = A) {
   await flush()
 }
 const typeName = (v: string) => fireEvent.change(nameBox(), { target: { value: v } })
-/** 名前を打ち終えて、登録状況の確認まで進める。 */
 const nameIs = async (v: string) => {
   typeName(v)
-  await tick(NAME_LOOKUP_DELAY_MS)
+  await flush()
 }
 const typeScript = async (text: string) => {
   const view = EditorView.findFromDOM(stubEditor())!
@@ -96,7 +93,7 @@ describe('名前を付けたスタブの登録・解除', () => {
     await click('登録')
     await click('解除')
     const calls = server.calls.filter((c) => c.path === '/stub')
-    expect(calls.map((c) => c.method)).toEqual(expect.arrayContaining(['GET', 'PUT', 'DELETE']))
+    expect(calls.map((c) => c.method)).toEqual(['PUT', 'DELETE'])
     for (const c of calls) expect(c.params.has('name')).toBe(false)
   })
 
@@ -148,20 +145,18 @@ describe('名前の持ち主', () => {
     expect(server.stubs[0]?.name).toBeUndefined()
   })
 
-  it('一覧から選ぶと、クラス、メソッド、名前、スクリプトが入り、すぐに確認する', async () => {
+  it('一覧から選ぶと、クラス、メソッド、名前、スクリプトが入り、その名前の登録状況を示す', async () => {
     server.stubs = [
       { className: SS, method: A, script: '1' },
       { className: SS, method: A, name: 'x', script: '5' },
     ]
     await open()
     await nameIs('zzz')
-    const before = stubGets().length
+    expect(statuses()).toContain('この対象のスタブは登録されていません。')
     await pick(/^\d a\(\)@x/)
     expect(nameBox().value).toBe('x')
     expect((screen.getByLabelText('クラス') as HTMLInputElement).value).toBe(SS)
     expect(EditorView.findFromDOM(stubEditor())!.state.doc.toString()).toBe('5')
-    // 待たずに、選んだ名前の確認が出ている
-    expect(stubGets().slice(before).map((c) => c.params.get('name'))).toEqual(['x'])
     expect(statuses()).toContain('エディタの内容と同じです。')
     await pick(/^\d a\(\)app/)
     expect(nameBox().value).toBe('')
@@ -169,45 +164,45 @@ describe('名前の持ち主', () => {
   })
 })
 
-describe('名前を打つときの確認', () => {
-  it('打っている間は確認せず、止まってから1回だけ確認する', async () => {
+describe('名前を打つときの登録状況', () => {
+  it('打つたびに、待たずにその名前の登録状況を示す。要求は送らない', async () => {
+    server.stubs = [{ className: SS, method: A, name: 'ab', script: '1' }]
     await open()
-    const before = stubGets().length
+    const n = server.calls.length
     typeName('a')
-    await tick(200)
+    expect(statuses()).toContain('この対象のスタブは登録されていません。')
     typeName('ab')
-    await tick(200)
+    expect(statuses()).toContain('登録済み')
     typeName('abc')
-    await tick(NAME_LOOKUP_DELAY_MS - 1)
-    expect(stubGets().length).toBe(before)
-    await tick(1)
-    expect(stubGets().slice(before).map((c) => c.params.get('name'))).toEqual(['abc'])
+    expect(statuses()).toContain('この対象のスタブは登録されていません。')
+    await tick(1000)
+    expect(server.calls.length).toBe(n)
   })
 
-  it('待っている間に「登録」を押しても、入力した名前で登録し、そのあと確認し直す', async () => {
+  it('打ってすぐ「登録」を押しても、入力した名前で登録する', async () => {
     await open()
     await typeScript('9')
     typeName('x')
     await click('登録')
     expect(server.stubs).toEqual([{ className: SS, method: A, name: 'x', script: '9' }])
-    await tick(NAME_LOOKUP_DELAY_MS)
     expect(statuses()).toContain('登録済み')
     expect(statuses()).toContain('エディタの内容と同じです。')
-    expect(stubGets().filter((c) => c.params.get('name') === 'x').length).toBeLessThanOrEqual(1)
   })
 
-  it('古い名前の応答が遅れて届いても、新しい名前のものとして出さない', async () => {
-    server.stubs = [{ className: SS, method: A, name: 'x', script: 'old' }]
+  it('一覧の応答を待つ間に名前を替えても、届いた一覧から、いまの名前のものを示す', async () => {
     await open()
+    server.stubs = [{ className: SS, method: B, name: 'x', script: 'old' }]
     const g = deferred()
-    server.gate['GET /stub a()@x'] = g.p
-    await nameIs('x') // 応答が遅れる
+    server.gate['GET /stubs'] = g.p
+    fireEvent.change(meth(), { target: { value: B } }) // 応答が遅れる
+    await nameIs('x')
     await nameIs('xy')
-    expect(statuses()).toContain('この対象のスタブは登録されていません。')
     g.release()
     await flush()
     expect(statuses()).toContain('この対象のスタブは登録されていません。')
     expect(statuses()).not.toContain('登録済み')
+    await nameIs('x')
+    expect(statuses()).toContain('登録済み')
   })
 })
 
@@ -227,6 +222,20 @@ describe('スタブ一覧の名前と番号', () => {
     expect(third!.textContent).toMatch(/^b\(\)/)
     expect(within(third!).queryByText(/^\d$/)).not.toBeInTheDocument()
     expect(within(list()).getByText('番号は、同じメソッドのスタブが動く順です。')).toBeInTheDocument()
+  })
+
+  it('登録し直しても、取り直した一覧が届く前から、番号は変わらない', async () => {
+    server.stubs = [
+      { className: SS, method: A, name: 'p', script: '1' },
+      { className: SS, method: A, script: '2' },
+    ]
+    await open()
+    await nameIs('p')
+    await typeScript('9')
+    server.gate['GET /stubs'] = deferred().p
+    await click('登録')
+    expect(statuses()).toContain('登録しました。')
+    expect(items().map((t) => t!.slice(0, 6))).toEqual(['1 a()@', '2 a()a'])
   })
 
   it('1つずつなら、番号も説明も出さない', async () => {

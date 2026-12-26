@@ -33,6 +33,7 @@ export function StubPanel({ target, stub }: { target: TargetState; stub: StubEdi
     <>
       <RegisteredNote
         registered={stub.registered}
+        outdated={stub.outdated}
         stubScript={doc.text}
         changedElsewhere={stub.changedElsewhere}
         onLoad={stub.loadRegistered}
@@ -78,11 +79,13 @@ export function StubPanel({ target, stub }: { target: TargetState; stub: StubEdi
 
 function RegisteredNote({
   registered,
+  outdated,
   stubScript,
   changedElsewhere,
   onLoad,
 }: {
   registered: Registered | null
+  outdated: boolean
   stubScript: string
   changedElsewhere: boolean
   onLoad: (s: StubInfo) => void
@@ -116,6 +119,9 @@ function RegisteredNote({
   return (
     <div className="registered" role="status">
       {body}
+      {body && outdated && (
+        <div className="error-text">スタブ一覧を取得できていないので、最後に取得できたときの内容です。</div>
+      )}
     </div>
   )
 }

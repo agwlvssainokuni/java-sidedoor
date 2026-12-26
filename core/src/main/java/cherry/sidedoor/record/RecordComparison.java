@@ -212,7 +212,7 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
     }
 
     /** 同じメソッドの呼出しの結果を比べる。違いがなければ null。 */
-    private static @Nullable Kind compare(CallRecord base, CallRecord target) {
+    static @Nullable Kind compare(CallRecord base, CallRecord target) {
         String thrown = base.exception() == null ? null : base.exception().type();
         if (!Objects.equals(thrown, target.exception() == null ? null : target.exception().type())) {
             return Kind.EXCEPTION;
@@ -284,8 +284,12 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
     private static boolean differsOnlyInVolatile(Difference difference) {
         CallRecord base = difference.base();
         CallRecord target = difference.target();
-        return difference.kind() == Kind.VALUE && base != null && target != null
-                && ValueDifferences.of(base.snapshot(), target.snapshot()).isOnlyVolatile();
+        return base != null && target != null && differsOnlyInVolatile(difference.kind(), base, target);
+    }
+
+    /** 日時のように、毎回変わりそうな値だけが違うか。 */
+    static boolean differsOnlyInVolatile(Kind kind, CallRecord base, CallRecord target) {
+        return kind == Kind.VALUE && ValueDifferences.of(base.snapshot(), target.snapshot()).isOnlyVolatile();
     }
 
     /** 比べる記録で、スタブの値を返したか。スタブが例外を投げたときは、それが失敗の原因になるので、含めない。 */

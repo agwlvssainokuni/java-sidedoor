@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { fetchStub, fetchStubArchive, invoke } from './api'
+import { fetchStubArchive, fetchStubs, invoke } from './api'
 
 function respond(status: number, body: string, contentType = 'application/json') {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status, headers: { 'Content-Type': contentType } })))
@@ -37,13 +37,13 @@ describe('api の失敗の区別', () => {
 
   it('JSON でない応答は not-json', async () => {
     respond(200, '<html>login</html>', 'text/html')
-    const r = await fetchStub('a.B', 'm()', '')
+    const r = await fetchStubs()
     expect(r).toMatchObject({ ok: false, failure: { type: 'not-json', status: 200, snippet: '<html>login</html>' } })
   })
 
   it('通信エラーは network', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
-    const r = await fetchStub('a.B', 'm()', '')
+    const r = await fetchStubs()
     expect(r).toMatchObject({ ok: false, failure: { type: 'network', message: 'Failed to fetch' } })
   })
 

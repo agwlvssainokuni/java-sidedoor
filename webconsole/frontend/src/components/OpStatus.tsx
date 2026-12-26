@@ -22,7 +22,8 @@ export type OpMessage =
   | { kind: 'busy'; text: string }
   | { kind: 'ok'; text: string }
   | { kind: 'warn'; text: string }
-  | { kind: 'failed'; failure: Failure }
+  /** text は、失敗の内容の前に示す文。 */
+  | { kind: 'failed'; failure: Failure; text?: string }
 
 /** 記録から作ったスクリプトの、選べる形のひとつ。 */
 export interface ScriptShape {
@@ -39,7 +40,12 @@ export function OpStatus({ message }: { message: OpMessage }) {
     <div role="status" aria-live="polite" className="op-status">
       {message.kind === 'busy' && <p className="muted">{message.text}</p>}
       {(message.kind === 'ok' || message.kind === 'warn') && <p className={`notice ${message.kind}`}>{message.text}</p>}
-      {message.kind === 'failed' && <FailureView failure={message.failure} />}
+      {message.kind === 'failed' && (
+        <>
+          {message.text && <p className="error-text">{message.text}</p>}
+          <FailureView failure={message.failure} />
+        </>
+      )}
     </div>
   )
 }

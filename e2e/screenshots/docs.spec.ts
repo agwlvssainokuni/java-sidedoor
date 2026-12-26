@@ -186,49 +186,32 @@ test.describe('文書用のキャプチャ', () => {
       }
       await docs(page, 'console-records.png', await recordsArea())
 
-      // 比べて、スタブの候補を見る。
-      const compareNext = async (target: number, cause: string) => {
-        await expect(page.getByText(`基準 #1 と比較先 #${target} を比べます。`)).toBeVisible()
-        await compare.click()
-        await expect(page.getByText(`基準 #1 と比較先 #${target} を比べました。`)).toBeVisible()
-        await expect(candidate).toContainText(cause)
-      }
+      // 比べると、まとめて登録するスタブが、いちばん上に出る。
+      const together = page.getByRole('region', { name: 'まとめてスタブにする' })
       const candidate = page.getByRole('region', { name: 'スタブの候補' })
-      const rollback = page.getByRole('region', { name: '更新を取り消す場所' })
-      const prepare = candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ })
-      await compareNext(2, 'StockRepository#decrease(String,int)')
-      await expect(rollback).toBeVisible()
-      await expect(rollback).toContainText('OrderService#place(String,String,String,int)')
-      await docs(page, 'console-comparison.png', await union(page, [candidate, rollback], 8))
+      await compare.click()
+      await expect(page.getByText('基準 #1 と比較先 #2 を比べました。')).toBeVisible()
+      await expect(candidate).toContainText('StockRepository#decrease(String,int)')
+      const register = together.getByRole('button', { name: '4件のスタブを登録' })
+      await expect(register).toBeEnabled()
+      await docs(page, 'console-together.png', await union(page, [together], 8))
+      await docs(page, 'console-comparison.png', await union(page, [candidate], 8))
 
-      // スクリプトを用意する。右の列は写さない。
-      await prepare.click()
-      await expect(page.getByText('記録と同じ結果になることを確かめたスクリプトを入れました。')).toBeVisible()
+      // 1つだけを、スタブのタブで開く。右の列は写さない。
+      await candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
+      const stubTab = page.getByRole('tabpanel', { name: 'スタブ' })
+      await expect(stubTab.getByText('記録と同じ結果になることを確かめたスクリプトを入れました。')).toBeVisible()
       await expect(page.getByRole('textbox', { name: '戻り値のスクリプト' })).toContainText('arg0')
       await expect(page.getByText('スクリプトの形')).toBeVisible()
       await docs(page, 'console-recorded-script.png', await union(page, [card]))
-      await register(page)
 
-      // 残りの2つの原因も、候補のスタブで解消する。
-      const causes = ['PaymentGateway#charge(String,BigDecimal)', 'OrderRepository#insert(Order)']
-      for (const [i, cause] of causes.entries()) {
-        await submit.click()
-        await expect(results).toHaveCount(i + 3)
-        await expect(results.first()).toContainText('失敗 409')
-        await page.getByRole('tab', { name: '記録' }).click()
-        await expect(items).toHaveCount(i + 3)
-        await compareNext(i + 3, cause)
-        await prepare.click()
-        await expect(page.getByText('記録と同じ結果になることを確かめたスクリプトを入れました。')).toBeVisible()
-        await register(page)
-      }
-
-      // 3つのスタブで、同じ注文が成功する。
+      // まとめて登録すると、同じ注文が成功する。
+      await page.getByRole('tab', { name: '記録' }).click()
+      await register.click()
+      await expect(together.getByText('4件のスタブを登録しました。')).toBeVisible()
       await submit.click()
-      await expect(results).toHaveCount(5)
+      await expect(results).toHaveCount(3)
       await expect(results.first()).toContainText('成功 201')
-      await expect(results.filter({ hasText: '失敗 409' })).toHaveCount(3)
-      await expect(results.filter({ hasText: '成功 201' })).toHaveCount(2)
       await shot(shop, DEMO_IMAGES, 'shop-solved.png', await shopArea(), onlyOrder)
 
       // 別の注文を送ると、スタブは動くが、結果を差し替えるのは一部だけ。
@@ -236,15 +219,15 @@ test.describe('文書用のキャプチャ', () => {
       await expect(shop.locator('#order-no')).toHaveValue('A-002')
       await shop.locator('#product').selectOption('P002')
       await submit.click()
-      await expect(results).toHaveCount(6)
+      await expect(results).toHaveCount(4)
       await expect(results.first()).toContainText('注文 A-002')
       await expect(results.first()).toContainText('成功 201')
       const list = page.getByRole('region', { name: 'スタブ一覧' })
       const row = (name: string) => list.getByRole('listitem').filter({ hasText: name })
-      await expect(list.getByRole('listitem')).toHaveCount(3)
+      await expect(list.getByRole('listitem')).toHaveCount(4)
       // A-002 は、A-001 の値を条件にしたスタブには当たらない(動いた回数だけが増える)。
-      await expect(row('decrease(String,int)')).toContainText('4回動き、うち3回は結果を差し替えました')
-      await expect(row('charge(String,BigDecimal)')).toContainText('3回動き、うち2回は結果を差し替えました')
+      await expect(row('decrease(String,int)')).toContainText('2回動き、うち1回は結果を差し替えました')
+      await expect(row('charge(String,BigDecimal)')).toContainText('2回動き、うち1回は結果を差し替えました')
       await expect(row('insert(Order)')).toContainText('2回動き、うち1回は結果を差し替えました')
       await docs(page, 'console-stub-list.png', await union(page, [list]))
     } finally {

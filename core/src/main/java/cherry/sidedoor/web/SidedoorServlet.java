@@ -37,6 +37,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import cherry.sidedoor.AuditLog;
 import cherry.sidedoor.ErrorCode;
 import cherry.sidedoor.SidedoorException;
+import cherry.sidedoor.generate.ReplayPlan;
+import cherry.sidedoor.generate.ReplayPlanner;
 import cherry.sidedoor.generate.StubScriptGenerator;
 import cherry.sidedoor.generate.StubScriptGenerator.Counterpart;
 import cherry.sidedoor.invoke.MethodInvoker;
@@ -113,6 +115,8 @@ public class SidedoorServlet extends HttpServlet {
 
     private final transient StubScriptGenerator scriptGenerator;
 
+    private final transient ReplayPlanner replayPlanner;
+
     private final transient RequestGuard guard;
 
     private final transient ApiJson json;
@@ -129,7 +133,8 @@ public class SidedoorServlet extends HttpServlet {
             Map.entry("/v1/records", Map.of("GET", this::listRecords, "DELETE", this::clearRecords)),
             Map.entry("/v1/record", Map.of("GET", this::getRecord)),
             Map.entry("/v1/record-script", Map.of("GET", this::writeScript)),
-            Map.entry("/v1/comparison", Map.of("GET", this::compareRecords)));
+            Map.entry("/v1/comparison", Map.of("GET", this::compareRecords)),
+            Map.entry("/v1/replay", Map.of("GET", this::planReplay)));
 
     /**
      * @param name なければ null
@@ -172,6 +177,7 @@ public class SidedoorServlet extends HttpServlet {
         this.stubRegistry = stubRegistry;
         this.recorder = recorder;
         this.scriptGenerator = scriptGenerator;
+        this.replayPlanner = new ReplayPlanner(scriptGenerator);
         this.guard = guard;
         this.json = json;
     }
@@ -349,6 +355,14 @@ public class SidedoorServlet extends HttpServlet {
                     "target と targetCall には、同じメソッドの呼出しを指定してください");
         }
         return new Counterpart(target, counterpart);
+    }
+
+    private ReplayPlan planReplay(HttpServletRequest request) {
+        RequestRecord base = record(requiredId(request, "base"));
+        return replayPlanner.plan(base, optionalRecord(request, "target"), (target, name) -> {
+            Stub registered = stubRegistry.find(target.className(), target.method(), name);
+            return registered == null ? null : registered.script();
+        });
     }
 
     private Object compareRecords(HttpServletRequest request) {

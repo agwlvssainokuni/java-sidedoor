@@ -26,6 +26,7 @@ import type {
   RecordingState,
   RecordList,
   RecordScript,
+  ReplayPlan,
   StubInfo,
 } from './types'
 
@@ -145,10 +146,6 @@ export function fetchStubArchive() {
 }
 
 /** name は、同じメソッドのスタブを区別する名前。空文字なら、名前のないスタブ(クエリに付けない)。 */
-export function fetchStub(className: string, method: string, name: string, signal?: AbortSignal) {
-  return request<StubInfo>('/stub' + query({ className, method, name: name || undefined }), { signal })
-}
-
 export function putStub(className: string, method: string, name: string, script: string) {
   return request<StubInfo>('/stub' + query({ className, method, name: name || undefined }), { method: 'PUT', body: { script } })
 }
@@ -195,4 +192,9 @@ export function fetchRecordScript(id: number, call: number, signal?: AbortSignal
     params.targetCall = String(target.call)
   }
   return request<RecordScript>('/record-script' + query(params), { signal })
+}
+
+/** 成功した記録と同じ結果にする、スタブの組。target は、比べる失敗した記録。省けば、成功した記録だけから作る。 */
+export function fetchReplay(base: number, signal?: AbortSignal, target?: number) {
+  return request<ReplayPlan>('/replay' + query({ base: String(base), target: target === undefined ? undefined : String(target) }), { signal })
 }

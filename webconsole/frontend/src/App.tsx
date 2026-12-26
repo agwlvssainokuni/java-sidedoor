@@ -87,7 +87,12 @@ export function App() {
             </div>
 
             <div role="tabpanel" id="op-panel-record" aria-labelledby="op-tab-record" hidden={tab !== 'record'}>
-              <RecordingPanel active={tab === 'record'} onPrepareStub={prepareStub} />
+              <RecordingPanel
+                active={tab === 'record'}
+                onPrepareStub={prepareStub}
+                onRegisterStubs={(stubs, setMessage) => void stub.registerAll(stubs, setMessage)}
+                stubBusy={stub.busy}
+              />
             </div>
           </section>
         </main>

@@ -91,6 +91,19 @@ final class RecordCommand {
         return array.valueStream().map(JsonNode::asString).collect(Collectors.joining(separator));
     }
 
+    /** 比べた結果のうち、違いがあっても分からないところ。 */
+    static List<String> blindSpots(JsonNode comparison) {
+        List<String> spots = new ArrayList<>();
+        if (comparison.has("uncompared")) {
+            spots.add("中身を比べられなかった呼出しがあります: " + comparison.path("uncompared").valueStream()
+                    .map(RecordCommand::target).collect(Collectors.joining(", ")));
+        }
+        if (comparison.path("truncated").asBoolean()) {
+            spots.add("呼出しが多すぎて、途中から記録していません");
+        }
+        return spots;
+    }
+
     static String target(JsonNode call) {
         return call.path("className").asString() + "#" + call.path("method").asString();
     }
@@ -295,13 +308,7 @@ final class RecordCommand {
                 lines.add("warning: 記録した呼出しの外で失敗した可能性があります"
                         + (rollbackPoints.isEmpty() ? "" : "。rollback のメソッドに、更新を取り消すスタブを試してください"));
             }
-            if (body.has("uncompared")) {
-                lines.add("warning: 中身を比べられなかった呼出しがあります: " + body.path("uncompared").valueStream()
-                        .map(RecordCommand::target).collect(Collectors.joining(", ")));
-            }
-            if (body.path("truncated").asBoolean()) {
-                lines.add("warning: 呼出しが多すぎて、途中から記録していません");
-            }
+            blindSpots(body).forEach(each -> lines.add("warning: " + each));
             rollbackPoints.forEach(point -> lines.add("rollback: " + target(point)));
             if (body.has("suggested")) {
                 lines.add("candidate: " + title(differences, body.path("suggested").asInt()));
