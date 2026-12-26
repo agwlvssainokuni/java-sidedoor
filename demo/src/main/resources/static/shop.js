@@ -80,7 +80,10 @@ function failureRows(outcome) {
     return [['詳細', 'アプリに接続できません。アプリが止まっていないか確かめてください。']];
   }
   const detail = outcome.data && (outcome.data.detail || outcome.data.title);
-  return [['詳細', detail || '応答を読めませんでした(状態 ' + outcome.status + ')']];
+  if (detail) return [['詳細', detail]];
+  return [['詳細', outcome.status >= 500
+    ? 'アプリの中でエラーが起きました。原因は、Web コンソールの「記録」(記録中のとき)か、アプリのログで確かめてください。'
+    : '応答を読めませんでした。']];
 }
 
 function orderRows(order, extra) {
