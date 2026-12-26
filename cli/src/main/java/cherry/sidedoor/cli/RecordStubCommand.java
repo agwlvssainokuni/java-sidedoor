@@ -19,6 +19,7 @@ package cherry.sidedoor.cli;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -165,11 +166,16 @@ final class RecordStubCommand extends BaseCommand {
         List<JsonNode> unavailable = made.path("unavailable").valueStream().filter(call -> call.has("difference")).toList();
         String rollback = comparison.path("rollbackPoints").isEmpty() ? "" : "。--rollback で、更新を取り消すスタブを作れます";
         if (stubs.isEmpty()) {
-            throw new UnavailableException(unavailable.isEmpty() ? "結果の違いがないので、そろえるスタブを作れません" + rollback
+            throw new UnavailableException(unavailable.isEmpty() ? String.join("。", Stream.concat(
+                    Stream.of("結果の違いがないので、そろえるスタブを作れません" + rollback), RecordCommand.blindSpots(comparison).stream())
+                    .toList())
                     : "スタブを作れません: " + unavailable.stream().map(RecordStubCommand::reason).collect(Collectors.joining("、")));
         }
-        return new Plan(stubs, unavailable, comparison.path("outsideCalls").asBoolean()
-                ? List.of("記録した呼出しの外で失敗した可能性があります" + rollback) : List.of());
+        List<String> warnings = new ArrayList<>(RecordCommand.blindSpots(comparison));
+        if (comparison.path("outsideCalls").asBoolean()) {
+            warnings.add("記録した呼出しの外で失敗した可能性があります" + rollback);
+        }
+        return new Plan(stubs, unavailable, warnings);
     }
 
     private static String reason(JsonNode unavailable) {

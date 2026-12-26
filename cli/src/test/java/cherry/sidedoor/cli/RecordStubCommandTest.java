@@ -225,11 +225,16 @@ class RecordStubCommandTest {
         assertThat(run.err()).contains("結果の違いがない", "--rollback");
         respond("/comparison", none.formatted(""));
         assertThat(run(tmp.toString()).err()).contains("結果の違いがない").doesNotContain("--rollback");
+        String uncompared = none.formatted("").replace("\"outsideCalls\":true",
+                "\"uncompared\":[{\"index\":1,\"className\":\"a.B\",\"method\":\"all()\",\"reason\":\"x\"}]");
+        respond("/comparison", uncompared);
+        assertThat(run(tmp.toString()).err()).contains("結果の違いがない", "。中身を比べられなかった呼出しがあります: a.B#all()");
         respond("/replay", REPLAY.replace("\"recommended\":true", "\"recommended\":false"));
         assertThat(run(tmp.toString()).err()).isEqualTo("エラー: スタブを作れません: a.b.Files#open(): ストリームです\n");
         assertThat(files()).isEmpty();
 
         respond("/replay", REPLAY);
+        assertThat(run(tmp.toString()).out()).contains("\nwarning: 中身を比べられなかった呼出しがあります: a.B#all()\n");
         respond("/comparison", none.formatted(point));
         assertThat(run(tmp.toString()).out()).contains("\nwarning: 記録した呼出しの外で失敗した可能性があります。--rollback で");
     }
