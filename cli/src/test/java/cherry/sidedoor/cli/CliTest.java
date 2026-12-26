@@ -291,6 +291,19 @@ class CliTest {
     }
 
     @Test
+    void stubのlistは回数と最後の失敗の理由を見出しの下に出す() throws Exception {
+        String list = "{\"stubs\":[{\"className\":\"a.Svc\",\"method\":\"m()\",\"runs\":5,\"replaced\":2,\"failed\":1,\"skipped\":0,"
+                + "\"failure\":\"x\\ny\",\"script\":\"1\"},"
+                + "{\"className\":\"a.Svc\",\"method\":\"n()\",\"runs\":0,\"replaced\":0,\"failed\":0,\"skipped\":3,\"script\":\"2\"}]}";
+        try (FakeServer s = new FakeServer(r -> ok(list))) {
+            String out = run("stub", "list", "--url", s.url()).out().replace("\r\n", "\n");
+            assertThat(out).contains("a.Svc#m()\n  runs=5 replaced=2 failed=1 skipped=0\n  failure: x\n    y\n  1\n")
+                    .contains("a.Svc#n()\n  runs=0 replaced=0 failed=0 skipped=3\n  2\n")
+                    .doesNotContain("failure: \n");
+        }
+    }
+
+    @Test
     void listとclearの失敗は終了コード1() throws Exception {
         try (FakeServer s = new FakeServer(r -> FakeServer.Res.json(401, "{\"code\":\"UNAUTHORIZED\",\"message\":\"no\"}"))) {
             Run r = run("stub", "list", "--url", s.url());
