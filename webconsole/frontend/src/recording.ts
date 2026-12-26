@@ -15,7 +15,7 @@
  */
 
 import { toShortMethod } from './targets'
-import type { DifferenceSide, Failure, RecordCall, RecordFirstCall, RecordSummary } from './types'
+import type { Comparison, DifferenceSide, Failure, RecordCall, RecordFirstCall, RecordSummary } from './types'
 
 /** 記録中に、一覧と状態を自動で取り直す間隔(ミリ秒)。前の応答が終わってから数える。 */
 export const AUTO_REFRESH_MS = 2000
@@ -98,6 +98,20 @@ export function pairWarnings(base: RecordSummary, target: RecordSummary): { argu
     argumentsDiffer: !!base.firstCall && !!target.firstCall && !sameFirstCall(base, target),
     baseReplaced: isReplaced(base),
   }
+}
+
+/**
+ * 比べた結果から作るスクリプトの条件から、別の処理と見分けるための引数が外れるか。
+ *
+ * サーバは、比べた相手と値の違う引数を条件に含めない。日時のように毎回変わる引数なら、それでよい。
+ * 最初の呼出しの引数も違う組(別の注文など)では、外れるのは見分けに要る引数なので、ほかの処理にも効いてしまう。
+ */
+export function losesIdentifyingArguments(comparison: Comparison, records: RecordSummary[], call: number, targetCall: number): boolean {
+  const base = records.find((r) => r.id === comparison.base)
+  const target = records.find((r) => r.id === comparison.target)
+  if (!base || !target || !pairWarnings(base, target).argumentsDiffer) return false
+  const diff = comparison.differences.find((d) => d.base?.index === call && d.target?.index === targetCall)
+  return !!diff && JSON.stringify(diff.base?.arguments) !== JSON.stringify(diff.target?.arguments)
 }
 
 const KIND_LABELS: Record<string, string> = {

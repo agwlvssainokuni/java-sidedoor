@@ -1696,6 +1696,53 @@ describe('記録のタブ: スクリプトの形の選択', () => {
     expect(stubEditorText()).toBe(COND.script)
   })
 
+  describe('引数の違うリクエストと比べたとき', () => {
+    const WIDE_TEXT = '引数の違うリクエストと比べたので、値の違う引数を条件から外しています。残りの引数が同じなら、ほかの処理にもこの結果を返します。'
+    const first = (name: string) => ({ className: SVC, method: REGISTER, arguments: [`"${name}"`] })
+    const different = (baseName: string, targetArg: string) => {
+      records = [{ ...RECORDS[0]!, firstCall: first('bob') }, { ...RECORDS[1]!, firstCall: first(baseName) }]
+      comparison = () => json(200, { ...COMPARISON, differences: [{ ...diffPresence, base: { ...diffPresence.base, arguments: ['"alice"'] }, target: { ...diffPresence.target, arguments: [targetArg] } }] })
+    }
+
+    it('条件つきの形では、ほかの処理にも効くことを注意の色で示す。いつも返す形の文言は変えない', async () => {
+      recordScript = () => json(200, COND)
+      different('alice', '"bob"')
+      const user = userEvent.setup()
+      await prepare(user)
+      expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${WIDE_TEXT}「登録」を押すと効きます。`)
+      expect(msgOf()).not.toHaveTextContent(COND_TEXT)
+      expect(msgOf().querySelector('.notice')).toHaveClass('warn')
+      await user.click(radio(L_ALWAYS)!)
+      await waitFor(() => expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${ALWAYS_TEXT}「登録」を押すと効きます。`))
+      expect(msgOf()).not.toHaveTextContent(WIDE_TEXT)
+    })
+
+    it('書き足した形でも示す', async () => {
+      recordScript = () => json(200, COMBINED)
+      different('alice', '"bob"')
+      const user = userEvent.setup()
+      await prepare(user, L_COMBINED)
+      expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${COMBINED_TEXT}${WIDE_TEXT}「登録」を押すと効きます。`)
+      expect(msgOf().querySelector('.notice')).toHaveClass('warn')
+    })
+
+    it('スタブを当てる呼出しの引数が同じか、最初の呼出しの引数が同じなら、いつもの文言のまま', async () => {
+      recordScript = () => json(200, COND)
+      different('alice', '"alice"')
+      const user = userEvent.setup()
+      await prepare(user)
+      expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${COND_TEXT}「登録」を押すと効きます。`)
+      expect(msgOf().querySelector('.notice')).toHaveClass('ok')
+      different('bob', '"bob"')
+      await user.click(screen.getByRole('tab', { name: '記録' }))
+      await user.click(inRec().getAllByRole('button', { name: '再読込み' })[0]!)
+      await compare(user)
+      await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
+      await waitFor(() => expect(msgOf()).toHaveTextContent(COND_TEXT))
+      expect(msgOf()).not.toHaveTextContent(WIDE_TEXT)
+    })
+  })
+
   it('書き足した形があれば、先頭に並べて初めから選び、そのスクリプトと説明を入れる(緑)', async () => {
     recordScript = () => json(200, COMBINED)
     const user = userEvent.setup()

@@ -212,6 +212,44 @@ test.describe('注文のシナリオ', () => {
     await stack.clearStubs()
   })
 
+  test('別の注文を基準にしてスタブを用意すると、ほかの注文にも効くことを知らせる', async ({ page }) => {
+    await stack.clearStubs()
+    expect((await stack.demoFetch('/sidedoor/v1/records', { method: 'DELETE' })).status).toBe(200)
+    expect((await stack.demoFetch('/sidedoor/v1/recording', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    })).status).toBe(200)
+    for (const [no, status] of [['J-001', 201], ['J-002', 201], ['J-002', 409]] as const) expect(await order(no, 'P002')).toBe(status)
+
+    await page.goto(stack.consoleUrl)
+    await page.getByRole('tab', { name: '記録' }).click()
+    const items = page.getByRole('region', { name: '記録の一覧' }).getByRole('listitem')
+    const candidate = page.getByRole('region', { name: 'スタブの候補' })
+    const prepare = async (baseNo: string) => {
+      await page.getByRole('button', { name: '比べる' }).click()
+      await expect(candidate).toContainText('PaymentGateway#charge(String,BigDecimal)')
+      await expect(candidate).toContainText(`"${baseNo}"`)
+      await candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
+    }
+    const notice = page.getByText('引数の違うリクエストと比べたので、値の違う引数を条件から外しています。')
+    const editor = page.getByRole('textbox', { name: '戻り値のスクリプト' })
+
+    // 自動で選んだ同じ注文どうしなら、注文番号が条件に残る。
+    await expect(items).toHaveCount(3)
+    await prepare('J-002')
+    await expect(editor).toContainText('if (arg0 === "J-002"')
+    await expect(page.getByText('記録と同じ引数のときだけこの結果を返し、')).toBeVisible()
+    await expect(notice).toHaveCount(0)
+
+    // 別の注文を基準に選ぶと、注文番号が条件から外れる。
+    await page.getByRole('tab', { name: '記録' }).click()
+    await items.filter({ hasText: '"J-001"' }).getByRole('radio', { name: /^基準にする/ }).check()
+    await prepare('J-001')
+    await expect(notice).toBeVisible()
+    await expect(editor).not.toContainText('arg0 ===')
+  })
+
   test('当てる場所を変えても、同じ注文を送り直せる', async () => {
     const put = async (dir: string) => {
       await stack.clearStubs()

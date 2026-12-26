@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import { firstCallLabel, foldMessage, isUnsupported, kindLabel, pairWarnings, ROLLBACK_SCRIPT, selectPair, startedTransaction, stubTarget, suggestPair } from './recording'
+import { firstCallLabel, foldMessage, isUnsupported, kindLabel, losesIdentifyingArguments, pairWarnings, ROLLBACK_SCRIPT, selectPair, startedTransaction, stubTarget, suggestPair } from './recording'
+import type { Difference } from './types'
 
 describe('recording', () => {
   it('経路がない 404 だけを、記録に対応していない応答とみなす', () => {
@@ -214,6 +215,35 @@ describe('基準になる成功の優先順', () => {
     // firstCall がなければ今までどおり
     expect(selectPair([rec(3, 500), rec(2, 500), rec(1, 201)], { baseId: 1, targetId: null })).toEqual({ baseId: 1, targetId: 3 })
     expect(selectPair([], NONE)).toEqual(NONE)
+  })
+})
+
+describe('losesIdentifyingArguments', () => {
+  const rec = (id: number, no?: string) => ({
+    id, startedAt: '', request: 'POST /api/orders', status: 201, callCount: 1,
+    ...(no && { firstCall: { className: 'a.OrderService', method: 'place(java.lang.String)', arguments: [no] } }),
+  })
+  const side = (index: number, ...args: string[]) => ({ index, className: 'a.Gateway', method: 'charge(java.lang.String)', arguments: args })
+  const cmp = (...differences: Difference[]) => ({ base: 1, target: 2, differences, rollbackPoints: [] })
+  const charge = { kind: 'EXCEPTION', base: side(3, '"A-001"'), target: side(4, '"A-002"') }
+
+  it('最初の呼出しと、その呼出しの、どちらの引数も違うときだけ true', () => {
+    const different = [rec(2, '"A-002"'), rec(1, '"A-001"')]
+    expect(losesIdentifyingArguments(cmp(charge), different, 3, 4)).toBe(true)
+    // 呼出しの引数が同じなら、条件から外れるものがない。
+    expect(losesIdentifyingArguments(cmp({ ...charge, target: side(4, '"A-001"') }), different, 3, 4)).toBe(false)
+    // 同じ注文どうしで違うのは、日時のように毎回変わる引数。
+    expect(losesIdentifyingArguments(cmp(charge), [rec(2, '"A-001"'), rec(1, '"A-001"')], 3, 4)).toBe(false)
+  })
+
+  it('押した呼出しの組を見る。記録や最初の呼出しが分からなければ、注意しない', () => {
+    const different = [rec(2, '"A-002"'), rec(1, '"A-001"')]
+    const same = { kind: 'VALUE', base: side(1, '"P002"'), target: side(1, '"P002"') }
+    expect(losesIdentifyingArguments(cmp(same, charge), different, 1, 1)).toBe(false)
+    expect(losesIdentifyingArguments(cmp(same, charge), different, 3, 4)).toBe(true)
+    expect(losesIdentifyingArguments(cmp(charge), different, 3, 9)).toBe(false)
+    expect(losesIdentifyingArguments(cmp(charge), [rec(2, '"A-002"')], 3, 4)).toBe(false)
+    expect(losesIdentifyingArguments(cmp(charge), [rec(2), rec(1)], 3, 4)).toBe(false)
   })
 })
 
