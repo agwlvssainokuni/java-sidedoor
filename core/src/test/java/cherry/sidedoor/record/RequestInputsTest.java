@@ -73,15 +73,17 @@ class RequestInputsTest {
         return test.record().inputs();
     }
 
-    private static RequestInputs invite(String email, String traceId) {
-        return inputs(INVITE, 1L, new Origin("127.0.0.1", traceId), new Command(new Email(email), "ja", Instant.now()));
+    /** @param at 日時(秒)。現在時刻を使うと、続けて呼んだときに同じ値になることがある */
+    private static RequestInputs invite(String email, String traceId, long at) {
+        return inputs(INVITE, 1L, new Origin("127.0.0.1", traceId),
+                new Command(new Email(email), "ja", Instant.ofEpochSecond(at)));
     }
 
     @Test
     void 値を1つずつ残し毎回変わりそうな値を分ける() {
-        RequestInputs base = invite("a@example.com", "6b1f0a3c9d2e4f58a7b6c5d4e3f2a1b0");
-        RequestInputs same = invite("a@example.com", "7b1f0a3c9d2e4f58a7b6c5d4e3f2a1b0");
-        RequestInputs other = invite("b@example.com", "8b1f0a3c9d2e4f58a7b6c5d4e3f2a1b0");
+        RequestInputs base = invite("a@example.com", "6b1f0a3c9d2e4f58a7b6c5d4e3f2a1b0", 1);
+        RequestInputs same = invite("a@example.com", "7b1f0a3c9d2e4f58a7b6c5d4e3f2a1b0", 2);
+        RequestInputs other = invite("b@example.com", "8b1f0a3c9d2e4f58a7b6c5d4e3f2a1b0", 3);
         // 1、ip、email、language と、traceId、at。
         assertThat(base.values()).hasSize(4);
         assertThat(base.changing()).hasSize(2);
