@@ -22,8 +22,22 @@ const isApiMissing = (failure: Failure) =>
   (failure.type === 'not-json' && failure.status === 404) ||
   (failure.type === 'http' && failure.status === 404 && failure.error.code === 'UNKNOWN')
 
+/** 対象アプリの core が、この Web コンソールの使う API のパスを知らないか。 */
+const isVersionMismatch = (failure: Failure) =>
+  failure.type === 'http' && failure.status === 404 && failure.error.code === 'PATH_NOT_FOUND'
+
+const VERSION_MISMATCH = '対象アプリの core と Web コンソールの版が合っていません'
+
 /** 通信・HTTP のエラーを種類ごとに表示する。 */
 export function FailureView({ failure }: { failure: Failure }) {
+  if (isVersionMismatch(failure)) {
+    return (
+      <div className="notice error">
+        <strong>{VERSION_MISMATCH}</strong>
+        <p>対象アプリの core を、この Web コンソールと同じ版にしてください。</p>
+      </div>
+    )
+  }
   if (isApiMissing(failure)) {
     return (
       <div className="notice error">
@@ -90,6 +104,7 @@ export function FailureView({ failure }: { failure: Failure }) {
 
 /** CLASS_NOT_FOUND など、入力欄の近くに出す短い文言。 */
 export function failureSummary(failure: Failure): string {
+  if (isVersionMismatch(failure)) return VERSION_MISMATCH
   if (isApiMissing(failure)) return '対象アプリに sidedoor の API が見つかりません(HTTP 404)'
   switch (failure.type) {
     case 'http':

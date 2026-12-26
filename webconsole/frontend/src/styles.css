@@ -124,7 +124,7 @@ p { margin: 0.25rem 0; }
 .field-status { min-height: 1lh; font-size: 0.86em; }
 .error-text { color: var(--danger); }
 
-input, select, button, textarea { font: inherit; color: inherit; }
+input, select, button { font: inherit; color: inherit; }
 input, select {
   width: 100%;
   padding: 0.35rem 0.5rem;

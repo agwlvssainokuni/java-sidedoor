@@ -14,8 +14,7 @@
  * limitations under the License.
  */
 
-import { toShortMethod } from './targets'
-import type { Comparison, DifferenceSide, Failure, RecordCall, RecordFirstCall, RecordSummary } from './types'
+import type { Comparison, DifferenceKind, RecordCall, RecordFirstCall, RecordSummary } from './types'
 
 /** 記録中に、一覧と状態を自動で取り直す間隔(ミリ秒)。前の応答が終わってから数える。 */
 export const AUTO_REFRESH_MS = 2000
@@ -57,22 +56,16 @@ const differing = (target: string[], base: string[]): number => {
 
 /**
  * 比較先から見た、基準との引数の値の違い。[値の違い, 毎回変わりそうな値の違い] の数で、どちらも小さいほど近い。
- *
- * 古い対象アプリでは目印がないので、最初の呼出しが同じかを見る。
- * それもどちらにもなければ同じとみなし、片方だけにあれば違うとする。
  */
 export function inputDistance(target: RecordSummary, base: RecordSummary): [number, number] {
-  if (target.inputs && base.inputs) {
-    return [differing(target.inputs.values, base.inputs.values), differing(target.inputs.changing, base.inputs.changing)]
-  }
-  return [JSON.stringify(target.firstCall) === JSON.stringify(base.firstCall) ? 0 : 1, 0]
+  return [differing(target.inputs.values, base.inputs.values), differing(target.inputs.changing, base.inputs.changing)]
 }
 
 /** 数の並びの大小。先のものほど優先する。 */
 const compareRanks = (a: number[], b: number[]): number => a.map((n, i) => n - b[i]!).find((d) => d !== 0) ?? 0
 
-/** スタブが結果を差し替えたか。古い対象アプリには replaced がないので、stubbed で代える。 */
-export const isReplaced = (x: { stubbed?: boolean; replaced?: boolean }): boolean => x.replaced ?? !!x.stubbed
+/** スタブが結果を差し替えたか。 */
+export const isReplaced = (x: { replaced?: boolean }): boolean => !!x.replaced
 
 /** 基準にする成功の優先順。小さいほど優先: 引数の値が近い、スタブで差し替えていない。 */
 const baseRank = (target: RecordSummary, r: RecordSummary): number[] => [...inputDistance(target, r), isReplaced(r) ? 1 : 0]
@@ -161,7 +154,7 @@ export function losesIdentifyingArguments(comparison: Comparison, records: Recor
   return !!diff && JSON.stringify(diff.base?.arguments) !== JSON.stringify(diff.target?.arguments)
 }
 
-const KIND_LABELS: Record<string, string> = {
+const KIND_LABELS: Record<DifferenceKind, string> = {
   EXCEPTION: '例外が違う',
   PRESENCE: '戻り値が null・空・0・false かどうかが違う',
   TYPE: '戻り値の型が違う',
@@ -169,17 +162,9 @@ const KIND_LABELS: Record<string, string> = {
   CALL: '呼び出したメソッドが違う',
 }
 
-/** 違いの種類(kind)の日本語。知らない種類はそのまま示す。 */
-export function kindLabel(kind: string): string {
-  return KIND_LABELS[kind] ?? kind
-}
-
-/**
- * 記録に対応していない古い対象アプリの応答か。
- * RECORD_NOT_FOUND などは、対象アプリが理解している応答なので含めない。code のない 404 は、API そのものがない(FailureView で示す)。
- */
-export function isUnsupported(failure: Failure): boolean {
-  return failure.type === 'http' && failure.status === 404 && failure.error.code === 'PATH_NOT_FOUND'
+/** 違いの種類(kind)の日本語。 */
+export function kindLabel(kind: DifferenceKind): string {
+  return KIND_LABELS[kind]
 }
 
 /** 開始時刻。読めなければそのまま返す。 */
@@ -197,17 +182,13 @@ export function startedTransaction(call: Pick<RecordCall, 'className' | 'method'
   return call.transaction === `${call.className}.${name}`
 }
 
-/** スタブの対象にする呼出し。両側があれば比較先、なければ基準。method が略されていれば null。 */
+/** スタブの対象にする呼出し。両側があれば比較先、なければ基準。 */
 export function stubTarget(
-  base: DifferenceSide | undefined,
-  target: DifferenceSide | undefined,
+  base: RecordCall | undefined,
+  target: RecordCall | undefined,
 ): { className: string; method: string } | null {
   const side = target ?? base
-  return side?.method ? { className: side.className, method: side.method } : null
-}
-
-export function shortName(className: string, method: string): string {
-  return `${className.slice(className.lastIndexOf('.') + 1)}#${toShortMethod(method)}`
+  return side ? { className: side.className, method: side.method } : null
 }
 
 /** 更新だけを取り消すスタブの戻り値のスクリプト(docs/architecture.md §3.7 の最初の書き方)。 */

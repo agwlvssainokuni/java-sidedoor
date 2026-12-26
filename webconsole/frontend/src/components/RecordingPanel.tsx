@@ -30,8 +30,8 @@ import type { ScriptOps } from './ScriptButton'
 interface Props {
   /** 記録のタブが選ばれている。初めて true になったときから API を呼ぶ。 */
   active: boolean
-  /** 対象を選んでスタブのタブを開く。script があれば戻り値のスクリプトも置き換える(登録はしない)。 */
-  onPrepareStub: (className: string, method: string, script?: string, message?: OpMessage, shapes?: ScriptShape[]) => void
+  /** 対象を選んでスタブのタブを開く。shapes があれば、先頭の形で戻り値のスクリプトも置き換える(登録はしない)。 */
+  onPrepareStub: (className: string, method: string, shapes?: ScriptShape[]) => void
 }
 
 /**
@@ -41,8 +41,8 @@ interface Props {
  */
 function scriptMessage(s: RecordScript, id: ScriptShapeId, notes: string[], widened: boolean): OpMessage {
   // 引数のないメソッドは、形を分ける意味がないので触れない。
-  const always = id === 'unconditional' && s.conditional !== undefined && !s.method.endsWith('()')
-  const replaces = id !== 'combined' && s.registered === true
+  const always = id === 'unconditional' && !s.method.endsWith('()')
+  const replaces = id !== 'combined' && s.registered
   const wide = widened && id !== 'unconditional'
   const shape =
     id === 'combined'
@@ -63,6 +63,9 @@ function scriptMessage(s: RecordScript, id: ScriptShapeId, notes: string[], wide
     : { kind: 'warn', text: `作ったスクリプトには注意があります。${text}先頭のコメントを確かめ、必要なら直してから登録してください。` }
 }
 
+/** 取消しのスタブは、形が1つ(選択は出ない)。 */
+const rollbackShape = (script: string, message: OpMessage): ScriptShape[] => [{ id: 'unconditional', script, message }]
+
 /** 取消しのスタブを用意したときの説明。外部への作用は取り消せないことを知らせる。 */
 const ROLLBACK_MESSAGE: OpMessage = {
   kind: 'warn',
@@ -81,10 +84,10 @@ function applyScript(s: RecordScript, widened: boolean, prepare: Props['onPrepar
   const add = (id: ScriptShapeId, f: { script: string; notes: string[] }) =>
     shapes.push({ id, script: f.script, message: scriptMessage(s, id, f.notes, widened) })
   if (s.combined) add('combined', s.combined)
-  // 条件のない形(古い応答を含む)は、いつも返す形として扱う。
-  add(s.conditional === true ? 'conditional' : 'unconditional', s)
+  // 条件のない形は、いつも返す形として扱う。
+  add(s.conditional ? 'conditional' : 'unconditional', s)
   if (s.unconditional) add('unconditional', s.unconditional)
-  prepare(s.className, s.method, shapes[0]!.script, shapes[0]!.message, shapes)
+  prepare(s.className, s.method, shapes)
 }
 
 function RecordItem({
@@ -189,15 +192,6 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
   let body
   if (status.kind === 'idle' || status.kind === 'loading') {
     body = <p className="muted">読込み中…</p>
-  } else if (status.kind === 'unsupported') {
-    body = (
-      <div className="notice warn">
-        <strong>この対象アプリは呼出しの記録に対応していません</strong>
-        <p>
-          対象アプリの core を新しくする必要があります。「呼出し」と「スタブ」はそのまま使えます。
-        </p>
-      </div>
-    )
   } else if (status.kind === 'failed') {
     body = (
       <>
@@ -226,17 +220,15 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
           対象アプリへのリクエストごとに、アスペクトの範囲のメソッドだけを記録します。引数と戻り値の要約と、スクリプトを作るための戻り値の写しが、対象アプリのメモリに残ります(新しい100件まで。止めても消えません)。
           {!enabled && '「自動で更新」は、記録中だけ働きます。'}
         </p>
-        {status.masked && (
-          <p className="hint">
-            {status.masked.length > 0 ? (
-              <>
-                パスワードなどの値(名前に {status.masked.join('、')} を含むもの)は隠して、<span className="mono">***(a1b2c3)</span> のように示します。かっこの中が同じなら、同じ値です。
-              </>
-            ) : (
-              'パスワードなどの値も、隠さずに残します(対象アプリの sidedoor.recording.mask が空です)。'
-            )}
-          </p>
-        )}
+        <p className="hint">
+          {status.masked.length > 0 ? (
+            <>
+              パスワードなどの値(名前に {status.masked.join('、')} を含むもの)は隠して、<span className="mono">***(a1b2c3)</span> のように示します。かっこの中が同じなら、同じ値です。
+            </>
+          ) : (
+            'パスワードなどの値も、隠さずに残します(対象アプリの sidedoor.recording.mask が空です)。'
+          )}
+        </p>
         <div ref={msgEl}>
           <OpStatus message={rec.msg} />
         </div>
@@ -344,8 +336,8 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
               onPrepare={(c, m) => onPrepareStub(c, m)}
               onPrepareRollback={(p) =>
                 p.transactionInside
-                  ? onPrepareStub(p.className, p.method, ROLLBACK_INSIDE_SCRIPT, ROLLBACK_INSIDE_MESSAGE)
-                  : onPrepareStub(p.className, p.method, ROLLBACK_SCRIPT, ROLLBACK_MESSAGE)
+                  ? onPrepareStub(p.className, p.method, rollbackShape(ROLLBACK_INSIDE_SCRIPT, ROLLBACK_INSIDE_MESSAGE))
+                  : onPrepareStub(p.className, p.method, rollbackShape(ROLLBACK_SCRIPT, ROLLBACK_MESSAGE))
               }
             />
           )}

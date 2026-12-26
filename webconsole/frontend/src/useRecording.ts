@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as api from './api'
 import type { OpMessage } from './components/OpStatus'
-import { AUTO_REFRESH_MS, isUnsupported, recordsReset, selectPair, suggestPair } from './recording'
+import { AUTO_REFRESH_MS, recordsReset, selectPair, suggestPair } from './recording'
 import type { PairIds } from './recording'
 import { sameJson } from './sameJson'
 import { useVisible } from './useVisible'
@@ -27,7 +27,6 @@ export type RecordingStatus =
   | { kind: 'idle' } // 記録のタブをまだ開いていない
   | { kind: 'loading' }
   | ({ kind: 'ready' } & RecordingState)
-  | { kind: 'unsupported' }
   | { kind: 'failed'; failure: Failure }
 
 export type ComparisonState =
@@ -146,7 +145,6 @@ export function useRecording(active: boolean) {
     const r = await api.fetchRecording(c.signal)
     if (c.signal.aborted) return
     if (r.ok) setStatus({ kind: 'ready', ...r.data })
-    else if (isUnsupported(r.failure)) setStatus({ kind: 'unsupported' })
     else if (r.failure.type !== 'aborted') setStatus({ kind: 'failed', failure: r.failure })
   }, [])
 

@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
-import { isReplaced, kindLabel, shortName, stubTarget } from '../recording'
-import type { Comparison, Difference, RollbackPoint } from '../types'
+import { isReplaced, kindLabel, stubTarget } from '../recording'
+import { shortName } from '../targets'
+import type { Comparison, Difference, DifferenceKind, RollbackPoint } from '../types'
 import { Button } from './Button'
 import { SideView } from './RecordCalls'
 import { ScriptButton } from './ScriptButton'
@@ -38,8 +39,8 @@ function PrepareButton({ diff, onPrepare }: { diff: Difference; onPrepare: Props
   )
 }
 
-/** 基準と同じ結果にそろえれば解決しうる違い。呼び出したメソッド自体が違う CALL と、知らない種類は含めない。 */
-const ALIGNABLE = new Set(['EXCEPTION', 'PRESENCE', 'TYPE', 'VALUE'])
+/** 基準と同じ結果にそろえれば解決しうる違い。呼び出したメソッド自体が違う CALL は含めない。 */
+const ALIGNABLE = new Set<DifferenceKind>(['EXCEPTION', 'PRESENCE', 'TYPE', 'VALUE'])
 
 function DiffBody({
   diff,
@@ -61,7 +62,7 @@ function DiffBody({
   const base = ALIGNABLE.has(diff.kind) ? diff.base : undefined
   // 同じメソッドの呼出しのときだけ、相手の引数と比べて、値の違う引数を条件から外せる。
   const t = diff.target
-  const sameMethod = base && t && base.method !== undefined && t.method === base.method && t.className === base.className
+  const sameMethod = base && t && t.method === base.method && t.className === base.className
   return (
     <>
       <div className="diff-sides">
@@ -77,7 +78,7 @@ function DiffBody({
             call={base.index}
             target={sameMethod ? { id: targetId, call: t.index } : undefined}
             label="基準と同じ結果のスタブを用意"
-            name={shortName(base.className, base.method ?? '')}
+            name={shortName(base.className, base.method)}
             primary={primary}
           />
         )}
@@ -92,7 +93,7 @@ function DiffTitle({ diff }: { diff: Difference }) {
   return (
     <>
       <span className="badge ng">{kindLabel(diff.kind)}</span>{' '}
-      {side?.method && <span className="mono wrap">{shortName(side.className, side.method)}</span>}
+      {side && <span className="mono wrap">{shortName(side.className, side.method)}</span>}
       {diff.target && isReplaced(diff.target) && <> <span className="badge warn">スタブで差し替え</span></>}
     </>
   )

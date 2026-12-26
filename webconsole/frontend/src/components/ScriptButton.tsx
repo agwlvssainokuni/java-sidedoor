@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import { isUnsupported } from '../recording'
 import type { CallRef } from '../types'
 import type { ScriptState } from '../useRecording'
 import { Button } from './Button'
@@ -57,14 +56,7 @@ export function ScriptButton({ ops, scriptKey, id, call, target, label, name, pr
       {mine && state.kind === 'loading' && <span className="muted" role="status">スクリプトを作っています…</span>}
       {mine && state.kind === 'failed' && (
         <div className="script-failure" role="alert">
-          {isUnsupported(state.failure) ? (
-            <div className="notice warn">
-              <strong>この対象アプリは、記録からのスクリプトの作成に対応していません</strong>
-              <p>対象アプリの core を新しくする必要があります。</p>
-            </div>
-          ) : (
-            <FailureView failure={state.failure} />
-          )}
+          <FailureView failure={state.failure} />
         </div>
       )}
     </>

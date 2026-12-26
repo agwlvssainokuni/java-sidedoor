@@ -40,7 +40,6 @@ export interface MethodInfo {
   method: string
   shortMethod: string
   returnType: string
-  declaringClass: string
   /** 総称型の引数を実際の型で表した表記。表示のためのもので、消去した型と違うときだけある。 */
   actualMethod?: string
   /** 総称型を含む戻り値の実際の型。例 Optional<Customer>。表示のためのもので、消去した型と違うときだけある。 */
@@ -49,18 +48,18 @@ export interface MethodInfo {
 
 export interface RecordingState {
   enabled: boolean
-  /** 値を隠す、引数や項目の名前。空なら何も隠さない。古い対象アプリでは付かない。 */
-  masked?: string[]
+  /** 値を隠す、引数や項目の名前。空なら何も隠さない。 */
+  masked: string[]
 }
 
 export interface StubInfo {
   className: string
   method: string
   script: string
-  /** 登録してから動いた回数。古い対象アプリでは付かない。 */
-  runs?: number
-  /** runs のうち、結果を差し替えた回数。古い対象アプリでは付かない。 */
-  replaced?: number
+  /** 登録してから動いた回数。 */
+  runs: number
+  /** runs のうち、結果を差し替えた回数。 */
+  replaced: number
 }
 
 export interface InvokeReturned {
@@ -68,8 +67,6 @@ export interface InvokeReturned {
   className: string
   method: string
   type?: string
-  /** 精度が落ちるため表示には使わない。 */
-  value?: unknown
   text: string
   serializationError?: ExceptionInfo
 }
@@ -107,16 +104,16 @@ export interface RecordSummary {
   request: string
   status: number
   callCount: number
-  /** どれかの呼出しでスタブが動いた。古い対象アプリでは付かない。 */
+  /** どれかの呼出しでスタブが動いた。true のときだけ付く。 */
   stubbed?: boolean
-  /** どれかの呼出しでスタブが結果を差し替えた。古い対象アプリでは付かない(そのときは stubbed で代える)。 */
+  /** どれかの呼出しでスタブが結果を差し替えた。stubbed のときだけ付く。 */
   replaced?: boolean
-  /** トランザクションを始めたメソッドが正常に戻ったが、そのトランザクションが取消しで、更新が残らない。true のときだけ付く。古い対象アプリでは付かない。 */
+  /** トランザクションを始めたメソッドが正常に戻ったが、そのトランザクションが取消しで、更新が残らない。true のときだけ付く。 */
   rolledBack?: boolean
-  /** リクエストを代表する呼出し。本文の違うリクエストを見分ける手がかり。古い対象アプリでは付かない。 */
+  /** リクエストを代表する呼出し。本文の違うリクエストを見分ける手がかり。呼出しが1件もなければ付かない。 */
   firstCall?: RecordFirstCall
-  /** コントローラから直に呼んだ処理の、引数の値ごとの目印(場所:値)。changing は、毎回変わりそうな値のもの。古い対象アプリでは付かない。 */
-  inputs?: { values: string[]; changing: string[] }
+  /** コントローラから直に呼んだ処理の、引数の値ごとの目印(場所:値)。changing は、毎回変わりそうな値のもの。 */
+  inputs: { values: string[]; changing: string[] }
 }
 
 export interface RecordFirstCall {
@@ -130,17 +127,17 @@ export interface RecordCall {
   depth: number
   className: string
   method: string
-  arguments?: string[]
+  arguments: string[]
   outcome: 'RETURNED' | 'THREW'
   result?: string
   exception?: { type: string; message?: string }
   transaction?: string
-  /** 始まった時点では動いていなかったトランザクションが、中で始まった。true のときだけ付く。古い対象アプリでは付かない。 */
+  /** 始まった時点では動いていなかったトランザクションが、中で始まった。true のときだけ付く。 */
   transactionInside?: boolean
   stubbed?: boolean
-  /** スタブが結果を差し替えたか。stubbed のときだけ付く。古い対象アプリでは付かない。 */
+  /** スタブが結果を差し替えたか。stubbed のときだけ付く。 */
   replaced?: boolean
-  /** 正常に戻ったが、そのトランザクションが取消しで、更新が残らない。true のときだけ付く。古い対象アプリでは付かない。 */
+  /** 正常に戻ったが、そのトランザクションが取消しで、更新が残らない。true のときだけ付く。 */
   rolledBack?: boolean
 }
 
@@ -151,15 +148,13 @@ export interface RecordDetail extends RecordSummary {
   calls: RecordCall[]
 }
 
-/** 比較の結果の片側。calls の要素と同じ形だが、一部の項目は略されることがある。 */
-export type DifferenceSide = Partial<RecordCall> & { index: number; className: string }
-
 export type DifferenceKind = 'EXCEPTION' | 'PRESENCE' | 'TYPE' | 'VALUE' | 'CALL'
 
 export interface Difference {
-  kind: DifferenceKind | string
-  base?: DifferenceSide
-  target?: DifferenceSide
+  kind: DifferenceKind
+  /** 比較の結果の片側。calls の要素と同じ形。 */
+  base?: RecordCall
+  target?: RecordCall
 }
 
 export interface RollbackPoint {
@@ -190,12 +185,12 @@ export interface RecordScript {
   method: string
   script: string
   notes: string[]
-  /** 記録と同じ引数のときだけ結果を返す形なら true。古い対象アプリの応答には付かない。 */
-  conditional?: boolean
+  /** 記録と同じ引数のときだけ結果を返す形なら true。 */
+  conditional: boolean
   /** conditional が true のときだけ付く、引数によらず返す形。 */
   unconditional?: { script: string; notes: string[] }
-  /** 同じメソッドのスタブがいま登録されているか。登録すると置き換わる。古い対象アプリの応答には付かない。 */
-  registered?: boolean
+  /** 同じメソッドのスタブがいま登録されているか。登録すると置き換わる。 */
+  registered: boolean
   /** 登録済みのスクリプトに、この引数の分を書き足した形。 */
   combined?: { script: string; notes: string[] }
 }

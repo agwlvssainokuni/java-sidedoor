@@ -68,8 +68,8 @@ const sameRegistered = (a: Registered, b: Registered) =>
 // 表示は現在の対象と key が一致するものだけにして、別の対象に前の結果が出ないようにする。
 /** seen は、利用者がこの画面で最後に確かめたか自分で変えた登録内容。いまの内容がこれと違えば、ほかで変えられている。 */
 interface KeyedReg { key: string; status: Registered; seen?: string | null }
-/** shown は、shapes を出してよい間のエディタの内容(選んでいる形のスクリプトのまま)。chosen は選んでいる形。 */
-interface KeyedMsg { key: string; msg: OpMessage; shown?: string; shapes?: ScriptShape[]; chosen?: ScriptShapeId }
+/** chosen は、shapes のうち選んでいる形。msg は、その形の文言。 */
+interface KeyedMsg { key: string; msg: OpMessage; shapes?: ScriptShape[]; chosen?: ScriptShapeId }
 const NO_MSG: OpMessage = { kind: 'none' }
 
 export function App() {
@@ -117,14 +117,17 @@ export function App() {
   useEffect(() => {
     if (inserted > 0) reveal(stubOpEl.current)
   }, [inserted])
-  /** 選んだ形のスクリプトと文言に替える。 */
-  const chooseShape = (id: ScriptShapeId) => {
-    const s = stubShapes?.find((x) => x.id === id)
-    if (!s) return
+  /** 形のスクリプトと文言に替える。shapes は、その対象(key)で選べる形すべて。 */
+  const applyShape = (key: string, shapes: ScriptShape[], s: ScriptShape) => {
     stubText.current = s.script
     setStubDoc(replaced(s.script))
-    setStubMsg({ key: stubMsg.key, msg: s.message, shown: s.script, shapes: stubShapes, chosen: id })
+    setStubMsg({ key, msg: s.message, shapes, chosen: s.id })
     setInserted((n) => n + 1)
+  }
+  /** 選んだ形に替える。 */
+  const chooseShape = (id: ScriptShapeId) => {
+    const s = stubShapes?.find((x) => x.id === id)
+    if (s) applyShape(stubMsg.key, stubShapes!, s)
   }
   // 別の対象になったら、形の選択は戻っても出さない(エディタは前の対象のスクリプトのままなので、取り違えやすい)。
   useEffect(() => {
@@ -377,16 +380,14 @@ export function App() {
     setTab('stub')
   }
 
-  /** 記録のタブから、対象を選んでスタブのタブを開く。script があるときだけエディタを置き換える。 */
-  function prepareStub(className: string, m: string, script?: string, message?: OpMessage, shapes?: ScriptShape[]) {
+  /** 記録のタブから、対象を選んでスタブのタブを開く。shapes があるときだけ、先頭の形でエディタを置き換える。 */
+  function prepareStub(className: string, m: string, shapes?: ScriptShape[]) {
     target.applyTarget({ className, method: m, beanName: '' })
-    if (script !== undefined) {
-      // いまの登録内容を踏まえて作ったもので、置き換わることも message で示す。
+    if (shapes) {
+      // いまの登録内容を踏まえて作ったもので、置き換わることも文言で示す。
       acknowledge(keyOf(className, m))
-      replaceStub(script)
-      setInserted((n) => n + 1)
+      applyShape(keyOf(className, m), shapes, shapes[0]!)
     }
-    if (message) setStubMsg({ key: keyOf(className, m), msg: message, shown: script, shapes, chosen: shapes?.[0]?.id })
     setTab('stub')
     // 押したボタンは隠れるので、キーボードの位置を見失わないようにする。
     document.getElementById('op-tab-stub')?.focus()
@@ -517,7 +518,7 @@ export function App() {
                 </div>
                 <OpStatus message={shownStubMsg} />
                 {/* 人が直した内容を消さないよう、選んでいる形のスクリプトのままの間だけ出す。 */}
-                {shownStubMsg.kind !== 'none' && stubShapes && stubMsg.chosen && stubScript === stubMsg.shown && (
+                {shownStubMsg.kind !== 'none' && stubShapes && stubMsg.chosen && stubScript === stubShapes.find((s) => s.id === stubMsg.chosen)?.script && (
                   <ShapePicker shapes={stubShapes} chosen={stubMsg.chosen} onChoose={chooseShape} />
                 )}
               </div>

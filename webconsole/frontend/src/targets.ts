@@ -65,3 +65,8 @@ export function methodLabel(m: MethodInfo): string {
 export function simpleClassName(className: string): string {
   return className.slice(className.lastIndexOf('.') + 1)
 }
+
+/** 例: OrderService#place(String)。クラスは単純名、メソッドは引数の型の単純名。 */
+export function shortName(className: string, method: string): string {
+  return `${simpleClassName(className)}#${toShortMethod(method)}`
+}
