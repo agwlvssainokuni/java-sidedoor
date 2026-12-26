@@ -16,13 +16,22 @@
 
 package cherry.sidedoor.demo.shop.web;
 
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+
 /**
  * 注文の要求。
  *
  * @param orderNo 注文番号
  * @param customerId 顧客 ID
  * @param productCode 商品コード
- * @param quantity 数量
+ * @param quantity 数量。省略したときも理由を返せるよう、基本型にしない
  */
-public record PlaceOrderRequest(String orderNo, String customerId, String productCode, int quantity) {
+public record PlaceOrderRequest(
+        @NotBlank(message = "注文番号を指定してください") @Size(max = 40, message = "注文番号は40文字以内にしてください") String orderNo,
+        @NotBlank(message = "顧客を指定してください") String customerId,
+        @NotBlank(message = "商品を指定してください") String productCode,
+        @NotNull(message = "数量は1以上にしてください") @Min(value = 1, message = "数量は1以上にしてください") Integer quantity) {
 }

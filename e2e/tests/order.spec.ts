@@ -149,6 +149,10 @@ test.describe('注文のシナリオ', () => {
     await put('rollback')
     for (let i = 0; i < 3; i++) expect(await order('E-003', 'P002')).toBe(201)
     expect((await stack.demoFetch('/api/orders/E-003')).status).toBe(404)
+    // 決済も動かしていないので、スタブを外せば、同じ番号で本当に注文できる。
+    await stack.clearStubs()
+    expect(await order('E-003', 'P002')).toBe(201)
+    expect((await stack.demoFetch('/api/orders/E-003')).status).toBe(200)
   })
 
   test('出荷では、例外を投げたサービスでなく、原因になった末端が候補になる', async ({ page }) => {

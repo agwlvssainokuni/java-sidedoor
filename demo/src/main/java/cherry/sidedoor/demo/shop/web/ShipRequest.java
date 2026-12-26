@@ -16,10 +16,14 @@
 
 package cherry.sidedoor.demo.shop.web;
 
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
 /**
  * 出荷の要求。
  *
  * @param orderNo 注文番号
  */
-public record ShipRequest(String orderNo) {
+public record ShipRequest(
+        @NotBlank(message = "注文番号を指定してください") @Size(max = 40, message = "注文番号は40文字以内にしてください") String orderNo) {
 }

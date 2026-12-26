@@ -82,7 +82,11 @@ a { color: var(--accent); }
   padding: 0.75rem 0.9rem;
 }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.4rem; flex-wrap: wrap; }
-.guide { margin-bottom: 1rem; }
+.guide { margin-bottom: 1rem; padding-top: 0.45rem; padding-bottom: 0.45rem; }
+.guide summary { cursor: pointer; font-weight: 600; font-size: 0.95rem; border-radius: 3px; }
+.guide ol { margin: 0.3rem 0 0; padding-left: 1.4rem; }
+.guide li { margin: 0.1rem 0; overflow-wrap: anywhere; }
+.guide .hint { margin: 0.2rem 0 0; }
 #reset-title { margin-bottom: 0.2rem; }
 .tables { margin-bottom: 1rem; }
 
