@@ -37,10 +37,11 @@ export async function setScript(page: Page, label: string, text: string) {
   await page.keyboard.insertText(text)
 }
 
-/** 「登録」を押して、登録できたことを待つ。 */
+/** 「スタブ」のタブの「登録」を押して、登録できたことを待つ。 */
 export async function register(page: Page) {
-  await page.getByRole('button', { name: '登録' }).click()
-  await expect(page.getByText('登録しました。')).toBeVisible()
+  const panel = page.getByRole('tabpanel', { name: 'スタブ' })
+  await panel.getByRole('button', { name: '登録', exact: true }).click()
+  await expect(panel.getByText('登録しました。')).toBeVisible()
 }
 
 /** セキュリティヘッダ(docs/architecture.md §5.1)。 */

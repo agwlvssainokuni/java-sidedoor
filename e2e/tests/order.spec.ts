@@ -64,10 +64,7 @@ test.describe('注文のシナリオ', () => {
       await page.getByRole('button', { name: '比べる' }).click()
       await expect(page.getByText(`基準 #1 と比較先 #${i + 2} を比べました。`)).toBeVisible()
       await expect(candidate).toContainText(cause)
-      // SQL を含む長い例外でも、比べた結果の先頭とボタンが一緒に見える。
       const prepare = candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ })
-      await expect(candidate.getByRole('heading', { name: 'スタブの候補' })).toBeInViewport({ ratio: 1 })
-      await expect(prepare).toBeInViewport({ ratio: 1 })
       if (cause.includes('#insert')) {
         await expect(candidate).not.toContainText('SQL statement')
         await candidate.getByRole('button', { name: /全文を表示/ }).click()
@@ -98,6 +95,50 @@ test.describe('注文のシナリオ', () => {
     // スタブが動いても、元の処理の結果をそのまま返した注文(#6)と、スタブのない注文(#8)には、印を付けない。
     for (const i of [3, 1]) await expect(items.nth(i)).not.toContainText('スタブで差し替え')
     await expect(page.getByText('基準 #1 と比較先 #9 を比べます。')).toBeVisible()
+  })
+
+  test('原因が3つ重なる注文も、まとめて登録すれば、1回で何度でも成功する', async ({ page }) => {
+    await stack.clearStubs()
+    expect(await post('/api/shop/reset', {})).toBe(200)
+    await stack.startRecording()
+    expect(await order('M-001', 'P001')).toBe(201)
+    expect(await order('M-001', 'P001')).toBe(409)
+
+    await page.goto(stack.consoleUrl)
+    await page.getByRole('tab', { name: '記録' }).click()
+    await page.getByRole('button', { name: '比べる' }).click()
+    const together = page.getByRole('region', { name: 'まとめてスタブにする' })
+    const register = together.getByRole('button', { name: '4件のスタブを登録' })
+    // 比べたら、続けて押すボタンまで、スクロールせずに見える。
+    await expect(together.getByRole('heading', { name: 'まとめてスタブにする' })).toBeInViewport({ ratio: 1 })
+    await expect(register).toBeInViewport({ ratio: 1 })
+    const recommended = together.getByRole('list', { name: '登録を勧めるスタブ' })
+    await expect(recommended.getByRole('checkbox', { checked: true })).toHaveCount(4)
+    // 注文番号を受け取らない処理のスタブは、ほかの注文にも効く。
+    await expect(recommended.getByText('引数に orderNo(M-001)、customerId(C001)が見当たらないので')).toBeVisible()
+    await register.click()
+    await expect(together.getByText('4件のスタブを登録しました。同じリクエストをもう一度送ってください。')).toBeVisible()
+    await expect(page.getByRole('region', { name: 'スタブ一覧' }).getByRole('listitem')).toHaveCount(4)
+    for (let i = 0; i < 3; i++) expect(await order('M-001', 'P001')).toBe(201)
+    // 参照は差し替えていないので、ほかの画面には、いまの在庫が出る。
+    expect((await (await stack.demoFetch('/api/stocks/P001')).json()).quantity).toBe(0)
+    await stack.clearStubs()
+  })
+
+  test('失敗を待たずに、成功した記録だけから、まとめてスタブにできる', async ({ page }) => {
+    await stack.clearStubs()
+    await stack.startRecording()
+    expect(await order('M-002', 'P002')).toBe(201)
+
+    await page.goto(stack.consoleUrl)
+    await page.getByRole('tab', { name: '記録' }).click()
+    await page.getByRole('region', { name: '記録の一覧' }).getByRole('listitem').first().getByRole('button', { name: /^内容/ }).click()
+    await page.getByRole('button', { name: 'この記録をまとめてスタブにする' }).click()
+    const together = page.getByRole('region', { name: 'まとめてスタブにする' })
+    await together.getByRole('button', { name: /件のスタブを登録$/ }).click()
+    await expect(together.getByText('同じリクエストをもう一度送ってください。')).toBeVisible()
+    for (let i = 0; i < 2; i++) expect(await order('M-002', 'P002')).toBe(201)
+    await stack.clearStubs()
   })
 
   test('2つの注文のスタブを、1つのメソッドにまとめられる', async ({ page }) => {
@@ -213,7 +254,7 @@ test.describe('注文のシナリオ', () => {
       await expect(candidate).toContainText(`"${baseNo}"`)
       await candidate.getByRole('button', { name: /^基準と同じ結果のスタブを用意/ }).click()
     }
-    const notice = page.getByText('引数の違うリクエストと比べたので、値の違う引数を条件から外しています。')
+    const notice = page.getByRole('tabpanel', { name: 'スタブ' }).getByText('引数の違うリクエストと比べたので、値の違う引数を条件から外しています。')
     const editor = page.getByRole('textbox', { name: '戻り値のスクリプト' })
 
     // 自動で選んだ同じ注文どうしなら、注文番号が条件に残る。
