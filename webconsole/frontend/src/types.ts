@@ -53,6 +53,8 @@ export interface StubInfo {
   script: string
   /** 登録してから動いた回数。古い対象アプリでは付かない。 */
   runs?: number
+  /** runs のうち、結果を差し替えた回数。古い対象アプリでは付かない。 */
+  replaced?: number
 }
 
 export interface InvokeReturned {

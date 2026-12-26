@@ -32,6 +32,8 @@ public final class Stub {
 
     private final LongAdder runs = new LongAdder();
 
+    private final LongAdder replaced = new LongAdder();
+
     Stub(Class<?> type, Method method, String script) {
         this.type = type;
         this.method = method;
@@ -67,7 +69,16 @@ public final class Stub {
         return runs.sum();
     }
 
+    /** 結果を差し替えた回数。{@link #runs()} のうち、元の処理の結果をそのまま返した回を除く。スクリプトが失敗したときは、差し替えたと数える。 */
+    public long replaced() {
+        return replaced.sum();
+    }
+
     void countRun() {
         runs.increment();
+    }
+
+    void countReplaced() {
+        replaced.increment();
     }
 }

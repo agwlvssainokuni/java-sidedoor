@@ -316,6 +316,15 @@ public class InterceptedCallRecordTest {
         void run() throws Exception;
     }
 
+    /** 記録せずに行う。例外は捨てる。 */
+    private static void ignoreFailure(Action action) {
+        try {
+            action.run();
+        } catch (Exception e) {
+            // 回数で確かめる。
+        }
+    }
+
     /** 1つのリクエストの処理として行い、記録した呼出しを返す。例外は捨てる。 */
     private List<CallRecord> record(Action action) {
         RequestRecording recording = recorder.start("GET /");
@@ -430,10 +439,14 @@ public class InterceptedCallRecordTest {
     @ParameterizedTest
     @MethodSource("値を返すスクリプト")
     void 元の処理の値をそのまま返したときだけ差し替えていないとする(String script, boolean replaced) {
-        registry.register(UserService.class.getName(), "register", script);
+        Stub stub = registry.register(UserService.class.getName(), "register", script);
         CallRecord call = record(() -> service.register("bob")).getFirst();
         assertThat(call.stubbed()).isTrue();
         assertThat(call.replaced()).isEqualTo(replaced);
+        assertThat(stub.replaced()).as("記録しているとき").isEqualTo(replaced ? 1 : 0);
+        ignoreFailure(() -> service.register("bob"));
+        assertThat(stub.runs()).isEqualTo(2);
+        assertThat(stub.replaced()).as("記録していないとき").isEqualTo(replaced ? 2 : 0);
     }
 
     static Stream<Arguments> 値を返さないスクリプト() {
@@ -451,11 +464,15 @@ public class InterceptedCallRecordTest {
     @ParameterizedTest
     @MethodSource("値を返さないスクリプト")
     void 戻り値のないメソッドでは元の処理を行って正常に終わったときだけ差し替えていないとする(String script, boolean replaced) {
-        registry.register(UserService.class.getName(), "nothing", script);
+        Stub stub = registry.register(UserService.class.getName(), "nothing", script);
         assertThat(record(() -> service.nothing(1))).singleElement().satisfies(call -> {
             assertThat(call.stubbed()).isTrue();
             assertThat(call.replaced()).isEqualTo(replaced);
         });
+        assertThat(stub.replaced()).as("記録しているとき").isEqualTo(replaced ? 1 : 0);
+        ignoreFailure(() -> service.nothing(1));
+        assertThat(stub.runs()).isEqualTo(2);
+        assertThat(stub.replaced()).as("記録していないとき").isEqualTo(replaced ? 2 : 0);
     }
 
     static Stream<Arguments> 例外を受け取るスクリプト() {
@@ -477,7 +494,8 @@ public class InterceptedCallRecordTest {
     void 元の処理の例外をそのまま伝えたときだけ差し替えていないとする(String script, boolean replaced) {
         for (String method : List.of("fail", "failInside")) {
             registry.clear(null);
-            registry.register(UserService.class.getName(), method, script);
+            Stub stub = registry.register(UserService.class.getName(), method, script);
+            long expected = 0;
             // 最後のものは、呼び出すたびに、別の例外に包まれて投げられる。
             for (Exception e : List.of(new IOException("checked", new IOException("原因")),
                     new IllegalStateException("x", new IllegalStateException("x")), new Exception("x"))) {
@@ -490,6 +508,18 @@ public class InterceptedCallRecordTest {
                 });
                 assertThat(calls.getFirst().stubbed()).isTrue();
                 assertThat(calls.getFirst().replaced()).as("%s %s", method, e).isEqualTo(replaced);
+                // 記録していないときも、同じ判定で数える。
+                try {
+                    if (method.equals("fail")) {
+                        service.fail(e);
+                    } else {
+                        service.failInside(e);
+                    }
+                } catch (Exception ignored) {
+                    // 回数で確かめる。
+                }
+                expected += replaced ? 2 : 0;
+                assertThat(stub.replaced()).as("%s %s", method, e).isEqualTo(expected);
             }
         }
     }

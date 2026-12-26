@@ -17,6 +17,7 @@
 package cherry.sidedoor.stub;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import java.io.IOException;
@@ -325,6 +326,25 @@ public class StubInterceptionTest {
         calculator.add(1, 2);
         assertThat(again.runs()).isEqualTo(1);
         assertThat(add.runs()).isEqualTo(2);
+    }
+
+    @Test
+    void 結果を差し替えた回数を数える() {
+        Stub add = register(Service.class, "add", "arg0 < 0 ? foo.bar : arg0 === 0 ? proceed() : 9");
+        calculator.add(1, 2);
+        calculator.add(0, 2);
+        assertThat(add.runs()).isEqualTo(2);
+        assertThat(add.replaced()).isEqualTo(1);
+        assertThatExceptionOfType(StubExecutionException.class).isThrownBy(() -> calculator.add(-1, 2));
+        assertThat(add.replaced()).as("失敗したときは差し替えたと数える").isEqualTo(2);
+        Stub nothing = register(Service.class, "nothing", "proceed()");
+        calculator.nothing();
+        assertThat(nothing.replaced()).as("戻り値のないメソッドで元の処理を行った").isZero();
+        Stub throwing = register(Service.class, "throwing", "proceed()");
+        assertThatCode(() -> calculator.throwing()).doesNotThrowAnyException();
+        assertThat(throwing.runs()).isEqualTo(1);
+        assertThat(throwing.replaced()).isZero();
+        assertThat(register(Service.class, "add", add.script()).replaced()).isZero();
     }
 
     @Test
