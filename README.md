@@ -112,6 +112,18 @@ public class StubAspect {
 }
 ```
 
+パッケージが機能ごとに分かれているアプリでは、アノテーションで範囲を示せます。業務の処理が `@Component` のクラスにもあるなら、それも加えると、スタブを当てる場所が細かく分かります。
+
+```java
+@Around("within(com.example..*) && !within(jakarta.servlet.Filter+)"
+        + " && (@within(org.springframework.stereotype.Service)"
+        + " || @within(org.springframework.stereotype.Component)"
+        + " || @within(org.springframework.stereotype.Repository))"
+        + " || execution(* com.example..*Repository.*(..))")   // Spring Data のリポジトリ
+```
+
+> `@Component` を範囲に入れるときは、`!within(jakarta.servlet.Filter+)` でサーブレットフィルターを必ず除いてください。フィルターがプロキシになると、アプリが起動しなくなることがあります。
+
 対象アプリが Spring Security を使っている場合は、`/sidedoor/**` を許可し、CSRF 保護の対象から外します。
 
 > **必ず先に[共有キー](#アクセス制御)(`sidedoor.api.key`)を設定してください。** この設定を加えると、Spring Security は `/sidedoor/**` を保護しなくなります。共有キーは自動では付かず、設定しなければ、接続できる人はだれでも任意のコードを実行できます。

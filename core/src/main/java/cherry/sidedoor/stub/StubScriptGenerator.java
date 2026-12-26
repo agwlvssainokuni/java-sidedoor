@@ -186,6 +186,7 @@ public class StubScriptGenerator {
             Form form = compose(title, unconditionalNotes, comments, code.script());
             return new StubScript(className, call.target().method(), form.script(), form.notes(), false, null);
         }
+        notes.addAll(keys.warnings());
         if (!uniform) {
             notes.addAll(keys.doubts());
             if (calls.stream().anyMatch(each -> !Outcome.of(each).equals(outcomes.get(keys.values(each))))) {
