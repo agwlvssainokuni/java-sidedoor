@@ -196,6 +196,29 @@ describe('App', () => {
     expect(await screen.findByText('登録しました。')).toBeInTheDocument()
   })
 
+  it('登録に効かない見込みの理由が付いたら、注意として示す。付かなければ、いつもの文言のまま', async () => {
+    const user = await openTarget()
+    const put = server.handlers['PUT /stub']!
+    let reason: string | undefined = 'final のメソッドには効きません。'
+    server.handlers['PUT /stub'] = async (c) => {
+      const r = await put(c)
+      return json(200, { ...(await r.json()), ...(reason ? { ineffective: reason } : {}) })
+    }
+    await user.click(screen.getByRole('tab', { name: 'スタブ' }))
+    await user.click(within(screen.getByRole('tabpanel')).getByRole('textbox', { name: '戻り値のスクリプト' }))
+    await user.keyboard('42')
+    await waitFor(() => expect(screen.getByRole('button', { name: '登録' })).toHaveAttribute('aria-disabled', 'false'))
+    await user.click(screen.getByRole('button', { name: '登録' }))
+    const warn = await screen.findByText('登録しましたが、効かない見込みです。final のメソッドには効きません。')
+    expect(warn).toHaveClass('notice', 'warn')
+    expect(screen.queryByText('登録しました。')).toBeNull()
+
+    reason = undefined
+    await user.click(screen.getByRole('button', { name: '登録' }))
+    const ok = await screen.findByText('登録しました。')
+    expect(ok).toHaveClass('notice', 'ok')
+  })
+
   it('エラーのメッセージは改行を保って示し、同じ内容を例外のメッセージとして繰り返さない', async () => {
     const user = await openTarget()
     const run = async (message: string, exception: object) => {

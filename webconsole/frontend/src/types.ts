@@ -68,6 +68,8 @@ export interface StubInfo {
   failure?: string
   /** 先に動く別のスタブが結果を返したので、動かなかった回数。 */
   skipped: number
+  /** 効かない見込みの理由。見込みがなければ省かれる。1度でも動くとなくなる。 */
+  ineffective?: string
 }
 
 /** `GET /stubs` の応答。 */

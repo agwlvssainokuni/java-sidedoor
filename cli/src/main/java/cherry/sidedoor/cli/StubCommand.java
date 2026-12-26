@@ -70,9 +70,18 @@ final class StubCommand {
         }
     }
 
-    private static List<String> script(JsonNode body) {
+    /** 成功の詳細。効かない見込みがあれば、その理由を、スクリプトの前に付ける。 */
+    private static List<String> details(JsonNode body) {
+        List<String> lines = new ArrayList<>();
+        String ineffective = Json.str(body, "ineffective");
+        if (ineffective != null) {
+            lines.add("ineffective: " + ineffective);
+        }
         String s = Json.str(body, "script");
-        return s == null ? List.of() : List.of("script: " + s);
+        if (s != null) {
+            lines.add("script: " + s);
+        }
+        return lines;
     }
 
     @Command(name = "put", description = "ファイルごとにスタブを登録する")
@@ -106,7 +115,7 @@ final class StubCommand {
 
         @Override
         List<String> successDetails(JsonNode body) {
-            return script(body);
+            return details(body);
         }
 
         @Override
@@ -167,7 +176,7 @@ final class StubCommand {
 
         @Override
         List<String> successDetails(JsonNode body) {
-            return script(body);
+            return details(body);
         }
     }
 
@@ -209,6 +218,10 @@ final class StubCommand {
                     lines.add(Target.of(s).toString());
                     lines.add("  runs=%s replaced=%s failed=%s skipped=%s".formatted(s.get("runs"), s.get("replaced"),
                             s.get("failed"), s.get("skipped")));
+                    String ineffective = Json.str(s, "ineffective");
+                    if (ineffective != null) {
+                        lines.add(Render.indent("ineffective: " + ineffective, "  "));
+                    }
                     String failure = Json.str(s, "failure");
                     if (failure != null) {
                         lines.add(Render.indent("failure: " + failure, "  "));

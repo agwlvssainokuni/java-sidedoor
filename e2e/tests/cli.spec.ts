@@ -75,6 +75,15 @@ for (const keyed of [false, true]) {
       expect(await stubbed1()).toBe('1234')
     })
 
+    test('アスペクトの範囲の外のメソッドの stub put は、成功し、効かない見込みの理由を出す', async () => {
+      const put = await stack.runCli(['stub', 'put', scriptDir({
+        'cherry.sidedoor.demo.shop.web.StockController/find(String).js': 'null',
+        [`${SAMPLE}/${INT_FILE}`]: '9999',
+      })])
+      expect(put.code).toBe(0)
+      expect(put.stdout.match(/ineffective: .*/g)).toEqual([expect.stringContaining('アスペクトの範囲に入っていません')])
+    })
+
     test('名前を付けた複数のスタブが、名前の順に proceed() でつながる', async () => {
       const dir = scriptDir({
         [`${SAMPLE}/toBeStubbed1(Integer,Integer).js`]: 'proceed() + 1',

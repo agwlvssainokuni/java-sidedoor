@@ -144,6 +144,7 @@ export function StubList({ stubs, loaded, failure, busy, lost, selected, onSelec
                 </span>
                 <span className="mono item-sub"><ClassName name={s.className} /></span>
                 <span className="item-sub">{runsText(s)}</span>
+                {s.ineffective && <span className="item-sub item-failure">効かない見込み: {s.ineffective}</span>}
                 {s.failed > 0 && s.failure && <span className="item-sub item-failure">最後の失敗: {s.failure}</span>}
               </button>
               <Button

@@ -77,6 +77,18 @@ describe('StubList の動いた回数', () => {
   it('失敗がなければ、理由は出さない', () => {
     expect(show(stub(2, 2))).not.toContain('最後の失敗')
   })
+
+  it('効かない見込みなら、「まだ動いていません」の次に理由を、失敗と同じ見た目で出す', () => {
+    const text = show({ ...stub(), ineffective: 'final のメソッドには効きません。' })
+    expect(text).toContain('まだ動いていません効かない見込み: final のメソッドには効きません。')
+    const el = screen.getByText(/効かない見込み/)
+    expect(el.classList.contains('item-failure')).toBe(true)
+    expect(el.classList.contains('item-sub')).toBe(true)
+  })
+
+  it('効かない見込みがなければ、理由は出さない', () => {
+    expect(show(stub())).not.toContain('効かない見込み')
+  })
 })
 
 describe('StubList のまとめて保存', () => {
