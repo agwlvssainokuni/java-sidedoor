@@ -117,7 +117,7 @@ public class StubScriptGenerator {
         boolean conditional = !keys.isEmpty() && (!uniform || outcomes.size() <= MAX_BRANCHES);
         List<String> comments = new ArrayList<>(keys.comments(conditional));
 
-        String title = "// 記録 #%d の %s と同じ結果にする".formatted(record.id(), MethodNotation.shortened(method));
+        String title = "// 記録 #%d の %s と同じ結果にする".formatted(record.number(), MethodNotation.shortened(method));
         Set<String> notes = new LinkedHashSet<>();
         if (record.truncated()) {
             notes.add("呼出しが多すぎて途中から記録していないので、後の呼出しとは結果が違うかもしれません");

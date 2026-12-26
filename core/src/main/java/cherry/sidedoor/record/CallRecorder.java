@@ -16,6 +16,7 @@
 
 package cherry.sidedoor.record;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -51,7 +52,7 @@ public class CallRecorder {
 
     private long lastId;
 
-    /** 最後にすべて消した時点の {@link #lastId}。 */
+    /** 最後にすべて消した時点の {@link #lastId}。消していなければ、始まりの値。 */
     private long clearedId;
 
     public CallRecorder() {
@@ -59,7 +60,14 @@ public class CallRecorder {
     }
 
     public CallRecorder(SecretMask mask) {
+        this(mask, Instant.now());
+    }
+
+    /** @param startedAt 前に動いていたときの記録と、{@code id} が重ならないようにするための時刻 */
+    CallRecorder(SecretMask mask, Instant startedAt) {
         this.mask = mask;
+        this.lastId = startedAt.getEpochSecond() * RequestRecord.NUMBERS;
+        this.clearedId = lastId;
     }
 
     /** 値を隠す、引数や項目の名前。 */
@@ -185,7 +193,7 @@ public class CallRecorder {
     /**
      * 新しい記録に押し出されて消えた記録か。
      *
-     * <p>すべて消した時点までの番号は、消したものか押し出されたものかを区別できないので、false を返す。
+     * <p>すべて消した時点までの記録は、消したものか押し出されたものかを区別できないので、false を返す。前に動いていたときの記録も同じ。
      */
     public boolean isPushedOut(long id) {
         synchronized (records) {

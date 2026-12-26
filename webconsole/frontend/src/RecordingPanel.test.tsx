@@ -22,7 +22,7 @@ import { type FakeServer, installFakeServer } from './testing/fakeServer'
 import { type User, deferred, flush, json, settle, tick, useTimers } from './testing/helpers'
 import { reveal } from './reveal'
 import { ROLLBACK_INSIDE_SCRIPT } from './recording'
-import type { RecordSummary } from './types'
+import type { ListedRecord, SuggestedPair } from './types'
 
 // スクロールの量は reveal.test.ts で確かめる。ここでは、呼ばれるかどうかだけを見る。
 vi.mock('./reveal', () => ({ reveal: vi.fn() }))
@@ -34,16 +34,22 @@ const REGISTER = 'register(java.lang.String)'
 const FIND = 'findByName(java.lang.String)'
 const ROLLBACK_HEAD = "const tx = Java.type('org.springframework.transaction.interceptor.TransactionAspectSupport').currentTransactionStatus()"
 
-const summary = (id: number, request: string, status: number, callCount = 2) => ({
+const summary = (id: number, request: string, status: number, callCount = 2): ListedRecord => ({
   id, startedAt: '2026-12-24T10:00:05.123+09:00', request, status, callCount,
-  inputs: { values: [] as string[], changing: [] as string[] },
 })
+// サーバが勧める組は、応答に直に書く(選び方の規則は、ここでは作り直さない)。
 const RECORDS = [
-  summary(13, 'POST /api/customers/bob', 500),
-  summary(12, 'POST /api/customers/bob', 201),
+  { ...summary(13, 'POST /api/customers/bob', 500), suggestedBase: 12 },
+  { ...summary(12, 'POST /api/customers/bob', 201), suggestedTarget: 13 },
   summary(11, 'GET /api/customers', 200, 1),
 ]
-// 同じリクエストの成功と失敗がない一覧(比べる記録を自動では選ばない)。
+const SUGGESTED = { base: 12, target: 13 }
+const NEWER = [
+  { ...summary(15, 'GET /api/new', 500), suggestedBase: 14 },
+  { ...summary(14, 'GET /api/new', 200), suggestedTarget: 15 },
+]
+const NEWER_SUGGESTED = { base: 14, target: 15 }
+// サーバが勧める組がない一覧(比べる記録を自動では選ばない)。
 const NO_PAIR = [
   summary(13, 'POST /api/customers/bob', 500),
   summary(12, 'POST /api/customers/alice', 201),
@@ -79,16 +85,20 @@ const SCRIPT_OK = { className: REPO, method: FIND, script: '// 記録 #12\nOptio
 
 let server: FakeServer
 let enabled: boolean
-let records: RecordSummary[]
+let records: ListedRecord[]
+let suggested: SuggestedPair | undefined
 let details: Record<number, any>
 let comparison: (base: string, target: string) => Response
 let recordScript: (id: string, call: string) => Response
 let recordingStatus: (() => Response) | null
 let recordsResponse: (() => Response) | null
+/** 勧める組のない一覧にする。 */
+const useNoPair = () => { records = NO_PAIR; suggested = undefined }
 
 beforeEach(() => {
   enabled = false
   records = [...RECORDS]
+  suggested = SUGGESTED
   details = { 13: detail13, 12: detail12 }
   comparison = () => json(200, COMPARISON)
   recordScript = () => json(200, SCRIPT_OK)
@@ -107,7 +117,7 @@ beforeEach(() => {
   server.handlers['PUT /stub'] = ({ body }) => json(200, { className: 'x', method: 'y', script: body.script })
   server.handlers['GET /recording'] = () => (recordingStatus ? recordingStatus() : json(200, { enabled, masked: [] }))
   server.handlers['PUT /recording'] = ({ body }) => { enabled = body.enabled; return json(200, { enabled, masked: [] }) }
-  server.handlers['GET /records'] = () => (recordsResponse ? recordsResponse() : json(200, { records }))
+  server.handlers['GET /records'] = () => (recordsResponse ? recordsResponse() : json(200, { records, suggested }))
   server.handlers['DELETE /records'] = () => { const n = records.length; records = []; return json(200, { removed: n }) }
   server.handlers['GET /record'] = ({ params }) => {
     const d = details[Number(params.get('id'))]
@@ -271,7 +281,7 @@ describe('記録のタブ: 一覧と選択', () => {
   })
 
   it('「比べる」は、基準と比較先に違う2件を選んだときだけ押せる', async () => {
-    records = NO_PAIR // 自動で選ばれない一覧にして、何も選んでいない状態から始める
+    useNoPair() // 何も選んでいない状態から始める
     const user = await openList()
     expect(compareButton()).toHaveAttribute('aria-disabled', 'true')
     await user.click(baseRadio(12))
@@ -288,14 +298,14 @@ describe('記録のタブ: 一覧と選択', () => {
   })
 
   it('基準は成功した1回目、比較先は失敗した2回目と案内する', async () => {
-    records = NO_PAIR // 提案がないときの案内
+    useNoPair() // 提案がないときの案内
     await openList()
     expect(inRec().getByText(/基準:.*成功した1回目/)).toBeInTheDocument()
     expect(inRec().getByText(/比較先:.*失敗した2回目/)).toBeInTheDocument()
   })
 
   it('選択はキーボードだけでできる(基準も比較先もラジオボタン)', async () => {
-    records = NO_PAIR // 何も選ばれていない状態から始める
+    useNoPair() // 何も選ばれていない状態から始める
     const user = await openList()
     baseRadio(13).focus()
     await user.keyboard('[ArrowDown]')
@@ -320,7 +330,6 @@ describe('記録のタブ: 一覧と選択', () => {
 })
 
 describe('記録のタブ: 比べる記録の自動の選択', () => {
-  const NEWER = [summary(15, 'GET /api/new', 500), summary(14, 'GET /api/new', 200)]
   const reload = async (user: User) => {
     await user.click(inRec().getByRole('button', { name: '再読込み' }))
     await settle()
@@ -344,6 +353,7 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
   it('手で選んでいない間は、一覧の更新で新しい組ができれば選択も替わる', async () => {
     const user = await openList()
     records = [...NEWER, ...RECORDS]
+    suggested = NEWER_SUGGESTED
     await reload(user)
     await waitFor(() => expect(targetRadio(15)).toBeChecked())
     expect(baseRadio(14)).toBeChecked()
@@ -356,8 +366,15 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
     expect(checkedOf('比較先にする')).toHaveLength(0)
     await user.click(baseRadio(12))
     expect(targetRadio(13)).toBeChecked()
-    const NEWER_BOB = [summary(16, 'POST /api/customers/bob', 500), summary(15, 'GET /api/new', 500)]
-    records = [...NEWER_BOB, ...RECORDS]
+    // サーバが、基準 #12 に勧める比較先を #16 に替える。
+    records = [
+      { ...summary(16, 'POST /api/customers/bob', 500), suggestedBase: 12 },
+      summary(15, 'GET /api/new', 500),
+      RECORDS[0]!,
+      { ...RECORDS[1]!, suggestedTarget: 16 },
+      RECORDS[2]!,
+    ]
+    suggested = { base: 12, target: 16 }
     await reload(user)
     await waitFor(() => expect(targetRadio(16)).toBeChecked())
     expect(baseRadio(12)).toBeChecked()
@@ -371,16 +388,16 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
     expect(compareButton()).toHaveAttribute('aria-disabled', 'true')
     await user.click(targetRadio(13))
     expect(baseRadio(12)).toBeChecked()
-    // #13 より新しい成功は基準にならない。#13 と #12 の間に成功が現れれば、基準はそちらに替わる
-    records = [summary(15, 'POST /api/customers/bob', 201), RECORDS[0]!, summary(14, 'POST /api/customers/bob', 200), ...RECORDS.slice(1)]
+    // サーバが、比較先 #13 に勧める基準を #14 に替える。
+    records = [summary(15, 'POST /api/customers/bob', 201), { ...RECORDS[0]!, suggestedBase: 14 }, summary(14, 'POST /api/customers/bob', 200), ...RECORDS.slice(1)]
     await reload(user)
     await waitFor(() => expect(baseRadio(14)).toBeChecked())
     expect(targetRadio(13)).toBeChecked()
   })
 
-  it('別のリクエストの失敗を比較先に選ぶと、基準もそのリクエストの成功に合う。相手がなければ未選択で「比べる」を押せない', async () => {
-    const list = [summary(15, 'GET /api/new', 500), summary(14, 'GET /api/new', 200), ...RECORDS]
-    records = list
+  it('別のリクエストの失敗を比較先に選ぶと、基準はその記録に勧められたものに替わる。勧められなければ未選択で「比べる」を押せない', async () => {
+    records = [...NEWER, ...RECORDS]
+    suggested = NEWER_SUGGESTED
     const user = await openList()
     expect(baseRadio(14)).toBeChecked()
     await user.click(targetRadio(13))
@@ -398,6 +415,7 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
     await user.click(baseRadio(11))
     await user.click(targetRadio(13))
     records = [...NEWER, ...RECORDS]
+    suggested = NEWER_SUGGESTED
     await reload(user)
     await waitFor(() => expect(inRec().getAllByRole('listitem')).toHaveLength(5))
     expect(baseRadio(11)).toBeChecked()
@@ -411,6 +429,7 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
     await user.click(compareButton())
     expect(await inRec().findByText('比べています…')).toBeInTheDocument()
     records = [...NEWER, ...RECORDS]
+    suggested = NEWER_SUGGESTED
     await reload(user)
     await waitFor(() => expect(targetRadio(15)).toBeChecked())
     expect(inRec().getByText('比べています…')).toBeInTheDocument()
@@ -431,7 +450,7 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
   })
 
   it('提案がないときは、手で選んでも「自動で選び直す」は出ない', async () => {
-    records = NO_PAIR
+    useNoPair()
     const user = await openList()
     await user.click(baseRadio(12))
     await user.click(targetRadio(13))
@@ -451,6 +470,7 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
     expect(compareButton()).toHaveFocus()
     // 提案に戻ったので、一覧の更新でまた替わる
     records = [...NEWER, ...RECORDS]
+    suggested = NEWER_SUGGESTED
     await reload(user)
     await waitFor(() => expect(targetRadio(15)).toBeChecked())
   })
@@ -493,14 +513,16 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
     expect(baseRadio(12)).toBeChecked() // 手で選んでいない基準は、一覧から求め直す
     expect(targetRadio(13)).toBeChecked()
 
-    records = [RECORDS[0]!] // #12 も、手で選んだ #13 以外は何もない
+    records = [summary(13, 'POST /api/customers/bob', 500)] // #12 も、手で選んだ #13 以外は何もない
+    suggested = undefined
     await reload(user)
     await waitFor(() => expect(inRec().getAllByRole('listitem')).toHaveLength(1))
     expect(checkedOf('基準にする')).toHaveLength(0)
     expect(targetRadio(13)).toBeChecked()
     expect(compareButton()).toHaveAttribute('aria-disabled', 'true')
 
-    records = [summary(21, 'GET /api/other', 500), summary(20, 'GET /api/other', 200)] // #13 も消えた
+    records = [{ ...summary(21, 'GET /api/other', 500), suggestedBase: 20 }, { ...summary(20, 'GET /api/other', 200), suggestedTarget: 21 }] // #13 も消えた
+    suggested = { base: 20, target: 21 }
     await reload(user)
     await waitFor(() => expect(targetRadio(21)).toBeChecked())
     expect(baseRadio(20)).toBeChecked()
@@ -536,7 +558,7 @@ describe('記録のタブ: 比べる記録の自動の選択', () => {
   })
 
   it('比べられないときと、比べている間の文言は今までどおり', async () => {
-    records = NO_PAIR
+    useNoPair()
     const user = await openList()
     expect(inRec().getByText('基準と比較先に、違う記録を1件ずつ選ぶと比べられます。')).toBeInTheDocument()
     expect(inRec().getByText(/同じリクエストの成功と失敗があれば、自動で選びます。/)).toBeInTheDocument()
@@ -558,9 +580,9 @@ describe('記録のタブ: 最初の呼出しとスタブの印', () => {
   const PLACE = 'place(java.lang.String, java.lang.String, int)'
   const first = (a: string) => ({ className: ORDER, method: PLACE, arguments: [`"${a}"`, '"C001"', '1'] })
   // stubbed が true のときは、結果を差し替えている。proceed は、スタブは動いたが元の処理の結果をそのまま返した。
-  const rec = (id: number, status: number, a?: string, stubbed = false, proceed = false): RecordSummary => ({
+  const rec = (id: number, status: number, a?: string, stubbed = false, proceed = false): ListedRecord => ({
     ...summary(id, 'POST /api/orders', status),
-    ...(a === undefined ? {} : { firstCall: first(a), inputs: { values: [`0:"${a}"`], changing: [] } }),
+    ...(a === undefined ? {} : { firstCall: first(a) }),
     ...(stubbed ? { stubbed: true, replaced: !proceed } : {}),
   })
   const label = (a: string) => `OrderService#place("${a}", "C001", 1)`
@@ -595,32 +617,73 @@ describe('記録のタブ: 最初の呼出しとスタブの印', () => {
     expect(inRec().getByText('基準 #12 と比較先 #13 を比べます。')).toBeInTheDocument()
   })
 
-  it('自動では、引数が同じ成功を、スタブで差し替えていても先に選び、その id を送る。基準のスタブは注意する', async () => {
-    records = [rec(20, 500, 'A-001'), rec(19, 201, 'B-002'), rec(18, 201, 'A-001', true)]
+  it('サーバが勧める組を選び、その id を送る。基準がスタブで差し替えた記録なら、そのことを注意する', async () => {
+    records = [{ ...rec(20, 500, 'A-001'), suggestedBase: 18 }, rec(19, 201, 'B-002'), { ...rec(18, 201, 'A-001', true), suggestedTarget: 20 }]
+    suggested = { base: 18, target: 20 }
     const user = await openList()
     expect(baseRadio(18)).toBeChecked()
     expect(targetRadio(20)).toBeChecked()
     expect(note()).toHaveTextContent('基準 #18 と比較先 #20 を比べます。基準に、スタブで差し替えた結果があります。')
-    expect(note()).not.toHaveTextContent('引数が違います')
     await user.click(compareButton())
     await inRec().findByRole('region', { name: '比較の結果' })
     const req = server.calls.find((c) => c.path === '/comparison')!
     expect([req.params.get('base'), req.params.get('target')]).toEqual(['18', '20'])
   })
 
-  it('引数が違う成功しかなければ、それを選び、引数が違うと知らせる。スタブで差し替えてもいれば両方を知らせる', async () => {
-    records = [rec(20, 500, 'A-001'), rec(19, 201, 'B-002')]
+  it('比べる前には、引数の値の違いを知らせない。基準の replaced が変われば、注意も変わる', async () => {
+    records = [{ ...rec(20, 500, 'A-001'), suggestedBase: 19 }, { ...rec(19, 201, 'B-002'), suggestedTarget: 20 }]
+    suggested = { base: 19, target: 20 }
     const user = await openList()
-    expect(baseRadio(19)).toBeChecked()
-    expect(note()).toHaveTextContent(/^基準 #19 と比較先 #20 を比べます。引数の値が違います。$/)
-    records = [rec(20, 500, 'A-001'), rec(19, 201, 'B-002', true)]
+    expect(note()).toHaveTextContent(/^基準 #19 と比較先 #20 を比べます。$/)
+    records = [{ ...rec(20, 500, 'A-001'), suggestedBase: 19 }, { ...rec(19, 201, 'B-002', true), suggestedTarget: 20 }]
     await user.click(inRec().getByRole('button', { name: '再読込み' }))
-    await waitFor(() => expect(note()).toHaveTextContent('引数の値が違います。基準に、スタブで差し替えた結果があります。'))
+    await waitFor(() => expect(note()).toHaveTextContent('基準 #19 と比較先 #20 を比べます。基準に、スタブで差し替えた結果があります。'))
+    expect(note()).not.toHaveTextContent('引数の値が違います')
   })
 
+  it('スタブは動いても結果を差し替えていない基準には、注意しない', async () => {
+    records = [{ ...rec(20, 500, 'A-001'), suggestedBase: 19 }, { ...rec(19, 201, 'A-001', true, true), suggestedTarget: 20 }]
+    suggested = { base: 19, target: 20 }
+    await openList()
+    expect(note()).toHaveTextContent(/^基準 #19 と比較先 #20 を比べます。$/)
+  })
 })
 
 describe('記録のタブ: 比較の結果', () => {
+  it('大きな id でも、画面には下5桁の番号を示し、要求には元の id を渡す', async () => {
+    const [B, T] = [176675234500011, 176675234500012]
+    records = [
+      { ...summary(T, 'POST /api/customers/bob', 500), suggestedBase: B },
+      { ...summary(B, 'POST /api/customers/bob', 201), suggestedTarget: T },
+    ]
+    suggested = { base: B, target: T }
+    details[T] = { ...detail13, id: T }
+    comparison = () => json(200, { ...COMPARISON, base: B, target: T })
+    const user = await openList()
+    expect(inRec().getByRole('radio', { name: '基準にする: #11 POST /api/customers/bob' })).toBeChecked()
+    expect(inRec().getByRole('radio', { name: '比較先にする: #12 POST /api/customers/bob' })).toBeChecked()
+    expect(inRec().getByText('基準 #11 と比較先 #12 を比べます。')).toBeInTheDocument()
+    expect(inRec().queryByText(String(T))).not.toBeInTheDocument()
+    await user.click(compareButton())
+    expect(await inRec().findByRole('region', { name: '比較の結果' })).toHaveTextContent('基準 #11 と比較先 #12 を比べました。')
+    const req = server.calls.find((c) => c.path === '/comparison')!
+    expect([req.params.get('base'), req.params.get('target')]).toEqual([String(B), String(T)])
+    await user.click(inRec().getByRole('button', { name: '内容: #12 POST /api/customers/bob' }))
+    await inRec().findByRole('region', { name: '記録の内容' })
+    expect(server.calls.find((c) => c.path === '/record')!.params.get('id')).toBe(String(T))
+  })
+
+  it('argumentsDiffer のときだけ、引数の値が違うリクエストどうしだと示す', async () => {
+    comparison = () => json(200, { ...COMPARISON, argumentsDiffer: true })
+    const user = await openComparison()
+    expect(inRec().getByRole('region', { name: '比較の結果' })).toHaveTextContent('基準 #12 と比較先 #13 を比べました。引数の値が違うリクエストどうしです。')
+    comparison = () => json(200, COMPARISON)
+    await user.click(compareButton())
+    await waitFor(() => expect(server.count('GET /comparison')).toBe(2))
+    await waitFor(() => expect(inRec().getByRole('region', { name: '比較の結果' })).not.toHaveTextContent('引数の値が違うリクエストどうしです。'))
+    expect(inRec().getByRole('region', { name: '比較の結果' })).toHaveTextContent('を比べました。')
+  })
+
   it('候補を最初に、どのメソッドの何が違うかを基準と比較先の値つきで示す', async () => {
     await openComparison()
     const cand = inRec().getByRole('region', { name: 'スタブの候補' })
@@ -1494,8 +1557,16 @@ describe('記録のタブ: 一覧の自動更新', () => {
 
 describe('記録のタブ: 対象アプリの記録が入れ替わったとき', () => {
   const CLOSED = '記録が消されたか、対象アプリが起動し直したので、前の記録の比較の結果と内容を閉じました。'
-  // 起動し直した後の、番号は同じでも別の記録。
-  const RESTARTED = RECORDS.map((r) => ({ ...r, startedAt: '2026-12-24T11:00:00.000+09:00', request: 'POST /api/other' }))
+  // 起動し直した後の記録。id は戻らず、前の最も新しい記録(#13)より大きい。
+  const restart = () => {
+    const at = '2026-12-24T11:00:00.000+09:00'
+    records = [
+      { ...summary(113, 'POST /api/other', 500), startedAt: at, suggestedBase: 112 },
+      { ...summary(112, 'POST /api/other', 201), startedAt: at, suggestedTarget: 113 },
+      { ...summary(111, 'GET /api/other', 200, 1), startedAt: at },
+    ]
+    suggested = { base: 112, target: 113 }
+  }
   const comparisonView = () => inRec().queryByRole('region', { name: '比較の結果' })
   const detailView = () => inRec().queryByRole('region', { name: '記録の内容' })
 
@@ -1518,10 +1589,10 @@ describe('記録のタブ: 対象アプリの記録が入れ替わったとき',
     }
   }
 
-  it('番号が振り直されて別の記録になったら、比較の結果・内容・手での選択を捨て、理由を示す', async () => {
+  it('起動し直して前の記録がなくなったら、比較の結果・内容・手での選択を捨て、理由を示す', async () => {
     await withTimers(async () => {
       vi.mocked(reveal).mockClear()
-      records = RESTARTED
+      restart()
       await tick(2000)
       expect(comparisonView()).not.toBeInTheDocument()
       expect(detailView()).not.toBeInTheDocument()
@@ -1541,7 +1612,7 @@ describe('記録のタブ: 対象アプリの記録が入れ替わったとき',
       server.ignoreAbort = true
       await fireUser.click(compareButton())
       await fireUser.click(inRec().getByRole('button', { name: /^内容: #12 / }))
-      records = RESTARTED
+      restart()
       await tick(2000)
       c.release()
       d.release()
@@ -1563,7 +1634,7 @@ describe('記録のタブ: 対象アプリの記録が入れ替わったとき',
 
   it('古い記録が上限で押し出されただけなら、開いたままにする', async () => {
     await withTimers(async () => {
-      records = [summary(114, 'GET /api/new', 200, 1), summary(113, 'GET /api/new', 200, 1)]
+      records = [summary(15, 'GET /api/new', 200, 1), summary(14, 'GET /api/new', 200, 1), RECORDS[0]!] // #12 と #11 が押し出された
       await tick(2000)
       expect(inRec().getAllByText('GET /api/new')).toHaveLength(2)
       expect(comparisonView()).toBeInTheDocument()
@@ -1574,29 +1645,21 @@ describe('記録のタブ: 対象アプリの記録が入れ替わったとき',
 
   it('何も開いていなければ、入れ替わっても何も知らせない', async () => {
     const user = await openList()
-    records = RESTARTED
+    restart()
     await user.click(inRec().getByRole('button', { name: '再読込み' }))
     await inRec().findAllByText('POST /api/other')
     expect(inRec().queryByText(CLOSED)).not.toBeInTheDocument()
   })
 
-  it('自動で取り直していない間は、スクリプトを作るときに確かめ、入れ替わっていれば入れない', async () => {
+  it('前の記録でスクリプトを作ろうとすると、サーバの RECORD_NOT_FOUND を押したボタンの近くに示す。一覧は取り直さず、比較の結果も残す', async () => {
+    recordScript = () => json(404, { code: 'RECORD_NOT_FOUND', message: '記録 #12 はありません' })
     const user = await openComparison()
-    records = RESTARTED
+    const listCalls = server.count('GET /records')
     await user.click(inRec().getAllByRole('button', { name: /^基準と同じ結果のスタブを用意/ })[0]!)
-    expect(await inRec().findByText(CLOSED)).toBeInTheDocument()
-    expect(comparisonView()).not.toBeInTheDocument()
+    expect(await within(inRec().getByRole('region', { name: 'スタブの候補' })).findByText(/記録 #12 はありません/)).toBeInTheDocument()
+    expect(server.count('GET /records')).toBe(listCalls)
+    expect(comparisonView()).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: '記録' })).toHaveAttribute('aria-selected', 'true')
-    expect(inRec().getAllByText('POST /api/other').length).toBeGreaterThan(0)
-  })
-
-  it('自動で取り直していない間に記録が増えただけなら、スクリプトを入れ、一覧は動かさない', async () => {
-    const user = await openComparison()
-    records = [summary(14, 'GET /api/new', 200, 1), ...RECORDS]
-    await user.click(inRec().getAllByRole('button', { name: /^基準と同じ結果のスタブを用意/ })[0]!)
-    await waitFor(() => expect(stubEditorText()).toBe(SCRIPT_OK.script))
-    await user.click(screen.getByRole('tab', { name: '記録' }))
-    expect(inRec().queryByText('GET /api/new')).not.toBeInTheDocument()
   })
 })
 
@@ -1759,20 +1822,11 @@ describe('記録のタブ: スクリプトの形の選択', () => {
     expect(stubEditorText()).toBe(COND.script)
   })
 
-  describe('引数の違うリクエストと比べたとき', () => {
+  describe('見分けに要る引数が条件から外れたとき(応答の widened)', () => {
     const WIDE_TEXT = '引数の違うリクエストと比べたので、値の違う引数を条件から外しています。残りの引数が同じなら、ほかの処理にもこの結果を返します。'
-    const first = (name: string) => ({
-      firstCall: { className: SVC, method: REGISTER, arguments: [`"${name}"`] },
-      inputs: { values: [`0:"${name}"`], changing: [] as string[] },
-    })
-    const different = (baseName: string, targetArg: string) => {
-      records = [{ ...RECORDS[0]!, ...first('bob') }, { ...RECORDS[1]!, ...first(baseName) }]
-      comparison = () => json(200, { ...COMPARISON, differences: [{ ...diffPresence, base: { ...diffPresence.base, arguments: ['"alice"'] }, target: { ...diffPresence.target, arguments: [targetArg] } }] })
-    }
 
     it('条件つきの形では、ほかの処理にも効くことを注意の色で示す。いつも返す形の文言は変えない', async () => {
-      recordScript = () => json(200, COND)
-      different('alice', '"bob"')
+      recordScript = () => json(200, { ...COND, widened: true })
       const user = await prepare()
       expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${WIDE_TEXT}「登録」を押すと効きます。`)
       expect(msgOf()).not.toHaveTextContent(COND_TEXT)
@@ -1783,25 +1837,18 @@ describe('記録のタブ: スクリプトの形の選択', () => {
     })
 
     it('書き足した形でも示す', async () => {
-      recordScript = () => json(200, COMBINED)
-      different('alice', '"bob"')
+      recordScript = () => json(200, { ...COMBINED, widened: true })
       await prepare(L_COMBINED)
       expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${COMBINED_TEXT}${WIDE_TEXT}「登録」を押すと効きます。`)
       expect(msgOf().querySelector('.notice')).toHaveClass('warn')
     })
 
-    it('スタブを当てる呼出しの引数が同じか、最初の呼出しの引数が同じなら、いつもの文言のまま', async () => {
+    it('widened がなければ、比べた2件の引数が違っても、いつもの文言のまま', async () => {
       recordScript = () => json(200, COND)
-      different('alice', '"alice"')
-      const user = await prepare()
+      comparison = () => json(200, { ...COMPARISON, argumentsDiffer: true })
+      await prepare()
       expect(msgOf()).toHaveTextContent(`確かめたスクリプトを入れました。${COND_TEXT}「登録」を押すと効きます。`)
       expect(msgOf().querySelector('.notice')).toHaveClass('ok')
-      different('bob', '"bob"')
-      await user.click(screen.getByRole('tab', { name: '記録' }))
-      await user.click(inRec().getAllByRole('button', { name: '再読込み' })[0]!)
-      await compare(user)
-      await user.click(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) }))
-      await waitFor(() => expect(msgOf()).toHaveTextContent(COND_TEXT))
       expect(msgOf()).not.toHaveTextContent(WIDE_TEXT)
     })
   })
@@ -2135,7 +2182,7 @@ describe('記録のタブ: 更新を取り消した印', () => {
   const ORDER = 'a.b.OrderService'
   const PLACE = 'place(java.lang.String, java.lang.String, int)'
   const first = (a: string) => ({ className: ORDER, method: PLACE, arguments: [`"${a}"`, '"C001"', '1'] })
-  const rec = (id: number, status: number, extra: Partial<RecordSummary> = {}): RecordSummary => ({
+  const rec = (id: number, status: number, extra: Partial<ListedRecord> = {}): ListedRecord => ({
     ...summary(id, 'POST /api/orders', status),
     firstCall: first('A-001'),
     ...extra,

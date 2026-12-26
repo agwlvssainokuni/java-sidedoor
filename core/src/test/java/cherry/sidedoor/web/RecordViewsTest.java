@@ -41,8 +41,7 @@ class RecordViewsTest {
     private static final String SUMMARY = "\"id\":1,\"startedAt\":\"2026-01-02T03:04:05.678+09:00\","
             + "\"request\":\"POST /\",\"status\":200,\"callCount\":2,\"stubbed\":true,\"replaced\":false,";
 
-    private static final String FIRST_CALL = "\"firstCall\":{\"className\":\"a.B\",\"method\":\"c0()\",\"arguments\":[]},"
-            + "\"inputs\":{\"values\":[],\"changing\":[]}";
+    private static final String FIRST_CALL = "\"firstCall\":{\"className\":\"a.B\",\"method\":\"c0()\",\"arguments\":[]}";
 
     private final ApiJson json = new ApiJson(getClass().getClassLoader());
 

@@ -18,6 +18,7 @@ package cherry.sidedoor.record;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -36,7 +37,8 @@ class CallRecorderTest {
 
     private static final CallTarget INNER = new CallTarget("a.Inner", "inner(int)");
 
-    private final CallRecorder recorder = new CallRecorder();
+    /** id が1から始まるもの。 */
+    private final CallRecorder recorder = new CallRecorder(SecretMask.NONE, Instant.EPOCH);
 
     private static void call(RequestRecording recording, CallTarget target, Object... arguments) {
         CallRecording call = recording.start(target, "a.Own.tx", false, false, null, arguments);
@@ -71,6 +73,27 @@ class CallRecorderTest {
         assertThat(records).extracting(RequestRecord::id).isSortedAccordingTo((a, b) -> Long.compare(b, a));
         assertThat(recorder.find(1)).isNull();
         assertThat(recorder.find(101)).isSameAs(records.getFirst());
+    }
+
+    /** 前の記録の id で操作しても、起動し直した後の別の記録を指さない。 */
+    @Test
+    void 起動し直しても番号は1に戻るがidは重ならず後の記録ほど大きい() {
+        Instant started = Instant.parse("2026-12-26T00:00:00Z");
+        long previous = 0;
+        for (CallRecorder each : List.of(new CallRecorder(SecretMask.NONE, started),
+                new CallRecorder(SecretMask.NONE, started.plusSeconds(1)), new CallRecorder())) {
+            RequestRecording recording = each.start("GET /");
+            call(recording, OUTER);
+            each.finish(recording, 200);
+            RequestRecord record = each.records().getFirst();
+            assertThat(record.number()).isEqualTo(1);
+            assertThat(record.id()).isGreaterThan(previous);
+            assertThat(each.find(previous)).isNull();
+            assertThat(each.isPushedOut(previous)).isFalse();
+            // JavaScript で正確に扱える範囲。
+            assertThat(record.id()).isLessThan(1L << 53);
+            previous = record.id();
+        }
     }
 
     @Test
