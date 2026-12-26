@@ -103,7 +103,7 @@ function RecordItem({
           <span className="mono wrap rec-request">{r.request}</span>
           {r.firstCall && (
             <span className="mono muted rec-first-call" title={firstCallLabel(r.firstCall)}>
-              {firstCallLabel(r.firstCall)}
+              {firstCallLabel(r.firstCall, true)}
             </span>
           )}
         </div>
@@ -313,7 +313,7 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
             {rec.canCompare && rec.comparison.kind !== 'running' && (
               <span className="muted">
                 基準 #{rec.baseId} と比較先 #{rec.targetId} を比べます。
-                {warnings?.argumentsDiffer && '最初の呼出しの引数が違います。'}
+                {warnings?.argumentsDiffer && '引数の値が違います。'}
                 {warnings?.baseReplaced && '基準に、スタブで差し替えた結果があります。'}
               </span>
             )}

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { firstCallLabel, foldMessage, isUnsupported, kindLabel, losesIdentifyingArguments, pairWarnings, recordsReset, ROLLBACK_INSIDE_SCRIPT, ROLLBACK_SCRIPT, selectPair, startedTransaction, stubTarget, suggestPair } from './recording'
+import { firstCallLabel, foldMessage, inputDistance, isUnsupported, kindLabel, losesIdentifyingArguments, pairWarnings, recordsReset, ROLLBACK_INSIDE_SCRIPT, ROLLBACK_SCRIPT, selectPair, startedTransaction, stubTarget, suggestPair } from './recording'
 import type { Difference } from './types'
 
 describe('recording', () => {
@@ -226,6 +226,57 @@ describe('基準になる成功の優先順', () => {
   })
 })
 
+describe('引数の値の目印', () => {
+  // values は「場所:値」。場所を略したものは、並びの位置を場所とする。
+  const marks = (values: string[]) => values.map((v, i) => (v.includes(':') ? v : `${i}:${v}`))
+  const rec = (id: number, status: number, values: string[], changing: string[] = [], replaced = false) => ({
+    id, startedAt: '2026-12-24T10:00:00+09:00', request: 'POST /api/invitations', status, callCount: 1,
+    // 追跡用の ID が混ざるので、最初の呼出しの引数は、いつも違う。
+    firstCall: { className: 'a.b.InvitationService', method: 'invite(long)', arguments: [`${id}`] },
+    inputs: { values: marks(values), changing: marks(changing) },
+    ...(replaced ? { stubbed: true, replaced: true } : {}),
+  })
+
+  it('毎回変わる値が混ざっていても、値の違いが最も少ない成功を選ぶ。スタブの有無や新しさより優先する', () => {
+    const list = [rec(4, 409, ['admin', 'frank'], ['t4']), rec(3, 201, ['admin', 'grace'], ['t3']), rec(2, 201, ['admin', 'frank', 'x'], ['t2'], true)]
+    expect(suggestPair(list)).toEqual({ baseId: 2, targetId: 4 })
+    expect(pairWarnings(list[2]!, list[0]!).argumentsDiffer).toBe(false)
+    expect(pairWarnings(list[1]!, list[0]!).argumentsDiffer).toBe(true)
+  })
+
+  it('値の違いが同じなら、毎回変わりそうな値の近いもの、差し替えていないもの、新しいものの順に選ぶ', () => {
+    const target = rec(9, 409, ['a'], ['token1', 'time9'])
+    expect(suggestPair([target, rec(3, 201, ['a'], ['token2', 'time3']), rec(2, 201, ['a'], ['token1', 'time2'], true)])).toEqual({ baseId: 2, targetId: 9 })
+    expect(suggestPair([target, rec(3, 201, ['a'], ['x'], true), rec(2, 201, ['a'], ['y'])])).toEqual({ baseId: 2, targetId: 9 })
+    expect(suggestPair([target, rec(3, 201, ['a'], ['x']), rec(2, 201, ['a'], ['y'])])).toEqual({ baseId: 3, targetId: 9 })
+  })
+
+  it('途中で終わったために片方にない値と、失敗したときだけ動く処理の値は、違いに数えない', () => {
+    expect(inputDistance(rec(2, 409, ['a'], ['t']), rec(1, 201, ['a', 'b', 'c'], ['t', 'u']))).toEqual([0, 0])
+    expect(inputDistance(rec(2, 409, ['a', 'error:PENDING'], ['t']), rec(1, 201, ['a'], ['u']))).toEqual([0, 1])
+    expect(inputDistance(rec(2, 409, ['a', 'b']), rec(1, 201, ['a', 'c']))).toEqual([1, 0])
+  })
+
+  it('同じ場所の値が1つもなければ、別の処理とみなす', () => {
+    expect(inputDistance(rec(2, 409, ['ship:a', 'ship2:b']), rec(1, 201, ['place:a']))).toEqual([2, 0])
+    const list = [rec(3, 409, ['ship:a']), rec(2, 201, ['place:a']), rec(1, 201, ['ship:a'])]
+    expect(suggestPair(list)).toEqual({ baseId: 1, targetId: 3 })
+    // 引数のない処理どうしは、違いがない。
+    expect(inputDistance(rec(2, 409, []), rec(1, 201, []))).toEqual([0, 0])
+  })
+
+  it('基準だけを選んだときも、値の近い失敗を選ぶ', () => {
+    const list = [rec(4, 409, ['grace']), rec(3, 409, ['frank']), rec(2, 409, ['frank']), rec(1, 201, ['frank'])]
+    expect(selectPair(list, { baseId: 1, targetId: null })).toEqual({ baseId: 1, targetId: 3 })
+  })
+
+  it('片方に目印がなければ、最初の呼出しで見分ける', () => {
+    const { inputs: _, ...old } = rec(1, 201, ['a'])
+    expect(inputDistance(rec(2, 409, ['a']), old)).toEqual([1, 0])
+    expect(inputDistance({ ...old, id: 2 }, old)).toEqual([0, 0])
+  })
+})
+
 describe('recordsReset', () => {
   const rec = (id: number, startedAt = `t${id}`) => ({ id, startedAt, request: 'GET /x', status: 200, callCount: 0 })
 
@@ -279,6 +330,13 @@ describe('firstCallLabel と pairWarnings', () => {
   it('クラスは単純名、メソッドは引数の型を除き、引数は要約を , でつなぐ', () => {
     expect(firstCallLabel(fc('"A-001"'))).toBe('OrderService#place("A-001", 1)')
     expect(firstCallLabel({ className: 'Top', method: 'run()', arguments: [] })).toBe('Top#run()')
+  })
+
+  it('short なら、長い引数を1つずつ切り、後ろの引数も見えるようにする', () => {
+    const c = { className: 'a.S', method: 'invite(long)', arguments: ['1', 'Origin{ip="127.0.0.1", traceId="0123456789abcdef"}', '"😀"'] }
+    expect(firstCallLabel(c, true)).toBe('S#invite(1, Origin{ip="127.0.0.1", traceId="0123456…, "😀")')
+    expect(firstCallLabel(c)).toBe(`S#invite(1, ${c.arguments[1]}, "😀")`)
+    expect(firstCallLabel({ ...c, arguments: ['a'.repeat(40)] }, true)).toBe(`S#invite(${'a'.repeat(40)})`)
   })
 
   it('引数が違うとき、基準のスタブが動いたときだけ注意する。片方に firstCall がなければ引数は見ない', () => {

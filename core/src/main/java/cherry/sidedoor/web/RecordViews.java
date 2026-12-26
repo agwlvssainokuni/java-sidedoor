@@ -27,6 +27,7 @@ import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import cherry.sidedoor.record.CallRecord;
 import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.record.RecordComparison;
+import cherry.sidedoor.record.RequestInputs;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.record.ThrownException;
 import cherry.sidedoor.stub.StubScript;
@@ -54,7 +55,8 @@ final class RecordViews {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record RecordView(long id, String startedAt, String request, int status, @Nullable ThrownView exception,
             @Nullable Boolean truncated, int callCount, @Nullable Boolean stubbed, @Nullable Boolean replaced,
-            @Nullable Boolean rolledBack, @Nullable FirstCallView firstCall, @Nullable List<CallView> calls) {
+            @Nullable Boolean rolledBack, @Nullable FirstCallView firstCall, RequestInputs inputs,
+            @Nullable List<CallView> calls) {
 
         static RecordView summary(RequestRecord record) {
             return of(record, null);
@@ -71,11 +73,11 @@ final class RecordViews {
                     record.calls().size(), trueOrNull(stubbed),
                     stubbed ? record.calls().stream().anyMatch(CallRecord::replaced) : null,
                     trueOrNull(record.calls().stream().anyMatch(CallRecord::rolledBack)),
-                    record.calls().isEmpty() ? null : FirstCallView.of(record.firstCall()), calls);
+                    record.calls().isEmpty() ? null : FirstCallView.of(record.mainCall()), record.inputs(), calls);
         }
     }
 
-    /** 本文の違うリクエストを見分ける手がかりとして添える、コントローラに入ってから最初の呼出し。 */
+    /** 本文の違うリクエストを見分ける手がかりとして添える、リクエストを代表する呼出し。 */
     record FirstCallView(String className, String method, List<String> arguments) {
 
         static FirstCallView of(CallRecord call) {

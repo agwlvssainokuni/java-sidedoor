@@ -699,10 +699,10 @@ describe('記録のタブ: 最初の呼出しとスタブの印', () => {
     const user = userEvent.setup()
     await open(user)
     expect(baseRadio(19)).toBeChecked()
-    expect(note()).toHaveTextContent(/^基準 #19 と比較先 #20 を比べます。最初の呼出しの引数が違います。$/)
+    expect(note()).toHaveTextContent(/^基準 #19 と比較先 #20 を比べます。引数の値が違います。$/)
     records = [rec(20, 500, 'A-001'), rec(19, 201, 'B-002', true)]
     await user.click(inRec().getByRole('button', { name: '再読込み' }))
-    await waitFor(() => expect(note()).toHaveTextContent('最初の呼出しの引数が違います。基準に、スタブで差し替えた結果があります。'))
+    await waitFor(() => expect(note()).toHaveTextContent('引数の値が違います。基準に、スタブで差し替えた結果があります。'))
   })
 
   it('手で選んだ組でも注意を出す。片方に firstCall がなければ、引数については何も言わない', async () => {
@@ -711,7 +711,7 @@ describe('記録のタブ: 最初の呼出しとスタブの印', () => {
     await open(user)
     expect(baseRadio(17)).toBeChecked()
     await user.click(baseRadio(19))
-    await waitFor(() => expect(note()).toHaveTextContent('基準 #19 と比較先 #20 を比べます。最初の呼出しの引数が違います。基準に、スタブで差し替えた結果があります。'))
+    await waitFor(() => expect(note()).toHaveTextContent('基準 #19 と比較先 #20 を比べます。引数の値が違います。基準に、スタブで差し替えた結果があります。'))
     await user.click(baseRadio(18))
     await waitFor(() => expect(note()).toHaveTextContent(/^基準 #18 と比較先 #20 を比べます。$/))
     await user.click(baseRadio(17))

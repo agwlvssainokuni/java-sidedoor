@@ -42,6 +42,11 @@ public sealed interface ValueSnapshot {
     /** 人が読むための、種類の名前。 */
     String kind();
 
+    /** メールアドレスの型のように、値を1つだけ包んだオブジェクトなら、中の値。ほかは自身。 */
+    default ValueSnapshot unwrapped() {
+        return this instanceof Fields(var _, var values) && values.size() == 1 ? values.values().iterator().next() : this;
+    }
+
     /** null。 */
     record Null() implements ValueSnapshot {
 

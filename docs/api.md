@@ -185,7 +185,8 @@
 { "records": [ { "id": 13, "startedAt": "2026-12-24T10:00:05.123+09:00",
                  "request": "POST /api/customers/bob", "status": 500, "callCount": 2,
                  "firstCall": { "className": "a.b.CustomerService", "method": "register(java.lang.String)",
-                                "arguments": ["\"bob\""] } } ] }
+                                "arguments": ["\"bob\""] },
+  "inputs": { "values": ["5a1f03c2:9bd61e7f"], "changing": [] } } ] }
 ```
 
 `DELETE /records`: `{"removed": <件数>}` を返す。
@@ -196,6 +197,7 @@
 { "id": 13, "startedAt": "2026-12-24T10:00:05.123+09:00", "request": "POST /api/customers/bob",
   "status": 500, "callCount": 2,
   "firstCall": { "className": "a.b.CustomerService", "method": "register(java.lang.String)", "arguments": ["\"bob\""] },
+  "inputs": { "values": ["5a1f03c2:9bd61e7f"], "changing": [] },
   "calls": [
     { "index": 0, "depth": 0, "className": "a.b.CustomerService", "method": "register(java.lang.String)",
       "arguments": ["\"bob\""], "outcome": "THREW",
@@ -211,7 +213,8 @@
 | `request` | HTTP メソッドと、クエリを含むパス。コンテキストパスも含み、エンコードされたままとする |
 | `status` | 応答の HTTP ステータス。例外がコンテナまで届いたときは、エラー画面が別のステータスを返しても 500 とし、記録の `exception` に型とメッセージを入れる(`ServletException` に包まれていれば、中の例外のもの) |
 | `truncated` | 呼出しが多すぎて途中から記録しなかったとき `true`(それ以外は省略)。1つのリクエストで1000件まで残す |
-| `firstCall` | コントローラに入ってから最初の呼出しの、クラス名、メソッド、引数の要約。`request` が同じでも本文の違うリクエストを見分ける手がかりになる。フィルタなどが行う認証の呼出しは、どのリクエストでも同じなので除く。コントローラの中の呼出しがなければ、全体の最初の呼出しとする |
+| `firstCall` | リクエストを代表する呼出しの、クラス名、メソッド、引数の要約。`request` が同じでも本文の違うリクエストを、人が見分ける手がかりになる。コントローラから直に呼んだ処理のうち、内側の呼出しが最も多いもの(同じなら、引数のあるもの、先のもの)とする。フィルタなどが行う認証の呼出しは除く。コントローラの中の呼出しがなければ、全体の中から同じように選ぶ |
+| `inputs` | コントローラから直に呼んだ処理の、引数の値ごとの目印。内容の近いリクエストを探すためのもので、`場所:値` の形(どちらも短いハッシュ値)をしている。値そのものは含まない。`changing` は、同じ内容でも毎回変わりそうな値(日時、オブジェクトの中の UUID や乱数のような文字列)と、中身の一部しか分からない値(コレクションなど)のもの、`values` はそのほかのもの。それぞれ200個まで |
 | `calls` | 呼び出した順。`depth` は入れ子の深さ |
 | `className`、`method` | そのままスタブの対象に指定できるクラス名と、正規の表記 |
 | `arguments`、`result` | 値の要約。戻り値のない(`void`)メソッドと、例外を投げた呼出しでは、`result` を省略する |

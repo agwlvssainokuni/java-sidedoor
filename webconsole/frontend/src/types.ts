@@ -105,8 +105,10 @@ export interface RecordSummary {
   replaced?: boolean
   /** トランザクションを始めたメソッドが正常に戻ったが、そのトランザクションが取消しで、更新が残らない。true のときだけ付く。古い対象アプリでは付かない。 */
   rolledBack?: boolean
-  /** コントローラに入ってから最初の呼出し。本文の違うリクエストを見分ける手がかり。古い対象アプリでは付かない。 */
+  /** リクエストを代表する呼出し。本文の違うリクエストを見分ける手がかり。古い対象アプリでは付かない。 */
   firstCall?: RecordFirstCall
+  /** コントローラから直に呼んだ処理の、引数の値ごとの目印(場所:値)。changing は、毎回変わりそうな値のもの。古い対象アプリでは付かない。 */
+  inputs?: { values: string[]; changing: string[] }
 }
 
 export interface RecordFirstCall {
