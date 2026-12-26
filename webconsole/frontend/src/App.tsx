@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import * as api from './api'
+import { ContinuationNotice } from './components/ContinuationNotice'
 import { Editor, EMPTY_DOC, replaced, typed } from './components/Editor'
 import { Button } from './components/Button'
 import { FailureView } from './components/FailureView'
@@ -429,6 +430,7 @@ export function App() {
                 placeholder="例: [1, 2]  (空なら引数なし。Ctrl/Cmd+Enter で実行)"
               />
               <div className="hint">最後の式の値が引数になります。配列は各要素、それ以外は1個、値なしは引数なしです。</div>
+              <ContinuationNotice script={argDoc.text} />
               <div className="actions bar">
                 <Button className="primary" onClick={() => void doInvoke()} disabled={!ready || running}>
                   実行
@@ -465,6 +467,7 @@ export function App() {
                 最後の式の値が戻り値になります。元の引数は <span className="mono">arg0</span>、
                 <span className="mono">arg1</span>…、元の処理は <span className="mono">proceed()</span> で使えます。
               </div>
+              <ContinuationNotice script={stubScript} />
               <div ref={stubOpEl}>
                 <div className="actions bar">
                   <Button
