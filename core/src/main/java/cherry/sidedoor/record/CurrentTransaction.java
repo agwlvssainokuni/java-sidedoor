@@ -16,13 +16,15 @@
 
 package cherry.sidedoor.record;
 
+import java.util.function.Consumer;
+
 import org.jspecify.annotations.Nullable;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.interceptor.TransactionAspectSupport;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.ClassUtils;
 
-/** 動いているトランザクション。{@code spring-tx} は対象アプリにないことがあるので、このクラスだけから使う。 */
+/** 動いているトランザクション。{@code spring-tx} は対象アプリにないことがあるので、このクラスと {@link TransactionCompletion} だけから使う。 */
 final class CurrentTransaction {
 
     private static final boolean AVAILABLE = ClassUtils.isPresent(
@@ -35,6 +37,20 @@ final class CurrentTransaction {
     /** 名前。トランザクションがないか、名前がなければ null。 */
     static @Nullable String name() {
         return AVAILABLE ? TransactionSynchronizationManager.getCurrentTransactionName() : null;
+    }
+
+    /** トランザクションが動いているか。{@code SUPPORTS} のように、名前だけが付くときは false とする。 */
+    static boolean isActive() {
+        return AVAILABLE && TransactionSynchronizationManager.isActualTransactionActive();
+    }
+
+    /**
+     * 動いているトランザクションが終わったときに知らせる。{@link #isActive} が true のときだけ使う。
+     *
+     * @param listener 取り消されたかを受け取る。例外を投げないこと
+     */
+    static void onCompletion(Consumer<Boolean> listener) {
+        TransactionCompletion.register(listener);
     }
 
     /**

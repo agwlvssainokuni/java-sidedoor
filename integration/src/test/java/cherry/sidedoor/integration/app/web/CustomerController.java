@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import cherry.sidedoor.integration.app.service.CustomerImportService;
 import cherry.sidedoor.integration.app.service.CustomerService;
 import cherry.sidedoor.integration.app.service.CustomerService.Registration;
 import cherry.sidedoor.integration.app.service.EnrollmentService;
@@ -33,9 +34,13 @@ public class CustomerController {
 
     private final EnrollmentService enrollmentService;
 
-    public CustomerController(CustomerService customerService, EnrollmentService enrollmentService) {
+    private final CustomerImportService importService;
+
+    public CustomerController(CustomerService customerService, EnrollmentService enrollmentService,
+            CustomerImportService importService) {
         this.customerService = customerService;
         this.enrollmentService = enrollmentService;
+        this.importService = importService;
     }
 
     @PostMapping
@@ -56,6 +61,16 @@ public class CustomerController {
     @PostMapping("/trial/without-transaction")
     public Registration tryRegisterWithoutTransaction(@PathVariable String name) {
         return customerService.tryRegisterWithoutTransaction(name);
+    }
+
+    @PostMapping("/import")
+    public Registration importCustomer(@PathVariable String name) {
+        return importService.importCustomer(name);
+    }
+
+    @PostMapping("/import/trial")
+    public Registration tryImportCustomer(@PathVariable String name) {
+        return importService.tryImportCustomer(name);
     }
 
     @PostMapping("/enrollment/together")

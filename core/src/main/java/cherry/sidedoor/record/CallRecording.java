@@ -42,12 +42,21 @@ public final class CallRecording {
 
     private final boolean startsTransaction;
 
+    /** 始まった時点で、トランザクションが動いていたか。 */
+    private final boolean transactionActive;
+
+    /** この呼出しの中で、トランザクションが始まったか。 */
+    private boolean transactionInside;
+
+    /** 中で始まったトランザクションが終わるのを待っているか。 */
+    private boolean awaitsCompletion;
+
     private final boolean stubbed;
 
     /** スタブが結果を差し替えたか。 */
     private boolean replaced;
 
-    /** 正常に戻ったが、始めたトランザクションが取消しになっていたか。 */
+    /** 始めたか、中で始まったトランザクションが取消しになっていたか。例外を投げたときは false。 */
     private boolean rolledBack;
 
     /** 終わった順。終わっていなければ -1。 */
@@ -61,7 +70,7 @@ public final class CallRecording {
 
     CallRecording(RequestRecording recording, @Nullable CallRecording parent, CallTarget target,
             List<String> arguments, List<ValueSnapshot> argumentValues, boolean returnsVoid,
-            @Nullable String transaction, boolean startsTransaction, boolean stubbed) {
+            @Nullable String transaction, boolean startsTransaction, boolean transactionActive, boolean stubbed) {
         this.recording = recording;
         this.parent = parent;
         this.depth = parent == null ? 0 : parent.depth + 1;
@@ -71,8 +80,29 @@ public final class CallRecording {
         this.returnsVoid = returnsVoid;
         this.transaction = transaction;
         this.startsTransaction = startsTransaction;
+        this.transactionActive = transactionActive;
         this.stubbed = stubbed;
         this.replaced = stubbed;
+    }
+
+    /** 直に内側の呼出しが、トランザクションの中で始まった。その呼出しが始めたものを除く。 */
+    void enteredInTransaction() {
+        if (transactionActive) {
+            return;
+        }
+        transactionInside = true;
+        if (awaitsCompletion) {
+            return;
+        }
+        try {
+            CurrentTransaction.onCompletion(cancelled -> {
+                awaitsCompletion = false;
+                rolledBack |= cancelled;
+            });
+            awaitsCompletion = true;
+        } catch (Throwable e) {
+            // 取消しになったかが分からないだけで、ほかの項目は残す。
+        }
     }
 
     /** スタブが、元の処理の結果をそのまま渡した。{@link #returned} か {@link #threw} より先に呼ぶ。 */
@@ -83,7 +113,7 @@ public final class CallRecording {
     /** 正常に戻った。 */
     public void returned(@Nullable Object value) {
         try {
-            rolledBack = startsTransaction && isRollbackOnly();
+            rolledBack |= startsTransaction && isRollbackOnly();
             if (returnsVoid) {
                 recording.finish(this, null, null, null);
             } else {
@@ -106,6 +136,7 @@ public final class CallRecording {
     /** 例外を投げた。 */
     public void threw(Throwable thrown) {
         try {
+            rolledBack = false;
             recording.finish(this, null, recording.snapshotThrown(thrown), ThrownException.of(thrown));
         } catch (Throwable e) {
             // 記録に残らないだけで、元の処理は続ける。
@@ -134,6 +165,6 @@ public final class CallRecording {
 
     CallRecord toRecord(int index) {
         return new CallRecord(index, depth, finishOrder, target, arguments, argumentValues, result, snapshot,
-                exception, transaction, startsTransaction, stubbed, replaced, rolledBack);
+                exception, transaction, startsTransaction, transactionInside, stubbed, replaced, rolledBack);
     }
 }

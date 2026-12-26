@@ -86,13 +86,13 @@ final class RecordViews {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record CallView(int index, int depth, String className, String method, List<String> arguments, Outcome outcome,
             @Nullable String result, @Nullable ThrownView exception, @Nullable String transaction,
-            @Nullable Boolean stubbed, @Nullable Boolean replaced, @Nullable Boolean rolledBack) {
+            @Nullable Boolean transactionInside, @Nullable Boolean stubbed, @Nullable Boolean replaced, @Nullable Boolean rolledBack) {
 
         static CallView of(CallRecord call) {
             return new CallView(call.index(), call.depth(), call.target().className(), call.target().method(),
                     call.arguments(), call.exception() == null ? Outcome.RETURNED : Outcome.THREW,
                     call.result() == null ? null : call.result().text(), ThrownView.of(call.exception()),
-                    call.transaction(), trueOrNull(call.stubbed()), call.stubbed() ? call.replaced() : null,
+                    call.transaction(), trueOrNull(call.transactionInside()), trueOrNull(call.stubbed()), call.stubbed() ? call.replaced() : null,
                     trueOrNull(call.rolledBack()));
         }
     }
@@ -117,13 +117,23 @@ final class RecordViews {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record ComparisonView(long base, long target, List<DifferenceView> differences, @Nullable Integer suggested,
-            @Nullable Boolean outsideCalls, List<CallTarget> rollbackPoints) {
+            @Nullable Boolean outsideCalls, List<RollbackPointView> rollbackPoints) {
 
         static ComparisonView of(RequestRecord base, RequestRecord target) {
             RecordComparison comparison = RecordComparison.of(base, target);
             return new ComparisonView(base.id(), target.id(),
                     comparison.differences().stream().map(DifferenceView::of).toList(), comparison.suggested(),
-                    trueOrNull(comparison.outsideCalls()), comparison.rollbackPoints());
+                    trueOrNull(comparison.outsideCalls()),
+                    comparison.rollbackPoints().stream().map(RollbackPointView::of).toList());
+        }
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record RollbackPointView(String className, String method, @Nullable Boolean transactionInside) {
+
+        static RollbackPointView of(RecordComparison.RollbackPoint point) {
+            return new RollbackPointView(point.target().className(), point.target().method(),
+                    trueOrNull(point.transactionInside()));
         }
     }
 

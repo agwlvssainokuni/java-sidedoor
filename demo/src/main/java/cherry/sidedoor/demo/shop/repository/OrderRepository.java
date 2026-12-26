@@ -64,4 +64,14 @@ public class OrderRepository {
         return jdbc.sql("update orders set status = 'SHIPPED', tracking_no = :trackingNo where order_no = :orderNo")
                 .param("trackingNo", trackingNo).param("orderNo", orderNo).update();
     }
+
+    /**
+     * 取消し済みにする。
+     *
+     * @return 更新した件数
+     */
+    public int markCancelled(String orderNo) {
+        return jdbc.sql("update orders set status = 'CANCELLED' where order_no = :orderNo")
+                .param("orderNo", orderNo).update();
+    }
 }

@@ -125,6 +125,8 @@ export interface RecordCall {
   result?: string
   exception?: { type: string; message?: string }
   transaction?: string
+  /** 始まった時点では動いていなかったトランザクションが、中で始まった。true のときだけ付く。古い対象アプリでは付かない。 */
+  transactionInside?: boolean
   stubbed?: boolean
   /** スタブが結果を差し替えたか。stubbed のときだけ付く。古い対象アプリでは付かない。 */
   replaced?: boolean
@@ -153,6 +155,8 @@ export interface Difference {
 export interface RollbackPoint {
   className: string
   method: string
+  /** スタブが動く時点では、まだトランザクションが始まっていない。true のときだけ付く。 */
+  transactionInside?: boolean
 }
 
 export interface Comparison {

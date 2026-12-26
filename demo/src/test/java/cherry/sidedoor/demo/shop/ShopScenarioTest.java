@@ -17,6 +17,7 @@
 package cherry.sidedoor.demo.shop;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.awaitility.Awaitility.await;
 
@@ -39,6 +40,8 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.client.RestClient;
 
+import cherry.sidedoor.demo.shop.external.AlreadyRefundedException;
+import cherry.sidedoor.demo.shop.external.PaymentGateway;
 import cherry.sidedoor.stub.StubFileLoader;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -74,6 +77,9 @@ class ShopScenarioTest {
 
     @Autowired
     private StubFileLoader stubFileLoader;
+
+    @Autowired
+    private PaymentGateway paymentGateway;
 
     private RestClient client;
 
@@ -136,6 +142,14 @@ class ShopScenarioTest {
     private Result shipAs(String staffId) {
         return exchange(client.post().uri("/api/shipments").header("X-Staff-Id", staffId)
                 .contentType(MediaType.APPLICATION_JSON).body(Map.of("orderNo", orderNo)));
+    }
+
+    private Result cancel(String no) {
+        return exchange(client.post().uri("/api/orders/{no}/cancellation", no));
+    }
+
+    private Result cancel() {
+        return cancel(orderNo);
     }
 
     private Result ship(String no) {
@@ -522,7 +536,7 @@ class ShopScenarioTest {
 
     @Test
     void rollbackのスタブでは初めての注文も送り直しも成功し在庫も注文も変わらない() throws IOException {
-        assertThat(load("rollback")).isEqualTo(3);
+        assertThat(load("rollback")).isEqualTo(5);
         for (int i = 0; i < 3; i++) {
             Result placed = place();
             assertThat(placed.status()).isEqualTo(201);
@@ -535,7 +549,7 @@ class ShopScenarioTest {
 
     @Test
     void rollbackのスタブを外すと同じ注文番号の注文が本当に登録される() throws IOException {
-        assertThat(load("rollback")).isEqualTo(3);
+        assertThat(load("rollback")).isEqualTo(5);
         assertThat(place().status()).isEqualTo(201);
         assertThat(place().status()).isEqualTo(201);
         client.delete().uri("/sidedoor/v1/stubs").retrieve().toBodilessEntity();
@@ -548,7 +562,7 @@ class ShopScenarioTest {
 
     @Test
     void rollbackのスタブの間は決済とメールの元の処理が動かない() throws IOException {
-        assertThat(load("rollback")).isEqualTo(3);
+        assertThat(load("rollback")).isEqualTo(5);
         record(true);
         assertThat(place().status()).isEqualTo(201);
         JsonNode record = records(1).get(0);
@@ -563,7 +577,7 @@ class ShopScenarioTest {
 
     @Test
     void rollbackのスタブを当てた注文の記録には更新が残らない印が付き外した注文には付かない() throws IOException {
-        assertThat(load("rollback")).isEqualTo(3);
+        assertThat(load("rollback")).isEqualTo(5);
         record(true);
         assertThat(place().status()).isEqualTo(201);
         JsonNode cancelled = records(1).get(0);
@@ -726,5 +740,91 @@ class ShopScenarioTest {
         Result shipped = shipAs("S002");
         assertThat(shipped.status()).isEqualTo(201);
         assertThat(shipped.body().get("status").stringValue()).isEqualTo("SHIPPED");
+    }
+
+    @Test
+    void 取り消すと在庫が戻り状態が取消し済みになり返金される() {
+        assertThat(place().status()).isEqualTo(201);
+        assertThat(stock()).isZero();
+
+        Result cancelled = cancel();
+        assertThat(cancelled.status()).isEqualTo(200);
+        assertThat(cancelled.body().get("status").stringValue()).isEqualTo("CANCELLED");
+        assertThat(stock()).isEqualTo(1);
+        assertThat(get("/api/orders/{no}", orderNo).body().get("status").stringValue()).isEqualTo("CANCELLED");
+        // 返金済みなので、同じ番号の決済は受け付けていない(もう一度返金しようとしても失敗する)。
+        assertThatThrownBy(() -> paymentGateway.refund(orderNo)).isInstanceOf(AlreadyRefundedException.class);
+    }
+
+    @Test
+    void 取消しの2回目は409で比べると候補がfindByOrderNoになり更新を取り消す場所が1件挙がる() {
+        assertThat(place().status()).isEqualTo(201);
+        record(true);
+        assertThat(cancel().status()).isEqualTo(200);
+        Result again = cancel();
+        assertThat(again.status()).isEqualTo(409);
+        assertThat(again.body().get("detail").stringValue()).contains("取消し済み");
+
+        JsonNode records = records(2);
+        JsonNode comparison = compare(records);
+        assertThat(suggested(comparison)).isEqualTo("OrderRepository.findByOrderNo");
+        assertThat(comparison.get("rollbackPoints")).hasSize(1).singleElement().satisfies(p -> {
+            assertThat(p.get("className").stringValue()).isEqualTo(PACKAGE + "service.CancellationService");
+            assertThat(p.get("method").stringValue()).isEqualTo("cancel(java.lang.String)");
+            assertThat(p.get("transactionInside").booleanValue()).isTrue();
+        });
+    }
+
+    @Test
+    void rollbackのスタブでは取消しを何度送っても成功し注文と在庫は変わらず記録に印が付く() throws IOException {
+        assertThat(place().status()).isEqualTo(201);
+        assertThat(load("rollback")).isEqualTo(5);
+        record(true);
+        for (int i = 0; i < 3; i++) {
+            Result cancelled = cancel();
+            assertThat(cancelled.status()).isEqualTo(200);
+            assertThat(cancelled.body().get("status").stringValue()).isEqualTo("CANCELLED");
+        }
+        JsonNode records = records(3);
+        for (JsonNode record : records) {
+            assertThat(record.get("rolledBack").booleanValue()).isTrue();
+            assertThat(rolledBack(record)).contains("CancellationService.cancel");
+        }
+        record(false);
+        assertThat(get("/api/orders/{no}", orderNo).body().get("status").stringValue()).isEqualTo("ACCEPTED");
+        assertThat(stock()).isZero();
+    }
+
+    @Test
+    void 出荷済みと取消し済みとない注文番号は取り消せない() {
+        assertThat(cancel("NONE").status()).isEqualTo(404);
+
+        assertThat(place().status()).isEqualTo(201);
+        assertThat(ship().status()).isEqualTo(201);
+        Result shipped = cancel();
+        assertThat(shipped.status()).isEqualTo(409);
+        assertThat(shipped.body().get("detail").stringValue()).contains("出荷済み");
+        assertThat(get("/api/orders/{no}", orderNo).body().get("status").stringValue()).isEqualTo("SHIPPED");
+        assertThat(stock()).isZero();
+
+        String second = orderNo + "-2";
+        String code = productCode + "-2";
+        jdbc.sql("insert into stock (product_code, name, unit_price, quantity) values (:code, 'テスト商品', 100.00, 1)")
+                .param("code", code).update();
+        assertThat(place(second, "C001", code).status()).isEqualTo(201);
+        assertThat(cancel(second).status()).isEqualTo(200);
+        Result again = cancel(second);
+        assertThat(again.status()).isEqualTo(409);
+        assertThat(again.body().get("detail").stringValue()).contains("取消し済み");
+    }
+
+    @Test
+    void 取り消した注文は出荷できない() {
+        assertThat(place().status()).isEqualTo(201);
+        assertThat(cancel().status()).isEqualTo(200);
+        Result shipped = ship();
+        assertThat(shipped.status()).isEqualTo(409);
+        assertThat(shipped.body().get("detail").stringValue()).contains("取消し済み");
+        assertThat(get("/api/orders/{no}", orderNo).body().get("trackingNo").isNull()).isTrue();
     }
 }

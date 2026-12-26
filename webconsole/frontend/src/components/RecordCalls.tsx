@@ -97,6 +97,7 @@ export function RecordCalls({
             <div className="call-head">
               <span className="mono call-name">{toShortMethod(c.method)}</span>
               {startedTransaction(c) && <span className="badge info">トランザクションを開始</span>}
+              {c.transactionInside && <span className="badge info">中でトランザクションを開始</span>}
               {isReplaced(c) ? (
                 <span className="badge warn">スタブで差し替え</span>
               ) : (

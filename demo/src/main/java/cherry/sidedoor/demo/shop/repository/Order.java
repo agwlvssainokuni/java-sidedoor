@@ -37,6 +37,12 @@ import org.jspecify.annotations.Nullable;
 public record Order(String orderNo, String customerId, String productCode, int quantity, BigDecimal amount,
         OrderStatus status, String paymentNo, @Nullable String trackingNo, LocalDateTime orderedAt) {
 
+    /** 取り消した注文を返す。 */
+    public Order cancelled() {
+        return new Order(orderNo, customerId, productCode, quantity, amount, OrderStatus.CANCELLED, paymentNo,
+                trackingNo, orderedAt);
+    }
+
     /** 出荷済みにした注文を返す。 */
     public Order shipped(String trackingNo) {
         return new Order(orderNo, customerId, productCode, quantity, amount, OrderStatus.SHIPPED, paymentNo,

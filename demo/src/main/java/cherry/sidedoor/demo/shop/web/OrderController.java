@@ -28,6 +28,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import cherry.sidedoor.demo.shop.repository.Order;
+import cherry.sidedoor.demo.shop.service.CancellationService;
 import cherry.sidedoor.demo.shop.service.OrderService;
 
 /** 注文の API。 */
@@ -37,14 +38,22 @@ public class OrderController {
 
     private final OrderService orderService;
 
-    public OrderController(OrderService orderService) {
+    private final CancellationService cancellationService;
+
+    public OrderController(OrderService orderService, CancellationService cancellationService) {
         this.orderService = orderService;
+        this.cancellationService = cancellationService;
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public Order place(@Valid @RequestBody PlaceOrderRequest request) {
         return orderService.place(request.orderNo(), request.customerId(), request.productCode(), request.quantity());
+    }
+
+    @PostMapping("/{orderNo}/cancellation")
+    public Order cancel(@PathVariable String orderNo) {
+        return cancellationService.cancel(orderNo);
     }
 
     @GetMapping("/{orderNo}")

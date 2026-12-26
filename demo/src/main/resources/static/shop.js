@@ -1,12 +1,13 @@
 'use strict';
 
-const STATUS_TEXT = { ACCEPTED: '受付済み', SHIPPED: '出荷済み' };
+const STATUS_TEXT = { ACCEPTED: '受付済み', SHIPPED: '出荷済み', CANCELLED: '取消し済み' };
 const MAX_RESULTS = 50;
 const yen = new Intl.NumberFormat('ja-JP');
 
 const $ = (id) => document.getElementById(id);
 const orderForm = $('order-form');
 const shipForm = $('ship-form');
+const cancelForm = $('cancel-form');
 
 /** 最後に取得した在庫と注文。 */
 let snapshot = { customers: [], staff: [], stocks: [], orders: [] };
@@ -232,6 +233,25 @@ shipForm.addEventListener('submit', async (event) => {
   });
 });
 
+cancelForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const input = $('cancel-order-no');
+  if (!required(input)) return;
+  const no = input.value.trim();
+  await once(cancelForm, async () => {
+    const outcome = await call('POST', '/api/orders/' + encodeURIComponent(no) + '/cancellation', undefined,
+      staffHeader());
+    let item = null;
+    if (outcome.ok && outcome.data) {
+      item = addResult('取消し ' + no, outcome, orderRows(outcome.data, []));
+    } else {
+      addResult('取消し ' + no, outcome, failureRows(outcome));
+    }
+    await reloadAndCheck(item, (o) => o.orderNo === no && o.status === 'CANCELLED',
+      '注文の一覧では取消し済みになっていません');
+  });
+});
+
 $('new-order-no').addEventListener('click', () => {
   $('order-no').value = newOrderNo();
   $('order-no').setAttribute('aria-invalid', 'false');
@@ -271,6 +291,7 @@ $('reset-yes').addEventListener('click', async () => {
     render();
     $('order-no').value = newOrderNo();
     $('ship-order-no').value = '';
+    $('cancel-order-no').value = '';
     addResult('初期の状態に戻す', outcome, [['内容', '在庫・注文・決済と集荷の記録を戻しました']]);
   } else {
     addResult('初期の状態に戻す', outcome, failureRows(outcome));

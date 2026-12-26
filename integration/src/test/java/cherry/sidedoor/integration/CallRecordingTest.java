@@ -43,7 +43,9 @@ import cherry.sidedoor.integration.app.domain.Customer;
 import cherry.sidedoor.integration.app.domain.CustomerJdbcRepository;
 import cherry.sidedoor.integration.app.domain.CustomerRepository;
 import cherry.sidedoor.integration.app.domain.PurchaseOrderRepository;
+import cherry.sidedoor.integration.app.service.CustomerImportService;
 import cherry.sidedoor.integration.app.service.CustomerService;
+import cherry.sidedoor.integration.app.service.EnrollmentService;
 import cherry.sidedoor.record.CallRecord;
 import cherry.sidedoor.record.CallRecorder;
 import cherry.sidedoor.record.CallRecording;
@@ -155,6 +157,14 @@ class CallRecordingTest {
         static void assertTarget(JsonNode call, Class<?> type, String method) {
             assertThat(call.get("className").stringValue()).isEqualTo(type.getName());
             assertThat(call.get("method").stringValue()).isEqualTo(method);
+        }
+
+        /** トランザクションが中で始まるメソッドだけが、更新を取り消す場所になる。 */
+        static void assertRollbackPoint(JsonNode comparison, Class<?> type, String method) {
+            assertThat(comparison.get("rollbackPoints")).hasSize(1);
+            JsonNode point = comparison.at("/rollbackPoints/0");
+            assertTarget(point, type, method);
+            assertThat(point.get("transactionInside").booleanValue()).isTrue();
         }
 
         /** 記録や比較の応答に現れた名前のまま、スタブを登録する。 */
@@ -403,6 +413,31 @@ class CallRecordingTest {
             assertThat(customers.findByName("bob")).isPresent();
         }
 
+        @Test
+        void TransactionTemplateで始めたメソッドも取り消す場所になりスタブを当てれば何度でも成功する() {
+            JsonNode comparison = compareTwice("/api/customers/bob/import", null);
+            assertRollbackPoint(comparison, CustomerImportService.class, "importCustomer(java.lang.String)");
+            JsonNode record = records(2).getLast();
+            assertThat(calls(record)).extracting(call -> call.has("transactionInside")).containsExactly(true, false);
+            assertThat(calls(record)).extracting(call -> call.has("transaction")).containsOnly(false);
+            assertThat(rolledBack(record)).isEmpty();
+
+            customers.deleteAll(customers.findAll().stream().filter(each -> each.getName().equals("bob")).toList());
+            client.putStub(CustomerImportService.class, "importCustomer", RollbackStubTest.ROLLBACK_WITH_TEMPLATE);
+            for (int i = 0; i < 2; i++) {
+                assertThat(rolledBack(recorded("/api/customers/bob/import", 200)))
+                        .containsExactly("CustomerImportService.importCustomer");
+                assertThat(customers.findByName("bob")).isEmpty();
+            }
+        }
+
+        @Test
+        void アプリ自身がTransactionTemplateで取消しにした成功にも印を付ける() {
+            assertThat(rolledBack(recorded("/api/customers/bob/import/trial", 200)))
+                    .containsExactly("CustomerImportService.tryImportCustomer");
+            assertThat(customers.findByName("bob")).isEmpty();
+        }
+
         /** {@code SUPPORTS} では、トランザクションがなくても、その名前が付く。 */
         @Test
         void 取り消すトランザクションがなければ印を付けない() {
@@ -431,20 +466,30 @@ class CallRecordingTest {
     class 最優先にしたとき extends RecordingTest {
 
         @Test
-        void トランザクションを始める前に記録するので始めたメソッドは分からない() {
+        void トランザクションを始める前に記録するので中の呼出しを記録していれば中で始まったとみなす() {
+            JsonNode comparison = compareTwice("/api/customers/bob/enrollment/separately", null);
+            assertRollbackPoint(comparison, EnrollmentService.class, "enrollSeparately(java.lang.String)");
+
+            customers.deleteAll(customers.findAll().stream().filter(each -> each.getName().equals("bob")).toList());
+            client.putStub(EnrollmentService.class, "enrollSeparately", RollbackStubTest.ROLLBACK_WITH_TEMPLATE);
+            assertThat(rolledBack(recorded("/api/customers/bob/enrollment/separately", 200)))
+                    .containsExactly("EnrollmentService.enrollSeparately");
+            assertThat(customers.findByName("bob")).isEmpty();
+        }
+
+        /** この構成のアスペクトの範囲には、リポジトリがない。 */
+        @Test
+        void 中の呼出しを記録していなければトランザクションが始まったことも取消しも分からない() {
             JsonNode comparison = compareTwice("/api/customers/bob", null);
             assertThat(comparison.get("rollbackPoints")).isEmpty();
             assertThat(calls(records(2).getFirst()).get(0).has("transaction")).isFalse();
             // 確定時の例外が、サービスの呼出しの例外として見える。
             assertThat(kinds(comparison)).containsExactly("EXCEPTION");
             assertTarget(suggested(comparison), CustomerService.class, "register(java.lang.String)");
-        }
 
-        @Test
-        void 更新を取り消しても始めたメソッドが分からないので印は付かない() {
             client.putStub(CustomerService.class, "register", RollbackStubTest.ROLLBACK_WITH_TEMPLATE);
-            assertThat(rolledBack(recorded("/api/customers/bob", 200))).isEmpty();
-            assertThat(customers.findByName("bob")).isEmpty();
+            assertThat(rolledBack(recorded("/api/customers/carol", 200))).isEmpty();
+            assertThat(customers.findByName("carol")).isEmpty();
         }
     }
 

@@ -19,6 +19,7 @@ import userEvent from '@testing-library/user-event'
 import { EditorView } from '@codemirror/view'
 import { App } from './App'
 import { reveal } from './reveal'
+import { ROLLBACK_INSIDE_SCRIPT } from './recording'
 import type { RecordSummary } from './types'
 
 // スクロールの量は reveal.test.ts で確かめる。ここでは、呼ばれるかどうかだけを見る。
@@ -2314,6 +2315,33 @@ describe('記録のタブ: 更新を取り消した印', () => {
     const rows = await within(view).findAllByRole('listitem')
     expect(within(rows[0]!).getByText('更新を取り消し')).toHaveClass('badge', 'warn')
     expect(within(rows[1]!).queryByText('更新を取り消し')).not.toBeInTheDocument()
+  })
+
+  it('トランザクションが中で始まった呼出しには、始めた呼出しとは別の印を付ける', async () => {
+    const [c0, c1] = detail13.calls
+    details[13] = { ...detail13, calls: [{ ...c0, transaction: undefined, transactionInside: true }, { ...c1, transaction: undefined }] }
+    const user = userEvent.setup()
+    await open(user)
+    await user.click(inRec().getByRole('button', { name: /^内容: #13 / }))
+    const view = await inRec().findByRole('region', { name: '記録の内容' })
+    const rows = await within(view).findAllByRole('listitem')
+    expect(within(rows[0]!).getByText('中でトランザクションを開始')).toHaveClass('badge', 'info')
+    expect(within(rows[0]!).queryByText('トランザクションを開始')).not.toBeInTheDocument()
+    expect(within(rows[1]!).queryByText(/トランザクションを開始/)).not.toBeInTheDocument()
+  })
+
+  it('トランザクションが中で始まる場所では、外側にトランザクションを作るスクリプトと、その説明を入れる', async () => {
+    comparison = () => json(200, { ...COMPARISON, rollbackPoints: [{ className: SVC, method: REGISTER, transactionInside: true }] })
+    const user = userEvent.setup()
+    await open(user)
+    await compare(user)
+    await user.click(inRec().getByRole('button', { name: /^取消しのスタブを用意/ }))
+    await waitFor(() => expect(stubEditorText()).toBe(ROLLBACK_INSIDE_SCRIPT))
+    expect(screen.getByLabelText('クラス')).toHaveValue(SVC)
+    await waitFor(() => expect(msgOf()).toHaveTextContent('メソッドの中で始まるトランザクションを、外側の1つにまとめて取り消します。'))
+    expect(msgOf()).toHaveTextContent('確定をきっかけに動く処理(監査の記録など)は動きません。')
+    expect(msgOf()).toHaveTextContent('データベースの外への作用は取り消せない')
+    expect(msgOf().querySelector('.notice')).toHaveClass('warn')
   })
 
   describe('取消しのスタブの説明', () => {

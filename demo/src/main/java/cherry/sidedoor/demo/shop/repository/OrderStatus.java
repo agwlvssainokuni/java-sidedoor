@@ -21,5 +21,7 @@ public enum OrderStatus {
     /** 受付済み。 */
     ACCEPTED,
     /** 出荷済み。 */
-    SHIPPED
+    SHIPPED,
+    /** 取消し済み。 */
+    CANCELLED
 }

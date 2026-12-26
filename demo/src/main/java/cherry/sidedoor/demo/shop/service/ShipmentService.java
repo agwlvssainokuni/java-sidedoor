@@ -50,6 +50,7 @@ public class ShipmentService {
      * 注文を出荷する。
      *
      * @throws AlreadyShippedException 出荷済みのとき
+     * @throws AlreadyCancelledException 取消し済みのとき
      */
     @Transactional
     public Order ship(String orderNo) {
@@ -57,6 +58,9 @@ public class ShipmentService {
                 .orElseThrow(() -> new NotFoundException("注文が見つかりません: " + orderNo));
         if (order.status() == OrderStatus.SHIPPED) {
             throw new AlreadyShippedException(orderNo);
+        }
+        if (order.status() == OrderStatus.CANCELLED) {
+            throw new AlreadyCancelledException(orderNo);
         }
         Customer customer = customerService.require(order.customerId());
         Booking booking = carrierClient.book(orderNo, customer.address());

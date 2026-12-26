@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { firstCallLabel, formatStarted, isFailedStatus, isReplaced, losesIdentifyingArguments, pairWarnings, ROLLBACK_SCRIPT } from '../recording'
+import { firstCallLabel, formatStarted, isFailedStatus, isReplaced, losesIdentifyingArguments, pairWarnings, ROLLBACK_INSIDE_SCRIPT, ROLLBACK_SCRIPT } from '../recording'
 import type { OpMessage, ScriptShape, ScriptShapeId } from './OpStatus'
 import type { RecordScript, RecordSummary } from '../types'
 import { reveal } from '../reveal'
@@ -67,6 +67,12 @@ function scriptMessage(s: RecordScript, id: ScriptShapeId, notes: string[], wide
 const ROLLBACK_MESSAGE: OpMessage = {
   kind: 'warn',
   text: '更新だけを取り消すスクリプトを入れました。決済やメールの送信のような、データベースの外への作用は取り消せないので、別に差し替えてください。「登録」を押すと効きます。',
+}
+
+/** 同じく、トランザクションがメソッドの中で始まるとき。 */
+const ROLLBACK_INSIDE_MESSAGE: OpMessage = {
+  kind: 'warn',
+  text: '更新だけを取り消すスクリプトを入れました。メソッドの中で始まるトランザクションを、外側の1つにまとめて取り消します。確定をきっかけに動く処理(監査の記録など)は動きません。決済やメールの送信のような、データベースの外への作用は取り消せないので、別に差し替えてください。「登録」を押すと効きます。',
 }
 
 /** 作ったスクリプトを入れる。選べる形が複数あれば、書き足した形、条件つき、いつも返す形の順に並べて、先頭を入れる。 */
@@ -325,7 +331,11 @@ export function RecordingPanel({ active, onPrepareStub }: Props) {
               comparison={rec.comparison.comparison}
               script={script}
               onPrepare={(c, m) => onPrepareStub(c, m)}
-              onPrepareRollback={(c, m) => onPrepareStub(c, m, ROLLBACK_SCRIPT, ROLLBACK_MESSAGE)}
+              onPrepareRollback={(p) =>
+                p.transactionInside
+                  ? onPrepareStub(p.className, p.method, ROLLBACK_INSIDE_SCRIPT, ROLLBACK_INSIDE_MESSAGE)
+                  : onPrepareStub(p.className, p.method, ROLLBACK_SCRIPT, ROLLBACK_MESSAGE)
+              }
             />
           )}
         </div>

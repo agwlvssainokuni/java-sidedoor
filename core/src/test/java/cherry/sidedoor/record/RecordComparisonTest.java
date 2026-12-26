@@ -31,6 +31,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import cherry.sidedoor.record.RecordComparison.Difference;
 import cherry.sidedoor.record.RecordComparison.Kind;
+import cherry.sidedoor.record.RecordComparison.RollbackPoint;
 
 /** 2つの記録の比較。 */
 class RecordComparisonTest {
@@ -196,18 +197,26 @@ class RecordComparisonTest {
     }
 
     private static CallRecord call(int index, CallTarget target, boolean startsTransaction) {
-        return new CallRecord(index, 0, index, target, List.of(), List.of(), null, null, null, "tx", startsTransaction, false,
-                false, false);
+        return call(index, target, startsTransaction, false);
+    }
+
+    private static CallRecord call(int index, CallTarget target, boolean startsTransaction,
+            boolean transactionInside) {
+        return new CallRecord(index, 0, index, target, List.of(), List.of(), null, null, null, "tx", startsTransaction,
+                transactionInside, false, false, false);
     }
 
     @Test
     void 基準の記録でトランザクションを始めたメソッドを重複なく返す() {
         RequestRecord template = record(200);
         RequestRecord base = new RequestRecord(1, template.startedAt(), "POST /", 200, null, false,
-                List.of(call(0, REGISTER, true), call(1, FIND, false), call(2, NOTIFY, true), call(3, REGISTER, true)),
+                List.of(call(0, REGISTER, true), call(1, FIND, false), call(2, NOTIFY, false, true),
+                        call(3, REGISTER, false, true), call(4, NOTIFY, false, true), call(5, SAVE, false, true),
+                        call(6, SAVE, true)),
                 0, 0);
         RequestRecord target = new RequestRecord(2, template.startedAt(), "POST /", 200, null, false,
                 List.of(call(0, SAVE, true)), 0, 0);
-        assertThat(RecordComparison.of(base, target).rollbackPoints()).containsExactly(REGISTER, NOTIFY);
+        assertThat(RecordComparison.of(base, target).rollbackPoints()).containsExactly(new RollbackPoint(REGISTER, false),
+                new RollbackPoint(NOTIFY, true), new RollbackPoint(SAVE, false));
     }
 }
