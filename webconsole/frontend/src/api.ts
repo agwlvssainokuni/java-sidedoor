@@ -28,9 +28,12 @@ import type {
   RecordScript,
   ReplayPlan,
   StubInfo,
+  StubList,
 } from './types'
 
 const BASE = '/sidedoor/v1'
+/** Web コンソール自身の API。対象アプリの API(BASE)の下ではない。 */
+const CONSOLE = '/console'
 
 function isApiError(v: unknown): v is ApiError {
   return (
@@ -49,13 +52,13 @@ function isApiError(v: unknown): v is ApiError {
  */
 async function request<T>(
   path: string,
-  init: { method?: string; body?: unknown; signal?: AbortSignal } = {},
+  init: { method?: string; body?: unknown; signal?: AbortSignal; root?: string } = {},
   blobType?: string,
 ): Promise<ApiResult<T>> {
   let res: Response
   let text = ''
   try {
-    res = await fetch(BASE + path, {
+    res = await fetch((init.root ?? BASE) + path, {
       method: init.method ?? 'GET',
       headers: {
         Accept: blobType ?? 'application/json',
@@ -135,9 +138,13 @@ export function invoke(
   return request<InvokeResponse>('/invocations', { method: 'POST', body, signal })
 }
 
-export async function fetchStubs(signal?: AbortSignal) {
-  const r = await request<{ stubs: StubInfo[] }>('/stubs', { signal })
-  return r.ok ? { ok: true as const, data: r.data.stubs } : r
+export function fetchStubs(signal?: AbortSignal) {
+  return request<StubList>('/stubs', { signal })
+}
+
+/** 対象アプリの接続先。Web コンソールを起動したときに決まる。 */
+export function fetchConsoleTarget(signal?: AbortSignal) {
+  return request<{ url: string }>('/target', { signal, root: CONSOLE })
 }
 
 /** 登録済みのスタブをまとめた ZIP。 */

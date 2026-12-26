@@ -25,6 +25,7 @@ export default defineConfig({
     proxy: {
       // 開発時は起動済みの Web コンソール(サーバ側)へ中継する。
       '/sidedoor': 'http://localhost:9090',
+      '/console': 'http://localhost:9090',
     },
   },
   test: {

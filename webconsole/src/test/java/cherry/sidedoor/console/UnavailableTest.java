@@ -29,9 +29,10 @@ import org.springframework.test.context.DynamicPropertySource;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class UnavailableTest {
 
+    private static int closed;
+
     @DynamicPropertySource
     static void props(DynamicPropertyRegistry r) throws Exception {
-        int closed;
         // 127.0.0.1 で空いているポートを得る(全アドレスで得ると、127.0.0.1 では別のプロセスが使っていることがある)。
         try (var s = new java.net.ServerSocket(0, 0, java.net.InetAddress.getLoopbackAddress())) {
             closed = s.getLocalPort();
@@ -50,9 +51,18 @@ class UnavailableTest {
             assertThat(r.statusCode()).isEqualTo(502);
             assertThat(r.headers().firstValue("Content-Type").orElseThrow()).startsWith("application/json");
             assertThat(r.body()).isEqualTo(
-                    "{\"code\":\"BACKEND_UNAVAILABLE\",\"message\":\"対象アプリへ接続できません\"}");
+                    "{\"code\":\"BACKEND_UNAVAILABLE\",\"message\":\"対象アプリへ接続できません: http://localhost:" + closed + "\"}");
             assertThat(r.headers().firstValue("X-Frame-Options")).contains("DENY");
             assertThat(r.headers().firstValue("Content-Security-Policy")).isPresent();
         }
+    }
+
+    /** 対象アプリが止まっていても、どこにつなごうとしているかは分かる。 */
+    @Test
+    void 接続先を示す() throws Exception {
+        HttpResponse<String> r = TestSupport.send(port, "GET", "/console/target", null);
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat(r.body()).isEqualTo("{\"url\":\"http://localhost:" + closed + "\"}");
+        assertThat(r.headers().firstValue("Cache-Control")).contains("no-store");
     }
 }

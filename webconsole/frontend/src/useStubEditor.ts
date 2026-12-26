@@ -21,7 +21,7 @@ import type { OpMessage, ScriptShape } from './components/OpStatus'
 import { reveal } from './reveal'
 import { shortName, stubKey, toShortMethod, withStubName } from './targets'
 import type { ApiResult, Failure, NewStub, ScriptForm, StubInfo } from './types'
-import { useStubs } from './useStubs'
+import { keyOf, useStubs } from './useStubs'
 import type { TargetState } from './useTarget'
 
 export type Registered =
@@ -29,8 +29,6 @@ export type Registered =
   | { state: 'none' }
   | { state: 'found'; stub: StubInfo }
   | { state: 'error'; failure: Failure }
-
-const keyOf = (s: NewStub) => stubKey(s.className, s.method, s.name)
 
 /** 登録したスタブを一覧に反映する。並びは動く順なので、置き換えるときは位置を変えない。新しいものの位置は、取り直しで決まる。 */
 const placed = (list: StubInfo[], s: StubInfo) =>
@@ -63,7 +61,7 @@ export function useStubEditor(target: TargetState) {
   // ---- スタブ一覧 ----
   const busyRef = useRef(false)
   const [busy, setBusy] = useState(false)
-  const { stubs, setStubs, loaded, failure, reload, dropAuto } = useStubs(busyRef)
+  const { stubs, setStubs, loaded, failure, lost, dropLost, clearLost, reload, dropAuto } = useStubs(busyRef)
   const findStub = (key: string) => stubs.find((s) => keyOf(s) === key)
   /** 登録されているスクリプト。未登録なら null。 */
   const scriptOf = (key: string) => findStub(key)?.script ?? null
@@ -190,15 +188,27 @@ export function useStubEditor(target: TargetState) {
 
   const register = () => {
     if (!ready) return
-    return changeStub(tabMsg, '登録中…', only(targetKey), () => api.putStub(committed, method, name, text.current), (s) => ({
+    return changeStub(tabMsg, '登録中…', only(targetKey), async () => {
+      const r = await api.putStub(committed, method, name, text.current)
+      if (r.ok) dropLost([keyOf(r.data)])
+      return r
+    }, (s) => ({
       apply: (p) => placed(p, s),
       text: '登録しました。',
       script: s.script,
     }))
   }
 
-  /** まとめて作ったスタブを、順に登録する。途中で失敗したら、そこで止める。文言は、呼んだ側に示す。 */
-  const registerAll = (all: NewStub[], setMsg: (m: OpMessage) => void) => {
+  /**
+   * まとめて作ったスタブを、順に登録する。途中で失敗したら、そこで止める。文言は、呼んだ側に示す。
+   *
+   * @param okText 全部登録できたときの文言。件数を受け取る
+   */
+  const registerAll = (
+    all: NewStub[],
+    setMsg: (m: OpMessage) => void,
+    okText: (n: number) => string = (n) => `${n}件のスタブを登録しました。同じリクエストをもう一度送ってください。`,
+  ) => {
     const keys = new Set(all.map(keyOf))
     const added: StubInfo[] = []
     const failedText = () => {
@@ -215,12 +225,13 @@ export function useStubEditor(target: TargetState) {
           const r = await api.putStub(s.className, s.method, s.name ?? '', s.script)
           if (!r.ok) return r
           added.push(r.data)
+          dropLost([keyOf(r.data)]) // 途中で止まっても、登録できた分は失われたものに残さない
         }
         return { ok: true as const, data: added }
       },
       () => ({
         apply: (p) => added.reduce(placed, p),
-        text: `${added.length}件のスタブを登録しました。同じリクエストをもう一度送ってください。`,
+        text: okText(added.length),
       }),
     )
   }
@@ -241,10 +252,10 @@ export function useStubEditor(target: TargetState) {
     }))
 
   const clearAll = () =>
-    changeStub(setListMessage, '全解除中…', () => true, api.deleteAllStubs, ({ removed }) => ({
-      apply: () => [],
-      text: `${removed} 件のスタブを解除しました。`,
-    }))
+    changeStub(setListMessage, '全解除中…', () => true, api.deleteAllStubs, ({ removed }) => {
+      clearLost() // 解除したのは利用者なので、登録し直しを勧めない
+      return { apply: () => [], text: `${removed} 件のスタブを解除しました。` }
+    })
 
   // ---- 選択の反映 ----
   /** 一覧のスタブを、対象とエディタに反映する。 */
@@ -306,6 +317,10 @@ export function useStubEditor(target: TargetState) {
     /** スタブ一覧。 */
     list: {
       stubs, loaded, failure, message: listMessage, select, remove: removeFromList, clear: clearAll,
+      /** 再起動で失われたスタブ。 */
+      lost,
+      dismissLost: clearLost,
+      restoreLost: () => registerAll(lost, setListMessage, (n) => `${n}件のスタブを登録し直しました。`),
       reload: () => {
         setListMessage(NO_MSG)
         void refetch()

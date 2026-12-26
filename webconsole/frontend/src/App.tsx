@@ -25,6 +25,7 @@ import { StubList } from './components/StubList'
 import { StubPanel } from './components/StubPanel'
 import { TabList } from './components/TabList'
 import { TargetForm } from './components/TargetForm'
+import { useConsoleTarget } from './useConsoleTarget'
 import { useInvocation } from './useInvocation'
 import { useStubEditor } from './useStubEditor'
 import { useTarget } from './useTarget'
@@ -40,6 +41,7 @@ const TABS: { key: TabKey; label: string }[] = [
 export function App() {
   const [tab, setTab] = useState<TabKey>('invoke')
   const target = useTarget()
+  const connection = useConsoleTarget()
   const invocation = useInvocation(target, tab === 'invoke')
   const stub = useStubEditor(target)
   const { committed, method } = target
@@ -66,6 +68,7 @@ export function App() {
       <header className="app-header">
         <h1>sidedoor コンソール</h1>
         <p className="muted">対象アプリのメソッドを呼び出し、スタブを登録します。</p>
+        {connection && <p className="muted wrap">接続先: {connection}</p>}
       </header>
 
       <div className="layout">
@@ -103,6 +106,7 @@ export function App() {
             loaded={stub.list.loaded}
             failure={stub.list.failure}
             busy={stub.busy}
+            lost={stub.list.lost}
             selected={committed !== '' && method !== '' ? { className: committed, method, name: stub.name } : undefined}
             onSelect={(s) => {
               stub.list.select(s)
@@ -111,6 +115,8 @@ export function App() {
             onRemove={(s) => void stub.list.remove(s)}
             onClear={() => void stub.list.clear()}
             onReload={stub.list.reload}
+            onRestore={() => void stub.list.restoreLost()}
+            onDismiss={stub.list.dismissLost}
           />
           <OpStatus message={stub.list.message} />
           <HistoryList

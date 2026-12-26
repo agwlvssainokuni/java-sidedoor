@@ -18,12 +18,18 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import * as api from './api'
 import { sameJson } from './sameJson'
-import type { Failure, StubInfo } from './types'
+import { stubKey } from './targets'
+import type { Failure, NewStub, StubInfo, StubList } from './types'
 import { useLatest } from './useLatest'
 import { useVisible } from './useVisible'
 
 /** スタブ一覧を自動で取り直す間隔(ミリ秒)。前の応答が終わってから数える。 */
 export const STUBS_REFRESH_MS = 5000
+
+export const keyOf = (s: NewStub) => stubKey(s.className, s.method, s.name)
+
+/** 一覧に、同じスタブが同じスクリプトで残っているか。 */
+const kept = (list: StubInfo[], s: StubInfo) => list.some((x) => keyOf(x) === keyOf(s) && x.script === s.script)
 
 /**
  * スタブ一覧の取得と、自動の取り直し。画面が見えている間、CLI などでの登録・解除を取り込む。
@@ -34,17 +40,35 @@ export function useStubs(busyRef: RefObject<boolean>) {
   /** 一度でも取得できたか。失敗している間の stubs は、最後に取得できたときのもの。 */
   const [loaded, setLoaded] = useState(false)
   const [failure, setFailure] = useState<Failure | null>(null)
+  // 登録し直されるまで持つ、対象アプリの再起動で失われたスタブ。
+  const [lost, setLost] = useState<StubInfo[]>([])
+  // 取得に失敗している間も、前に取得できた起動の時刻と一覧を覚えておく。
+  const startedAt = useRef<string | null>(null)
+  const known = useRef(stubs)
+  useEffect(() => {
+    known.current = stubs
+  }, [stubs])
   const manualReq = useLatest()
   const autoReq = useLatest()
   // 直前に取得した直後は、すぐには取り直さない(最初の取得や、手動の取得と二重に要求しないため)。
   const fresh = useRef(true)
   const visible = useVisible()
 
-  const show = useCallback((data: StubInfo[]) => {
+  const show = useCallback((data: StubList) => {
+    // 最初の取得では、比べる前の時刻がないので、再起動とはみなさない。
+    if (startedAt.current !== null && startedAt.current !== data.startedAt) {
+      // 前に失われたものも持ち続ける。起動時に登録されて同じ内容で残っているものは、失われていない。
+      const gone = known.current.filter((s) => !kept(data.stubs, s))
+      setLost((p) => [...new Map([...p, ...gone].filter((s) => !kept(data.stubs, s)).map((s) => [keyOf(s), s])).values()])
+    }
+    startedAt.current = data.startedAt
     setFailure(null)
     setLoaded(true)
-    setStubs((p) => (sameJson(p, data) ? p : data))
+    setStubs((p) => (sameJson(p, data.stubs) ? p : data.stubs))
   }, [])
+  /** 登録し直したか、利用者が登録したスタブを、失われたものから除く。 */
+  const dropLost = useCallback((keys: string[]) => setLost((p) => (p.some((s) => keys.includes(keyOf(s))) ? p.filter((s) => !keys.includes(keyOf(s))) : p)), [])
+  const clearLost = useCallback(() => setLost((p) => (p.length > 0 ? [] : p)), [])
   const fail = useCallback((f: Failure) => setFailure((p) => (p !== null && sameJson(p, f) ? p : f)), [])
 
   /**
@@ -114,5 +138,5 @@ export function useStubs(busyRef: RefObject<boolean>) {
     }
   }, [autoOn, autoReq, autoRefresh, dropAuto])
 
-  return { stubs, setStubs, loaded, failure, reload, dropAuto }
+  return { stubs, setStubs, loaded, failure, lost, dropLost, clearLost, reload, dropAuto }
 }

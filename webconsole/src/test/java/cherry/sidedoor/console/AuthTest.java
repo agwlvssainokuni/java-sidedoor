@@ -78,7 +78,7 @@ class AuthTest {
     @Test
     void 認証なしは全パスで401() throws Exception {
         int before = BACKEND.received.size();
-        for (String p : new String[] {"/test-page.txt", "/sidedoor/v1/x", "/no-such-file", "/error"}) {
+        for (String p : new String[] {"/test-page.txt", "/sidedoor/v1/x", "/console/target", "/no-such-file", "/error"}) {
             HttpResponse<String> r = TestSupport.send(port, "GET", p, null);
             assertThat(r.statusCode()).as(p).isEqualTo(401);
             assertThat(r.headers().firstValue("WWW-Authenticate").orElseThrow()).startsWith("Basic");

@@ -28,11 +28,15 @@ interface Props {
   loaded: boolean
   failure: Failure | null
   busy: boolean
+  /** 対象アプリが起動し直して失われたスタブ。 */
+  lost: StubInfo[]
   selected?: { className: string; method: string; name: string }
   onSelect: (stub: StubInfo) => void
   onRemove: (stub: StubInfo) => void
   onClear: () => void
   onReload: () => void
+  onRestore: () => void
+  onDismiss: () => void
 }
 
 /** 動いた回数と、そのうち結果を差し替えた回数、失敗した回数の説明。 */
@@ -50,7 +54,7 @@ export function runsText({ runs, replaced, failed, skipped }: Pick<StubInfo, 'ru
 
 const listKey = (s: StubInfo) => withStubName(`${s.className}#${s.method}`, s.name)
 
-export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onRemove, onClear, onReload }: Props) {
+export function StubList({ stubs, loaded, failure, busy, lost, selected, onSelect, onRemove, onClear, onReload, onRestore, onDismiss }: Props) {
   const [confirming, setConfirming] = useState(false)
   const [archiving, setArchiving] = useState(false)
   const [archiveFailure, setArchiveFailure] = useState<Failure | null>(null)
@@ -81,6 +85,26 @@ export function StubList({ stubs, loaded, failure, busy, selected, onSelect, onR
           </Button>
         </div>
       </div>
+
+      {lost.length > 0 && (
+        <div className="notice warn" role="group" aria-label="失われたスタブ">
+          <p>{`対象アプリが起動し直したので、${lost.length}件のスタブが失われました。`}</p>
+          <details>
+            <summary>失われたスタブの一覧</summary>
+            <ul className="lost-list">
+              {lost.map((s) => (
+                <li key={listKey(s)} className="mono wrap">{listKey(s)}</li>
+              ))}
+            </ul>
+          </details>
+          <div className="actions">
+            <Button className="primary" onClick={onRestore} disabled={busy}>
+              {`${lost.length}件を登録し直す`}
+            </Button>
+            <Button onClick={onDismiss} disabled={busy}>閉じる</Button>
+          </div>
+        </div>
+      )}
 
       {confirming && (
         <div className="confirm" role="group" aria-label="全解除の確認">
