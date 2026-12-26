@@ -22,7 +22,6 @@ import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.annotation.JsonUnwrapped;
 
 import cherry.sidedoor.record.CallRecord;
 import cherry.sidedoor.record.RecordComparison;
@@ -31,7 +30,6 @@ import cherry.sidedoor.record.RecordPairs.Pair;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.record.ThrownException;
 import cherry.sidedoor.stub.RollbackScript;
-import cherry.sidedoor.stub.StubScript;
 import cherry.sidedoor.web.InvocationView.Outcome;
 
 /** 呼出しの記録の応答。 */
@@ -128,18 +126,6 @@ final class RecordViews {
         }
     }
 
-    /**
-     * 記録から作ったスクリプト。
-     *
-     * @param registered 同じクラス名とメソッドのスタブが、いま登録されているか
-     * @param combined 登録済みのスクリプトに書き足した形。書き足せなければ null
-     * @param widened 内容の違うリクエストと比べたために、見分けに要る引数が、条件から外れているか。そうでなければ null
-     */
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    record ScriptView(@JsonUnwrapped StubScript script, boolean registered, StubScript.@Nullable Form combined,
-            @Nullable Boolean widened) {
-    }
-
     /** @param argumentsDiffer 引数の値の違うリクエストどうしか。そうでなければ null */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record ComparisonView(long base, long target, @Nullable Boolean argumentsDiffer, List<DifferenceView> differences, @Nullable Integer suggested,
@@ -202,7 +188,7 @@ final class RecordViews {
     }
 
     /** 当てはまるときだけ出力する項目の値。 */
-    static @Nullable Boolean trueOrNull(boolean value) {
+    private static @Nullable Boolean trueOrNull(boolean value) {
         return value ? true : null;
     }
 }

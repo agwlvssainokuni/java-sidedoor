@@ -280,12 +280,12 @@ class CallRecordingTest {
             JsonNode script = recordScript(records(2).getLast(), suggested(comparison));
             assertThat(script.get("className").stringValue()).isEqualTo(PurchaseOrderRepository.class.getName());
             assertThat(script.get("method").stringValue()).isEqualTo("findByCustomerNameOrderById(java.lang.String)");
-            assertThat(script.get("notes")).isEmpty();
-            assertThat(script.get("script").stringValue())
+            assertThat(script.at("/forms/0/notes")).isEmpty();
+            assertThat(script.at("/forms/0/script").stringValue())
                     .matches("(?s)// 記録 #\\d+ の .*\\n  if \\(arg0 === \"bob\"\\) return \\[]\\n.*");
-            assertThat(script.at("/unconditional/script").stringValue()).matches("(?s)// 記録 #\\d+ の .*\\n\\[]");
+            assertThat(script.at("/forms/1/script").stringValue()).matches("(?s)// 記録 #\\d+ の .*\\n\\[]");
 
-            putStub(script, script.get("script").stringValue());
+            putStub(script, script.at("/forms/0/script").stringValue());
             for (int i = 0; i < 3; i++) {
                 assertThat(user.send("POST", "/api/customers/bob/orders/first", LINES).body()).isEqualTo("1");
             }
@@ -302,16 +302,16 @@ class CallRecordingTest {
             statistics.clear();
             JsonNode script = recordScript(record, find);
             assertThat(statistics.getPrepareStatementCount()).isZero();
-            assertThat(script.get("notes").valueStream().map(JsonNode::stringValue))
+            assertThat(script.at("/forms/0/notes").valueStream().map(JsonNode::stringValue))
                     .containsExactly("orders は含めていません(PersistentBag)");
             String comments = "// 記録 #\\d+ の findByName\\(String\\) と同じ結果にする\\n"
                     + "// 注意: orders は含めていません\\(PersistentBag\\)\\n";
             String customer = "\\{id: \\d+, name: \"alice\", since: \"2026-01-02\"}";
-            assertThat(script.get("script").stringValue()).matches(comments + "const recorded = \\(\\) => \\{\\n"
+            assertThat(script.at("/forms/0/script").stringValue()).matches(comments + "const recorded = \\(\\) => \\{\\n"
                     + "  if \\(arg0 === \"alice\"\\) return " + customer + "\\n  return proceed\\(\\) .*\\n}\\nrecorded\\(\\)");
-            assertThat(script.at("/unconditional/script").stringValue()).matches(comments + "\\(" + customer + "\\)");
+            assertThat(script.at("/forms/1/script").stringValue()).matches(comments + "\\(" + customer + "\\)");
 
-            putStub(script, script.get("script").stringValue());
+            putStub(script, script.at("/forms/0/script").stringValue());
             assertThat(user.send("POST", "/api/customers/alice/orders", "[]").status()).isEqualTo(200);
         }
 
@@ -323,11 +323,11 @@ class CallRecordingTest {
             JsonNode save = calls(record).get(1);
             assertTarget(save, CustomerRepository.class, "save(java.lang.Object)");
             JsonNode script = recordScript(record, save);
-            assertThat(script.get("conditional").booleanValue()).isTrue();
-            assertThat(script.get("script").stringValue()).contains("// arg0 は、name で見分けています\n",
+            assertThat(script.at("/forms/0/form").stringValue()).isEqualTo("CONDITIONAL");
+            assertThat(script.at("/forms/0/script").stringValue()).contains("// arg0 は、name で見分けています\n",
                     "  if (arg0?.getName?.() === \"bob\") return {id: ");
 
-            putStub(script, script.get("script").stringValue());
+            putStub(script, script.at("/forms/0/script").stringValue());
             assertThat(user.send("POST", "/api/customers/bob", null).status()).isEqualTo(200);
             assertThat(user.send("POST", "/api/customers/carol", null).status()).isEqualTo(200);
             assertThat(customers.findAll()).extracting(Customer::getName).containsExactlyInAnyOrder("alice", "bob",
@@ -339,7 +339,7 @@ class CallRecordingTest {
             JsonNode comparison = compareTwice("/api/customers/bob/jdbc", null);
             JsonNode target = recordScript(records(2).getFirst(), comparison.at("/differences/0/target"));
             // 記録にない名前にも効くよう、引数によらず返す形を使う。
-            JsonNode script = target.get("unconditional");
+            JsonNode script = target.at("/forms/1");
             assertThat(script.get("notes").valueStream().map(JsonNode::stringValue)).containsExactly(
                     "例外の cause の型が違います(JdbcSQLIntegrityConstraintViolationException → null)");
             assertThat(script.get("script").stringValue()).matches("(?s)// 記録 #\\d+ の insert\\(String,LocalDate\\) と同じ結果にする\\n"
@@ -367,8 +367,8 @@ class CallRecordingTest {
             assertThat(call.at("/arguments/1").stringValue()).matches(mark);
             assertThat(call.get("result").stringValue()).matches("Credential\\{customerName=\"bob\", encoded=" + mark + "\\}");
             JsonNode script = recordScript(record, call);
-            assertThat(script.get("script").stringValue()).contains("arg0?.customerName?.() === \"bob\"");
-            assertThat(script.get("notes").toString()).contains("encoded は含めていません", "sidedoor.recording.mask");
+            assertThat(script.at("/forms/0/script").stringValue()).contains("arg0?.customerName?.() === \"bob\"");
+            assertThat(script.at("/forms/0/notes").toString()).contains("encoded は含めていません", "sidedoor.recording.mask");
             assertThat(client.get("/sidedoor/v1/records").body() + client.get("/sidedoor/v1/record?id=" + record.get("id").longValue()).body()
                     + script).doesNotContain("sesame", "$2");
 

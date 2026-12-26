@@ -53,8 +53,9 @@ class RecordStubCommandTest {
                                {"className":"a.b.Audit","method":"write()","script":"x"}]}""".formatted(CHARGE);
 
     private static final String SCRIPT = """
-            {"className":"a.b.Gateway","method":"%s","script":"// 注意: x\\n条件つき","notes":["x は含めていません"],
-             "conditional":true,"unconditional":{"script":"いつも","notes":[]},"registered":false}""".formatted(CHARGE);
+            {"className":"a.b.Gateway","method":"%s","forms":[
+              {"form":"CONDITIONAL","script":"// 注意: x\\n条件つき","notes":["x は含めていません"],"warnings":["条件を絞っています"]},
+              {"form":"UNCONDITIONAL","script":"いつも","notes":[],"warnings":["いつも返します"]}]}""".formatted(CHARGE);
 
     private static final String METHODS = """
             {"methods":[{"method":"%s","shortMethod":"charge(String,BigDecimal)"},
@@ -120,8 +121,9 @@ class RecordStubCommandTest {
                 OK %s
                   target: a.b.Gateway#%s
                   compared: base=#1 target=#3
-                  form: conditional
+                  form: CONDITIONAL
                   warning: x は含めていません
+                  warning: 条件を絞っています
                 """.formatted(file, CHARGE));
         assertThat(ScriptFile.collect(List.of(dir))).singleElement().satisfies(made -> {
             assertThat(made.className()).isEqualTo("a.b.Gateway");
@@ -138,29 +140,28 @@ class RecordStubCommandTest {
     }
 
     @Test
-    void 登録済みのスクリプトに書き足せるなら書き足した形にする() throws Exception {
-        respond("/record-script", SCRIPT.replace("\"registered\":false",
-                "\"registered\":true,\"widened\":true,\"combined\":{\"script\":\"書き足し\",\"notes\":[]}"));
+    void 応答の先頭の形を使い注意は応答の順に出す() throws Exception {
+        respond("/record-script", """
+                {"className":"a.b.Gateway","method":"%s","forms":[
+                  {"form":"COMBINED","script":"書き足し","notes":[],"warnings":["置き換わります"]},
+                  {"form":"UNCONDITIONAL","script":"いつも","notes":["n"],"warnings":["w"]}]}""".formatted(CHARGE));
         Run run = run(tmp.toString());
         assertThat(files()).singleElement().satisfies(file -> assertThat(file).hasContent("書き足し\n"));
-        assertThat(run.out()).contains("form: combined\n", "warning: 引数の値が違うリクエストと比べたので")
-                .doesNotContain("置き換わります", "x は含めていません");
+        assertThat(run.out()).contains("form: COMBINED\n", "warning: 置き換わります").doesNotContain("warning: n", "warning: w");
     }
 
     @Test
-    void alwaysならいつも返す形にし置き換わることを知らせる() throws Exception {
-        respond("/record-script", SCRIPT.replace("\"registered\":false",
-                "\"registered\":true,\"widened\":true,\"combined\":{\"script\":\"書き足し\",\"notes\":[]}"));
+    void alwaysならいつも返す形にする() throws Exception {
         Run run = run(tmp.toString(), "--always");
         assertThat(files()).singleElement().satisfies(file -> assertThat(file).hasContent("いつも\n"));
-        assertThat(run.out()).contains("form: unconditional\n", "warning: 登録すると、いまのスタブと置き換わります")
-                .doesNotContain("引数の値が違う");
-        // 条件にできる引数がなければ、初めからいつも返す形になる。
+        assertThat(run.out()).contains("form: UNCONDITIONAL\n", "warning: いつも返します")
+                .doesNotContain("x は含めていません", "条件を絞っています");
+        // いつも返す形だけなら、alwaysでなくても、その形になる。
         respond("/record-script", "{\"className\":\"a.b.Gateway\",\"method\":\"" + CHARGE
-                + "\",\"script\":\"1\",\"notes\":[],\"conditional\":false,\"registered\":false}");
+                + "\",\"forms\":[{\"form\":\"UNCONDITIONAL\",\"script\":\"1\",\"notes\":[],\"warnings\":[]}]}");
         for (String[] args : List.of(new String[] { tmp.toString(), "--force" },
                 new String[] { tmp.toString(), "--force", "--always" })) {
-            assertThat(run(args).out()).contains("form: unconditional\n");
+            assertThat(run(args).out()).contains("form: UNCONDITIONAL\n");
         }
     }
 
@@ -185,7 +186,7 @@ class RecordStubCommandTest {
         assertThat(requests).containsExactly("/comparison", "/methods?className=a.b.Orders");
         assertThat(files()).containsExactly(tmp.resolve("a.b.Orders").resolve("place(int).js"));
         assertThat(files().getFirst()).hasContent("tx.setRollbackOnly()\n");
-        assertThat(run.out()).contains("target: a.b.Orders#place(int)\n", "form: rollback\n", "warning: 決済やメール");
+        assertThat(run.out()).contains("target: a.b.Orders#place(int)\n", "form: ROLLBACK\n", "warning: 決済やメール");
         respond("/comparison", "{\"base\":1,\"target\":2,\"differences\":[],\"rollbackPoints\":[]}");
         assertThat(run(tmp.toString(), "--rollback").err()).contains("更新を取り消す場所がありません");
     }
@@ -234,7 +235,7 @@ class RecordStubCommandTest {
                 "warnings");
         assertThat(made.path("file").asString()).isEqualTo(files().getFirst().toString());
         assertThat(made.path("base").asLong()).isEqualTo(179828753400001L);
-        assertThat(made.path("warnings").toString()).isEqualTo("[\"x は含めていません\"]");
+        assertThat(made.path("warnings").toString()).isEqualTo("[\"x は含めていません\",\"条件を絞っています\"]");
 
         Run exists = run(tmp.toString(), "--format", "json");
         assertThat(exists.code()).isEqualTo(1);

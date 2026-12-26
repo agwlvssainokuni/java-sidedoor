@@ -17,11 +17,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as api from './api'
 import { EMPTY_DOC, replaced, typed } from './components/Editor'
-import type { OpMessage, ScriptShape, ScriptShapeId } from './components/OpStatus'
+import type { OpMessage, ScriptShape } from './components/OpStatus'
 import { reveal } from './reveal'
 import { sameJson } from './sameJson'
 import { toShortMethod } from './targets'
-import type { ApiResult, Failure, StubInfo } from './types'
+import type { ApiResult, Failure, ScriptForm, StubInfo } from './types'
 import { useLatest } from './useLatest'
 import { useStubs } from './useStubs'
 import type { TargetState } from './useTarget'
@@ -47,7 +47,7 @@ const sameRegistered = (a: Registered, b: Registered) =>
 /** seen は、利用者がこの画面で最後に確かめたか自分で変えた登録内容。いまの内容がこれと違えば、ほかで変えられている。 */
 interface KeyedReg { key: string; status: Registered; seen?: string | null }
 /** chosen は、shapes のうち選んでいる形。msg は、その形の文言。 */
-interface KeyedMsg { key: string; msg: OpMessage; shapes?: ScriptShape[]; chosen?: ScriptShapeId }
+interface KeyedMsg { key: string; msg: OpMessage; shapes?: ScriptShape[]; chosen?: ScriptForm }
 const NO_MSG: OpMessage = { kind: 'none' }
 
 /** 「スタブ」のタブとスタブ一覧の状態と操作。戻り値のスクリプト、選んでいる対象の登録状況、登録と解除を持つ。 */
@@ -95,7 +95,7 @@ export function useStubEditor(target: TargetState) {
     setInserted((n) => n + 1)
   }
   /** 選んだ形に替える。 */
-  const chooseShape = (id: ScriptShapeId) => {
+  const chooseShape = (id: ScriptForm) => {
     const s = shapes?.find((x) => x.id === id)
     if (s) applyShape(message.key, shapes!, s)
   }

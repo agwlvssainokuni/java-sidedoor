@@ -16,8 +16,8 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { firstCallLabel, formatStarted, isFailedStatus, isReplaced, recordNo } from '../recording'
-import type { OpMessage, ScriptShape, ScriptShapeId } from './OpStatus'
-import type { ListedRecord, RecordScript } from '../types'
+import type { OpMessage, ScriptShape } from './OpStatus'
+import type { ListedRecord, ProposedForm, RecordScript, ScriptForm } from '../types'
 import { reveal } from '../reveal'
 import { openId, useRecording } from '../useRecording'
 import { Button } from './Button'
@@ -34,37 +34,26 @@ interface Props {
   onPrepareStub: (className: string, method: string, shapes?: ScriptShape[]) => void
 }
 
+/** 形そのものの説明。注意(warnings)ではなく、いつでも正しいこと。 */
+const FORM_TEXT: Record<ScriptForm, string> = {
+  COMBINED: '登録済みのスクリプトに、この引数の分を書き足しています。',
+  CONDITIONAL: '条件に合う引数のときだけこの結果を返し、ほかの引数では元の処理を行います。',
+  UNCONDITIONAL: '',
+}
+
 /**
- * 記録から作ったスクリプトを入れたあとに、スタブのタブへ示す文言。notes はスクリプトの先頭のコメントにもあるので、並べない。
- *
- * s.widened は、別の処理と見分けるための引数が条件から外れているか。いつも返す形では、もともと引数を見ないので触れない。
+ * 記録から作ったスクリプトを入れたあとに、スタブのタブへ示す文言。形の説明と、応答の warnings をつなぐ。
+ * notes はスクリプトの先頭のコメントにもあるので、並べない。
  */
-function scriptMessage(s: RecordScript, id: ScriptShapeId, notes: string[]): OpMessage {
-  // 引数のないメソッドは、形を分ける意味がないので触れない。
-  const always = id === 'unconditional' && !s.method.endsWith('()')
-  const replaces = id !== 'combined' && s.registered
-  const wide = !!s.widened && id !== 'unconditional'
-  const shape =
-    id === 'combined'
-      ? '登録済みのスクリプトに、この引数の分を書き足しています。'
-      : id === 'conditional'
-        ? wide
-          ? ''
-          : '記録と同じ引数のときだけこの結果を返し、ほかの引数では元の処理を行います。'
-        : always
-          ? '引数によらず、いつもこの結果を返すので、ほかの処理でも、元の処理を行わなくなります。'
-          : ''
-  const text =
-    shape +
-    (wide ? '引数の違うリクエストと比べたので、値の違う引数を条件から外しています。残りの引数が同じなら、ほかの処理にもこの結果を返します。' : '') +
-    (replaces ? '登録すると、いまのスタブと置き換わります。' : '')
-  return notes.length === 0
-    ? { kind: always || wide || replaces ? 'warn' : 'ok', text: `記録と同じ結果になることを確かめたスクリプトを入れました。${text}「登録」を押すと効きます。` }
+function scriptMessage(f: ProposedForm): OpMessage {
+  const text = FORM_TEXT[f.form] + f.warnings.map((w) => `${w}。`).join('')
+  return f.notes.length === 0
+    ? { kind: f.warnings.length > 0 ? 'warn' : 'ok', text: `記録と同じ結果になることを確かめたスクリプトを入れました。${text}「登録」を押すと効きます。` }
     : { kind: 'warn', text: `作ったスクリプトには注意があります。${text}先頭のコメントを確かめ、必要なら直してから登録してください。` }
 }
 
 /** 取消しのスタブは、形が1つ(選択は出ない)。 */
-const rollbackShape = (script: string, message: OpMessage): ScriptShape[] => [{ id: 'unconditional', script, message }]
+const rollbackShape = (script: string, message: OpMessage): ScriptShape[] => [{ id: 'UNCONDITIONAL', script, message }]
 
 /** 取消しのスタブを用意したときの説明。外部への作用は取り消せないことを知らせる。 */
 const ROLLBACK_MESSAGE: OpMessage = {
@@ -78,15 +67,9 @@ const ROLLBACK_INSIDE_MESSAGE: OpMessage = {
   text: '更新だけを取り消すスクリプトを入れました。メソッドの中で始まるトランザクションを、外側の1つにまとめて取り消します。確定をきっかけに動く処理(監査の記録など)は動きません。決済やメールの送信のような、データベースの外への作用は取り消せないので、別に差し替えてください。「登録」を押すと効きます。',
 }
 
-/** 作ったスクリプトを入れる。選べる形が複数あれば、書き足した形、条件つき、いつも返す形の順に並べて、先頭を入れる。 */
+/** 作ったスクリプトを入れる。選べる形は応答の順に並べ、先頭を入れる。 */
 function applyScript(s: RecordScript, prepare: Props['onPrepareStub']) {
-  const shapes: ScriptShape[] = []
-  const add = (id: ScriptShapeId, f: { script: string; notes: string[] }) =>
-    shapes.push({ id, script: f.script, message: scriptMessage(s, id, f.notes) })
-  if (s.combined) add('combined', s.combined)
-  // 条件のない形は、いつも返す形として扱う。
-  add(s.conditional ? 'conditional' : 'unconditional', s)
-  if (s.unconditional) add('unconditional', s.unconditional)
+  const shapes: ScriptShape[] = s.forms.map((f) => ({ id: f.form, script: f.script, message: scriptMessage(f) }))
   prepare(s.className, s.method, shapes)
 }
 

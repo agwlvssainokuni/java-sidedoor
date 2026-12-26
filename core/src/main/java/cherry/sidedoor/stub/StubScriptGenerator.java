@@ -51,6 +51,7 @@ import cherry.sidedoor.resolve.MethodSelection;
 import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ScriptException;
 import cherry.sidedoor.script.ValueConverter;
+import cherry.sidedoor.stub.ProposedStub.Kind;
 import cherry.sidedoor.stub.ResultScripts.Code;
 import cherry.sidedoor.stub.ResultScripts.Outcome;
 import cherry.sidedoor.stub.StubScript.Form;
@@ -85,7 +86,59 @@ public class StubScriptGenerator {
     }
 
     /**
-     * スクリプトを作る。登録はしない。
+     * 比べた相手。
+     *
+     * @param call 同じメソッドの呼出し
+     */
+    public record Counterpart(RequestRecord record, CallRecord call) {
+    }
+
+    /**
+     * スタブの案を作る。登録はしない。
+     *
+     * @param call {@code record} の中の呼出し
+     * @param counterpart 比べた相手。なければ null
+     * @param registered 同じメソッドに登録済みのスクリプト。なければ null
+     */
+    public ProposedStub propose(RequestRecord record, CallRecord call, @Nullable Counterpart counterpart,
+            @Nullable String registered) {
+        StubScript made = generate(record, call, counterpart == null ? null : counterpart.call());
+        // 日時のように毎回変わる引数なら、条件から外れてよい。内容の違うリクエストでは、見分けに要る引数まで外れる。
+        boolean widened = counterpart != null && counterpart.record().differsInArguments(record)
+                && !counterpart.call().arguments().equals(call.arguments());
+        Function<Kind, List<String>> warnings = kind -> {
+            List<String> lines = new ArrayList<>();
+            if (kind == Kind.UNCONDITIONAL && !call.arguments().isEmpty()) {
+                lines.add("引数によらず、いつもこの結果を返すので、ほかの処理でも、元の処理を行わなくなります");
+            }
+            if (kind != Kind.UNCONDITIONAL && widened) {
+                lines.add("引数の違うリクエストと比べたので、値の違う引数を条件から外しています。残りの引数が同じなら、ほかの処理にもこの結果を返します");
+            }
+            if (kind != Kind.COMBINED && registered != null) {
+                lines.add("登録すると、いまのスタブと置き換わります");
+            }
+            return lines;
+        };
+        List<ProposedStub.Form> forms = new ArrayList<>();
+        // 置き換えると、先に登録した引数の分が効かなくなるので、書き足せるなら、それを勧める。
+        Form combined = registered == null ? null : combine(made, registered);
+        if (combined != null) {
+            forms.add(proposed(Kind.COMBINED, combined, warnings));
+        }
+        Kind kind = made.conditional() ? Kind.CONDITIONAL : Kind.UNCONDITIONAL;
+        forms.add(proposed(kind, new Form(made.script(), made.notes()), warnings));
+        if (made.unconditional() != null) {
+            forms.add(proposed(Kind.UNCONDITIONAL, made.unconditional(), warnings));
+        }
+        return new ProposedStub(made.className(), made.method(), forms);
+    }
+
+    private static ProposedStub.Form proposed(Kind kind, Form form, Function<Kind, List<String>> warnings) {
+        return new ProposedStub.Form(kind, form.script(), form.notes(), warnings.apply(kind));
+    }
+
+    /**
+     * スクリプトを作る。
      *
      * <p>ほかの処理に記録した値が紛れ込まないよう、できるだけ、記録と同じ引数のときだけ結果を返す形にする。同じメソッドの
      * 呼出しは、すべて1つにまとめる。スタブはメソッドごとに1つしか登録できないためである。
@@ -93,7 +146,7 @@ public class StubScriptGenerator {
      * @param call {@code record} の中の呼出し
      * @param counterpart 比べた相手の、同じメソッドの呼出し。値の違う引数や項目は、毎回変わるとみなして条件に含めない
      */
-    public StubScript generate(RequestRecord record, CallRecord call, @Nullable CallRecord counterpart) {
+    StubScript generate(RequestRecord record, CallRecord call, @Nullable CallRecord counterpart) {
         Outcome requested = Outcome.of(call);
         String reason = requested.unavailable();
         if (reason != null) {
@@ -151,7 +204,7 @@ public class StubScriptGenerator {
     }
 
     /**
-     * 記録から作った条件を、登録済みのスクリプトに書き足した形を作る。登録はしない。
+     * 記録から作った条件を、登録済みのスクリプトに書き足した形を作る。
      *
      * <p>スタブはメソッドごとに1つしか登録できず、置き換えると、先に登録した引数の分が効かなくなるためである。
      *
@@ -159,7 +212,7 @@ public class StubScriptGenerator {
      * @param registered 登録済みのスクリプト
      * @return どちらかが、記録から作った条件付きの形でなければ null
      */
-    public @Nullable Form combine(StubScript made, String registered) {
+    @Nullable Form combine(StubScript made, String registered) {
         ConditionalScript added = made.conditional() ? ConditionalScript.parse(made.script()) : null;
         ConditionalScript existing = ConditionalScript.parse(registered);
         if (added == null || existing == null) {

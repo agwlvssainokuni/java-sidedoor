@@ -217,7 +217,7 @@ test.describe('注文のシナリオ', () => {
     await expect(items).toHaveCount(3)
     await prepare('J-002')
     await expect(editor).toContainText('if (arg0 === "J-002"')
-    await expect(page.getByText('記録と同じ引数のときだけこの結果を返し、')).toBeVisible()
+    await expect(page.getByText('条件に合う引数のときだけこの結果を返し、')).toBeVisible()
     await expect(notice).toHaveCount(0)
 
     // 別の注文を基準に選ぶと、注文番号が条件から外れる。

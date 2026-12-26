@@ -175,7 +175,7 @@ for (const keyed of [false, true]) {
       expect(await order('CLI-3')).toBe(201)
       expect(await order('CLI-3')).toBe(409)
       expect((await stack.runCli(['record', 'stub', dir])).stderr).toContain('--force')
-      expect(await cli('record', 'stub', dir, '--force')).toContain('form: combined')
+      expect(await cli('record', 'stub', dir, '--force')).toContain('form: COMBINED')
       await cli('stub', 'put', dir)
       expect(await order('CLI-3')).toBe(409)
       await cli('record', 'stub', dir, '--force')
