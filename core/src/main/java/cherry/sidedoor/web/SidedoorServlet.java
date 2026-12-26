@@ -328,8 +328,10 @@ public class SidedoorServlet extends HttpServlet {
         RequestRecord record = record(requiredId(request, "id"));
         CallRecord call = call(record, requiredId(request, "call"));
         Counterpart counterpart = counterpart(request, call);
-        Stub registered = stubRegistry.find(call.target().className(), call.target().method());
-        return scriptGenerator.propose(record, call, counterpart, registered == null ? null : registered.script());
+        return scriptGenerator.propose(record, call, counterpart, name -> {
+            Stub registered = stubRegistry.find(call.target().className(), call.target().method(), name);
+            return registered == null ? null : registered.script();
+        });
     }
 
     /** 比べた相手。指定がなければ null。 */

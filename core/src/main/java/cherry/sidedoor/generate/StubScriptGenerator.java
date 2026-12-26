@@ -46,7 +46,6 @@ import cherry.sidedoor.resolve.MethodNotation;
 import cherry.sidedoor.resolve.MethodResolver;
 import cherry.sidedoor.resolve.MethodSelection;
 import cherry.sidedoor.script.ScriptEvaluator;
-import cherry.sidedoor.script.ScriptException;
 import cherry.sidedoor.script.ValueConverter;
 import cherry.sidedoor.value.ThrownException;
 import cherry.sidedoor.value.ValueSnapshot;
@@ -74,14 +73,11 @@ public class StubScriptGenerator {
 
     private final ClassResolver classResolver;
 
-    private final ScriptEvaluator scriptEvaluator;
-
     private final ResultScripts results;
 
     public StubScriptGenerator(ClassResolver classResolver, ScriptEvaluator scriptEvaluator,
             ValueConverter valueConverter) {
         this.classResolver = classResolver;
-        this.scriptEvaluator = scriptEvaluator;
         this.results = new ResultScripts(scriptEvaluator, valueConverter);
     }
 
@@ -98,50 +94,45 @@ public class StubScriptGenerator {
      *
      * @param call {@code record} の中の呼出し
      * @param counterpart 比べた相手。なければ null
-     * @param registered 同じメソッドに登録済みのスクリプト。なければ null
+     * @param registered 同じメソッドに、その名前(なければ空文字)で登録済みのスクリプト。なければ null
      */
     public ProposedStub propose(RequestRecord record, CallRecord call, @Nullable Counterpart counterpart,
-            @Nullable String registered) {
+            Function<String, @Nullable String> registered) {
         StubScript made = generate(record, call, counterpart == null ? null : counterpart.call());
-        // 日時のように毎回変わる引数なら、条件から外れてよい。内容の違うリクエストでは、見分けに要る引数まで外れる。
-        boolean widened = counterpart != null && counterpart.record().differsInArguments(record)
-                && !counterpart.call().arguments().equals(call.arguments());
-        Function<Kind, List<String>> warnings = kind -> {
-            List<String> lines = new ArrayList<>();
-            if (kind == Kind.UNCONDITIONAL && !call.arguments().isEmpty()) {
-                lines.add("引数によらず、いつもこの結果を返すので、ほかの処理でも、元の処理を行わなくなります");
-            }
-            if (kind != Kind.UNCONDITIONAL && widened) {
-                lines.add("引数の違うリクエストと比べたので、値の違う引数を条件から外しています。残りの引数が同じなら、ほかの処理にもこの結果を返します");
-            }
-            if (kind != Kind.COMBINED && registered != null) {
-                lines.add("登録すると、いまのスタブと置き換わります");
-            }
-            return lines;
-        };
         List<ProposedStub.Form> forms = new ArrayList<>();
-        // 置き換えると、先に登録した引数の分が効かなくなるので、書き足せるなら、それを勧める。
-        Form combined = registered == null ? null : combine(made, registered);
-        if (combined != null) {
-            forms.add(proposed(Kind.COMBINED, combined, warnings));
+        if (made.conditional()) {
+            List<String> warnings = new ArrayList<>();
+            // 日時のように毎回変わる引数なら、条件から外れてよい。内容の違うリクエストでは、見分けに要る引数まで外れる。
+            if (counterpart != null && counterpart.record().differsInArguments(record)
+                    && !counterpart.call().arguments().equals(call.arguments())) {
+                warnings.add("引数の違うリクエストと比べたので、値の違う引数を条件から外しています。残りの引数が同じなら、ほかの処理にもこの結果を返します");
+            }
+            forms.add(proposed(Kind.CONDITIONAL, made.name(), new Form(made.script(), made.notes()), warnings, registered));
         }
-        Kind kind = made.conditional() ? Kind.CONDITIONAL : Kind.UNCONDITIONAL;
-        forms.add(proposed(kind, new Form(made.script(), made.notes()), warnings));
-        if (made.unconditional() != null) {
-            forms.add(proposed(Kind.UNCONDITIONAL, made.unconditional(), warnings));
+        List<String> warnings = new ArrayList<>();
+        if (!call.arguments().isEmpty()) {
+            warnings.add("引数によらず、いつもこの結果を返すので、ほかの処理でも、元の処理を行わなくなります");
         }
+        // 名前なしは最後に動くので、条件に合うときだけ返すほかのスタブを隠さない。
+        forms.add(proposed(Kind.UNCONDITIONAL, "", made.unconditional() == null ? new Form(made.script(), made.notes())
+                : made.unconditional(), warnings, registered));
         return new ProposedStub(made.className(), made.method(), forms);
     }
 
-    private static ProposedStub.Form proposed(Kind kind, Form form, Function<Kind, List<String>> warnings) {
-        return new ProposedStub.Form(kind, form.script(), form.notes(), warnings.apply(kind));
+    private static ProposedStub.Form proposed(Kind kind, String name, Form form, List<String> warnings,
+            Function<String, @Nullable String> registered) {
+        String existing = registered.apply(name);
+        if (existing != null && !existing.strip().equals(form.script().strip())) {
+            warnings.add(name.isEmpty() ? "登録すると、いまの名前のないスタブと置き換わります" : "登録すると、いまの同じ名前のスタブと置き換わります");
+        }
+        return new ProposedStub.Form(kind, name.isEmpty() ? null : name, form.script(), form.notes(), warnings);
     }
 
     /**
      * スクリプトを作る。
      *
-     * <p>ほかの処理に記録した値が紛れ込まないよう、できるだけ、記録と同じ引数のときだけ結果を返す形にする。同じメソッドの
-     * 呼出しは、すべて1つにまとめる。スタブはメソッドごとに1つしか登録できないためである。
+     * <p>ほかの処理に記録した値が紛れ込まないよう、できるだけ、記録と同じ引数のときだけ結果を返す形にする。1つのリクエストの中の、
+     * 同じメソッドの呼出しは、すべて1つにまとめる。
      *
      * @param call {@code record} の中の呼出し
      * @param counterpart 比べた相手の、同じメソッドの呼出し。値の違う引数や項目は、毎回変わるとみなして条件に含めない
@@ -187,7 +178,7 @@ public class StubScriptGenerator {
                         ? "条件にできる引数がない" : "引数の組が %d ある".formatted(outcomes.size())));
             }
             Form form = compose(title, unconditionalNotes, comments, code.script());
-            return new StubScript(className, call.target().method(), form.script(), form.notes(), false, null);
+            return new StubScript(className, call.target().method(), "", form.script(), form.notes(), false, null);
         }
         notes.addAll(keys.warnings());
         if (!uniform) {
@@ -199,32 +190,9 @@ public class StubScriptGenerator {
         String body = branches(outcomes, keys,
                 outcome -> outcome.equals(requested) ? code : results.write(outcome, returnType), notes);
         Form form = compose(title, notes, comments, body);
-        return new StubScript(className, call.target().method(), form.script(), form.notes(), true,
+        return new StubScript(className, call.target().method(), StubNames.of(keys.values(call)), form.script(),
+                form.notes(), true,
                 compose(title, unconditionalNotes, List.of(), code.script()));
-    }
-
-    /**
-     * 記録から作った条件を、登録済みのスクリプトに書き足した形を作る。
-     *
-     * <p>スタブはメソッドごとに1つしか登録できず、置き換えると、先に登録した引数の分が効かなくなるためである。
-     *
-     * @param made {@link #generate} が作ったもの
-     * @param registered 登録済みのスクリプト
-     * @return どちらかが、記録から作った条件付きの形でなければ null
-     */
-    @Nullable Form combine(StubScript made, String registered) {
-        ConditionalScript added = made.conditional() ? ConditionalScript.parse(made.script()) : null;
-        ConditionalScript existing = ConditionalScript.parse(registered);
-        if (added == null || existing == null) {
-            return null;
-        }
-        String script = existing.with(added).text();
-        try {
-            scriptEvaluator.checkSyntax(script);
-        } catch (ScriptException e) {
-            return null;
-        }
-        return new Form(script, made.notes());
     }
 
     /**
@@ -263,7 +231,7 @@ public class StubScriptGenerator {
             notes.addAll(code.notes());
             branches.add(ConditionalScript.branch(anyOf(alternatives), code.statement()));
         });
-        return ConditionalScript.of(branches).text();
+        return ConditionalScript.of(branches);
     }
 
     /** どれかの引数の組に当てはまるかを調べる式。 */

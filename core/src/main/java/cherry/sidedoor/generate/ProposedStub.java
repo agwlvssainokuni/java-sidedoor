@@ -18,6 +18,10 @@ package cherry.sidedoor.generate;
 
 import java.util.List;
 
+import org.jspecify.annotations.Nullable;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 /**
  * 記録した呼出しと同じ結果になる、スタブの案。名前は API の契約の一部。
  *
@@ -28,10 +32,7 @@ public record ProposedStub(String className, String method, List<Form> forms) {
     /** 結果をいつ返すか。 */
     public enum Kind {
 
-        /** 登録済みのスクリプトに、新しい条件を書き足す。先に登録した分も効く。 */
-        COMBINED,
-
-        /** 条件に合う引数のときだけ返す。 */
+        /** 条件に合う引数のときだけ返し、ほかの引数では {@code proceed()} で次へ進む。 */
         CONDITIONAL,
 
         /** いつも返す。 */
@@ -41,9 +42,11 @@ public record ProposedStub(String className, String method, List<Form> forms) {
     /**
      * スクリプトの形の1つ。
      *
+     * @param name 勧めるスタブの名前。名前なしを勧めるなら null
      * @param notes 記録と同じにならない点。スクリプトのコメントにもある。空なら、同じ結果になることを確かめてある
      * @param warnings 登録する前に知らせること
      */
-    public record Form(Kind form, String script, List<String> notes, List<String> warnings) {
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Form(Kind form, @Nullable String name, String script, List<String> notes, List<String> warnings) {
     }
 }

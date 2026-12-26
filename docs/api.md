@@ -292,8 +292,8 @@ curl -OJ -H "X-Sidedoor-Api-Key: $SIDEDOOR_API_KEY" http://localhost:8080/sidedo
 ```json
 { "className": "a.b.CustomerRepository", "method": "findByName(java.lang.String)",
   "forms": [
-    { "form": "CONDITIONAL",
-      "script": "// 記録 #12 の findByName(String) と同じ結果にする\n// 注意: orders は含めていません(PersistentBag)\nconst recorded = () => {\n  if (arg0 === \"bob\") return {id: 1, name: \"bob\"}\n  return proceed()  // 記録にない引数では、元の処理を行う\n}\nrecorded()",
+    { "form": "CONDITIONAL", "name": "bob",
+      "script": "// 記録 #12 の findByName(String) と同じ結果にする\n// 注意: orders は含めていません(PersistentBag)\nconst recorded = () => {\n  if (arg0 === \"bob\") return {id: 1, name: \"bob\"}\n  return proceed()  // 記録にない引数では、次のスタブか元の処理へ進む\n}\nrecorded()",
       "notes": [ "orders は含めていません(PersistentBag)" ], "warnings": [] },
     { "form": "UNCONDITIONAL",
       "script": "// 記録 #12 の findByName(String) と同じ結果にする\n// 注意: orders は含めていません(PersistentBag)\n({id: 1, name: \"bob\"})",
@@ -305,14 +305,14 @@ curl -OJ -H "X-Sidedoor-Api-Key: $SIDEDOOR_API_KEY" http://localhost:8080/sidedo
 | :--- | :--- |
 | `className`、`method` | スタブを登録する対象。呼出しの `className`、`method` と同じ |
 | `forms` | 選べる形。勧める順に並べ、先頭を勧める。1つ以上ある |
+| `name` | 勧めるスタブの名前。条件に使う引数の値をつなげたもので、同じ引数の分を作り直せば同じ名前になる。40文字を超えたり、名前に使えない文字があったりすれば、直したうえで、区別のための印を付ける。`UNCONDITIONAL` では、ほかのスタブを隠さないよう、名前なしを勧めるので、省略する |
 | `script` | そのまま登録できるスクリプト。`notes` と同じ内容を、先頭のコメントに含む |
 | `notes` | 記録と同じにならない点と、そのままでは使えない理由。空なら、同じ結果になることを確かめてある |
-| `warnings` | その形を登録する前に、知らせること。ほかの処理にも効く、いまのスタブと置き換わる、比べた相手の内容が違うために見分けに要る引数が条件から外れている、のうち当てはまるもの |
+| `warnings` | その形を登録する前に、知らせること。ほかの処理にも効く、その名前で登録済みの、中身の違うスタブと置き換わる、比べた相手の内容が違うために見分けに要る引数が条件から外れている、のうち当てはまるもの |
 
 | `form` | 形 |
 | :--- | :--- |
-| `COMBINED` | 登録済みのスクリプトに、新しい条件を書き足したもの。先に登録した分も効く。登録済みのスクリプトが、記録から作った条件付きの形のときだけある |
-| `CONDITIONAL` | 記録と同じ引数のときだけ結果を返す。条件にできる引数がないとき(引数がないときも)と、結果がすべて同じで引数の組が50を超えるときは、ない |
+| `CONDITIONAL` | 記録と同じ引数のときだけ結果を返し、ほかの引数では `proceed()` で次のスタブか元の処理へ進む。条件にできる引数がないとき(引数がないときも)と、結果がすべて同じで引数の組が50を超えるときは、ない |
 | `UNCONDITIONAL` | 引数によらず、いつも結果を返す。必ずある |
 
 比べるのは、戻り値か、投げた例外(型、メッセージ、原因の型、独自の項目)である。メソッドが引数のオブジェクトを書き換えることなど、ほかの作用は含まない。

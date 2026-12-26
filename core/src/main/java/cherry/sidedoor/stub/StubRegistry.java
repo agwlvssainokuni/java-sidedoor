@@ -119,9 +119,13 @@ public class StubRegistry {
         return stub;
     }
 
-    /** 名前のないスタブを得る。未登録なら null。 */
-    public @Nullable Stub find(String className, String method) {
-        return stubs.get(key(className, method, null));
+    /**
+     * スタブを得る。未登録なら null。
+     *
+     * @param name null か空文字なら、名前のないもの
+     */
+    public @Nullable Stub find(String className, String method, @Nullable String name) {
+        return stubs.get(key(className, method, name));
     }
 
     /** 名前のないスタブを解除する。 */

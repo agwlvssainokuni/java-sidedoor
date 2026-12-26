@@ -219,11 +219,13 @@ export interface CallRef {
 }
 
 /** 記録から作るスクリプトの形。 */
-export type ScriptForm = 'COMBINED' | 'CONDITIONAL' | 'UNCONDITIONAL'
+export type ScriptForm = 'CONDITIONAL' | 'UNCONDITIONAL'
 
 /** 選べるスクリプトの形のひとつ。notes が空なら、記録と同じ結果になることを確かめてある。 */
 export interface ProposedForm {
   form: ScriptForm
+  /** 勧めるスタブの名前。名前なしを勧めるときは省かれる。 */
+  name?: string
   script: string
   /** 記録と同じにならない点。スクリプトの先頭のコメントにもある。 */
   notes: string[]
