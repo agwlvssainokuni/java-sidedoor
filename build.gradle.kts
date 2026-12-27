@@ -72,6 +72,8 @@ spotless {
     }
 }
 
+val licenseFile = layout.projectDirectory.file("LICENSE")
+
 // subprojects の中では別のプロジェクトのカタログを指すため、ここで取り出しておく。
 val errorproneCore = libs.errorprone.core
 val nullaway = libs.nullaway
@@ -97,8 +99,8 @@ subprojects {
         }
     }
 
+    // 版は gradle.properties にある。
     group = "cherry.sidedoor"
-    version = "0.1.0-SNAPSHOT"
 
     configure<BasePluginExtension> {
         archivesName = "java-sidedoor-${project.name}"
@@ -118,6 +120,7 @@ subprojects {
     // 成果物名にバージョンを含めない(バージョンはマニフェストで分かる)。
     tasks.withType<Jar>().configureEach {
         archiveVersion = ""
+        from(licenseFile) { into("META-INF") }
         manifest {
             attributes("Implementation-Version" to project.version)
         }
