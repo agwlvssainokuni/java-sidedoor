@@ -186,6 +186,7 @@
   - [x] スタブのファイルの入れ替え(`stub put --replace`)、重なったファイルと読めない名前、非同期の呼出し
   - [x] 対象アプリの再起動で消えたスタブの登録し直しと、接続先の表示
 - [x] スクリプトで、結果の一部の項目だけを変えられるようにする(`copy`)
+- [x] 確実に効かないと分かるスタブは、登録したときに理由を知らせる
 
 ## 検証の記録
 
@@ -193,10 +194,10 @@
 
 | 対象 | 件数 |
 | :--- | ---: |
-| core(JUnit) | 1553 |
+| core(JUnit) | 1567 |
 | demo(JUnit) | 77 |
-| cli(JUnit) | 78 |
+| cli(JUnit) | 80 |
 | webconsole サーバ(JUnit) | 41 |
-| webconsole 画面(Vitest) | 439 |
-| integration(JUnit) | 109 |
-| e2e(Playwright、共有キーなし・あり) | 109 |
+| webconsole 画面(Vitest) | 444 |
+| integration(JUnit) | 111 |
+| e2e(Playwright、共有キーなし・あり) | 113 |

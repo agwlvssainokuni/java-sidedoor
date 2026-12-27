@@ -142,6 +142,23 @@ describe('再起動で失われたスタブ', () => {
     expect(group()).toBeNull()
   })
 
+  it('登録し直したものに効かない見込みのものがあれば、件数と一覧で確かめることを添えて、注意にする', async () => {
+    server.stubs = stubs(A, B)
+    await open()
+    server.restart()
+    await tick(5000)
+    const put = server.handlers['PUT /stub']!
+    server.handlers['PUT /stub'] = async (c) => {
+      const r = await put(c)
+      return c.params.get('method') === A ? json(200, { ...(await r.json()), ineffective: 'final です' }) : r
+    }
+    restore(2)
+    await flush()
+    const text = '2件のスタブを登録し直しました。うち1件は、効かない見込みです。スタブ一覧で理由を確かめてください。'
+    expect(screen.getByText(text)).toHaveClass('notice', 'warn')
+    expect(status()).not.toContain('final です')
+  })
+
   it('途中で失敗したら、注意を残し、まだ登録できていないものだけを次の対象にする', async () => {
     server.stubs = stubs(A, B, C)
     await open()

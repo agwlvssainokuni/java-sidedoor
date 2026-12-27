@@ -177,6 +177,17 @@ for (const keyed of [false, true]) {
       expect(await stubbed1()).toBe('1234')
     })
 
+    test('画面: アスペクトの範囲の外のメソッドに登録すると、効かない見込みと理由を示す', async ({ page }) => {
+      await page.goto(stack.consoleUrl)
+      await selectTarget(page, 'cherry.sidedoor.demo.shop.web.StockController', 'find(java.lang.String)')
+      await page.getByRole('tab', { name: 'スタブ' }).click()
+      await setScript(page, '戻り値のスクリプト', 'null')
+      await page.getByRole('button', { name: '登録', exact: true }).click()
+      const reason = 'アスペクトの範囲に入っていません。スタブを動かすアスペクトがあるかと、そのポイントカットを確かめてください'
+      await expect(page.getByText(`登録しましたが、効かない見込みです。${reason}`)).toBeVisible()
+      await expect(page.getByRole('region', { name: 'スタブ一覧' }).getByRole('listitem')).toContainText(`まだ動いていません効かない見込み: ${reason}`)
+    })
+
     test('画面: 一覧から選んで反映し、全解除できる', async ({ page }) => {
       await stack.putStub(SAMPLE, INT_STUB, '9999')
       expect(await stubbed1()).toBe('9999')

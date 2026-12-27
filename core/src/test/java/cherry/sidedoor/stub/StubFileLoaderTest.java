@@ -43,6 +43,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import cherry.sidedoor.ErrorCode;
 import cherry.sidedoor.SidedoorException;
+import cherry.sidedoor.resolve.BeanResolver;
 import cherry.sidedoor.resolve.ClassResolver;
 import cherry.sidedoor.script.ScriptEvaluator;
 
@@ -98,6 +99,19 @@ class StubFileLoaderTest {
         Path file = root.resolve(path);
         Files.createDirectories(file.getParent());
         return Files.writeString(file, content);
+    }
+
+    /** 登録はできるので、結果は成功のままにする。 */
+    @Test
+    void 効かない見込みのスタブはログで知らせる() throws IOException {
+        Path file = write(NAME + "/text.js", "'a'");
+        StaticApplicationContext context = new StaticApplicationContext();
+        StubRegistry checking = new StubRegistry(new ClassResolver(getClass().getClassLoader()),
+                new ScriptEvaluator(context, getClass().getClassLoader()),
+                new StubReach(context.getBeanFactory(), new BeanResolver(context)));
+        assertThat(new StubFileLoader(checking).load(root)).allMatch(StubFileResult::succeeded).hasSize(1);
+        assertThat(logs()).anySatisfy(log -> assertThat(log)
+                .startsWith("スタブは効かない見込みです: " + file + ": このクラスの Bean が見つかりません。"));
     }
 
     @Test

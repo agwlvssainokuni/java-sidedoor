@@ -43,6 +43,7 @@ import cherry.sidedoor.integration.app.domain.ProductRepository;
 import cherry.sidedoor.integration.app.domain.PurchaseOrderRepository;
 import cherry.sidedoor.integration.app.service.OrderService;
 import cherry.sidedoor.integration.app.service.OrderService.Line;
+import cherry.sidedoor.integration.app.web.CustomerController;
 import cherry.sidedoor.stub.StubExecutionException;
 
 /** Spring Data JPA のリポジトリのメソッドをスタブで差し替える。 */
@@ -254,6 +255,19 @@ class RepositoryStubTest extends AppTest {
         assertThat(matches(expression, "findById", Object.class)).isTrue();
         assertThat(matches(expression, "findByCode", String.class)).isTrue();
         assertThat(matches(expression, "require", String.class)).isTrue();
+    }
+
+    @Test
+    void 効くスタブには効かない見込みと知らせない() {
+        for (String method : List.of("findByCode", "findById(Object)", "save", "findAll(Pageable)", "require")) {
+            assertThat(client.putStub(ProductRepository.class, method, "null").json().has("ineffective")).as(method)
+                    .isFalse();
+        }
+        assertThat(client.putStub(OrderService.class, "place", "null").json().has("ineffective")).isFalse();
+        assertThat(client.putStub(CustomerController.class, "register", "null").text("/ineffective"))
+                .contains("アスペクトの範囲に入っていません");
+        assertThat(client.putStub(Customer.class, "getName", "null").text("/ineffective"))
+                .contains("このクラスの Bean が見つかりません");
     }
 
     /** within は実装のクラス(Spring Data の SimpleJpaRepository やプロキシ)で判定される。 */

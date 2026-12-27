@@ -159,7 +159,7 @@ export function useStubEditor(target: TargetState) {
     busyText: string,
     isChanged: (key: string) => boolean,
     send: () => Promise<ApiResult<T>>,
-    done: (data: T) => { apply: (p: StubInfo[]) => StubInfo[]; text: string; script?: string | null },
+    done: (data: T) => { apply: (p: StubInfo[]) => StubInfo[]; text: string; kind?: 'ok' | 'warn'; script?: string | null },
   ) {
     if (busyRef.current) return
     busyRef.current = true
@@ -169,10 +169,10 @@ export function useStubEditor(target: TargetState) {
     try {
       const r = await send()
       if (r.ok) {
-        const { apply, text: okText, script } = done(r.data)
+        const { apply, text: okText, kind = 'ok', script } = done(r.data)
         setStubs(apply)
         setMessage((m) => (isChanged(m.key) ? NOTHING : m)) // 前の内容についての文言は、もう合わない
-        setMsg({ kind: 'ok', text: okText }, script)
+        setMsg({ kind, text: okText }, script)
       } else setMsg({ kind: 'failed', failure: r.failure })
       // 自分の変更を、ほかでの変更と取り違えない。失敗と返っても、操作は届いているかもしれない。
       setSeen((s) => (isChanged(s.key) ? { key: s.key, recheck: 'waiting' } : s))
@@ -194,7 +194,8 @@ export function useStubEditor(target: TargetState) {
       return r
     }, (s) => ({
       apply: (p) => placed(p, s),
-      text: '登録しました。',
+      text: s.ineffective ? `登録しましたが、効かない見込みです。${s.ineffective}` : '登録しました。',
+      kind: s.ineffective ? 'warn' : 'ok',
       script: s.script,
     }))
   }
@@ -229,10 +230,14 @@ export function useStubEditor(target: TargetState) {
         }
         return { ok: true as const, data: added }
       },
-      () => ({
-        apply: (p) => added.reduce(placed, p),
-        text: okText(added.length),
-      }),
+      () => {
+        const n = added.filter((s) => s.ineffective).length
+        return {
+          apply: (p) => added.reduce(placed, p),
+          text: okText(added.length) + (n > 0 ? `うち${n}件は、効かない見込みです。スタブ一覧で理由を確かめてください。` : ''),
+          kind: n > 0 ? 'warn' : 'ok',
+        }
+      },
     )
   }
 

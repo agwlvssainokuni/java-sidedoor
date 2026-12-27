@@ -174,6 +174,11 @@ abstract class FileCommand extends BaseCommand {
             }
         }
         String total = "total=" + results.size() + " ok=" + (results.size() - ng) + " ng=" + ng;
+        long ineffective = results.stream().filter(r -> Json.str(r.response(), "ineffective") != null).count();
+        if (ineffective > 0) {
+            // 件数が多いと、1件ずつの理由は流れて見えなくなる。
+            total += " ineffective=" + ineffective;
+        }
         if (removal != null) {
             removal.removed().forEach(stub -> out.println("REMOVED " + stub));
             printErrors(removal);

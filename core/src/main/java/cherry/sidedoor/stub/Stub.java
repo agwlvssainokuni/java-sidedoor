@@ -34,6 +34,8 @@ public final class Stub {
 
     private final String script;
 
+    private final @Nullable String ineffective;
+
     private final LongAdder runs = new LongAdder();
 
     private final LongAdder replaced = new LongAdder();
@@ -44,11 +46,12 @@ public final class Stub {
 
     private volatile @Nullable String failure;
 
-    Stub(Class<?> type, Method method, String name, String script) {
+    Stub(Class<?> type, Method method, String name, String script, @Nullable String ineffective) {
         this.type = type;
         this.method = method;
         this.name = name;
         this.script = script;
+        this.ineffective = ineffective;
     }
 
     /** 登録時に指定されたクラス。 */
@@ -83,6 +86,11 @@ public final class Stub {
     @Override
     public String toString() {
         return className() + "#" + new StubFileName(notation(), name);
+    }
+
+    /** 登録したときに、確実に効かないと分かった理由。分からなかったか、効くと分かれば null。 */
+    public @Nullable String ineffective() {
+        return runs() + skipped() > 0 ? null : ineffective;
     }
 
     /** スクリプトを動かした回数。失敗したときや、{@code proceed()} の結果をそのまま返したときも数える。 */

@@ -141,6 +141,18 @@ describe('比較の結果: まとめてスタブにする', () => {
     expect(server.calls.at(-1)!.key).toBe('GET /stubs')
   })
 
+  it('登録したものに効かない見込みのものがあれば、件数を添えて、注意にする', async () => {
+    const user = await openCompared()
+    const put = server.handlers['PUT /stub']!
+    server.handlers['PUT /stub'] = async (c) => {
+      const r = await put(c)
+      return c.params.get('method') === INSERT ? json(200, { ...(await r.json()), ineffective: 'final です' }) : r
+    }
+    await user.click(registerButton())
+    const text = '2件のスタブを登録しました。同じリクエストをもう一度送ってください。うち1件は、効かない見込みです。スタブ一覧で理由を確かめてください。'
+    expect((await inRegion().findByText(text)).closest('.notice')).toHaveClass('warn')
+  })
+
   it('いちばん上に出して主なボタンにし、1つずつ確かめる候補は、その下に目立たせずに残す', async () => {
     await openCompared()
     expect(registerButton()).toHaveClass('primary')

@@ -304,6 +304,44 @@ class CliTest {
     }
 
     @Test
+    void stubのlistは効かない見込みの理由を回数の次に出す() throws Exception {
+        String list = "{\"stubs\":[{\"className\":\"a.Svc\",\"method\":\"m()\",\"runs\":0,\"replaced\":0,\"failed\":0,\"skipped\":0,"
+                + "\"ineffective\":\"final です\\n別の行\",\"script\":\"1\"},"
+                + "{\"className\":\"a.Svc\",\"method\":\"n()\",\"runs\":0,\"replaced\":0,\"failed\":0,\"skipped\":0,\"script\":\"2\"}]}";
+        try (FakeServer s = new FakeServer(r -> ok(list))) {
+            Run run = run("stub", "list", "--url", s.url());
+            assertThat(run.code()).isZero();
+            String out = run.out().replace("\r\n", "\n");
+            assertThat(out).contains("a.Svc#m()\n  runs=0 replaced=0 failed=0 skipped=0\n  ineffective: final です\n    別の行\n  1\n")
+                    .contains("a.Svc#n()\n  runs=0 replaced=0 failed=0 skipped=0\n  2\n");
+            assertThat(out.split("ineffective")).hasSize(2);
+            assertThat(run("stub", "list", "--url", s.url(), "--format", "json").json().at("/stubs/0/ineffective").asString())
+                    .isEqualTo("final です\n別の行");
+        }
+    }
+
+    @Test
+    void stubのputとshowは効かない見込みの理由をスクリプトの前に出し_終了コードは変えない() throws Exception {
+        script("a.Svc/m.js", "9999");
+        String reason = "final のメソッドには効きません";
+        String[] body = { "{\"className\":\"a.Svc\",\"method\":\"m(int)\",\"ineffective\":\"" + reason + "\",\"script\":\"9999\"}" };
+        try (FakeServer s = new FakeServer(r -> ok(body[0]))) {
+            for (String command : List.of("put", "show")) {
+                Run run = run("stub", command, tmp.toString(), "--url", s.url());
+                assertThat(run.code()).isZero();
+                assertThat(run.out().replace("\r\n", "\n")).contains("target: a.Svc#m(int)\n  ineffective: " + reason + "\n  script: 9999")
+                        .endsWith("total=1 ok=1 ng=0 ineffective=1\n");
+                assertThat(run("stub", command, tmp.toString(), "--url", s.url(), "--format", "json").json()
+                        .at("/results/0/response/ineffective").asString()).isEqualTo(reason);
+            }
+            body[0] = "{\"className\":\"a.Svc\",\"method\":\"m(int)\",\"script\":\"9999\"}";
+            for (String command : List.of("put", "show")) {
+                assertThat(run("stub", command, tmp.toString(), "--url", s.url()).out()).doesNotContain("ineffective");
+            }
+        }
+    }
+
+    @Test
     void listとclearの失敗は終了コード1() throws Exception {
         try (FakeServer s = new FakeServer(r -> FakeServer.Res.json(401, "{\"code\":\"UNAUTHORIZED\",\"message\":\"no\"}"))) {
             Run r = run("stub", "list", "--url", s.url());

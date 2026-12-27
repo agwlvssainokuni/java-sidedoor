@@ -47,6 +47,7 @@ import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ValueConverter;
 import cherry.sidedoor.stub.StubFileLoader;
 import cherry.sidedoor.stub.StubInterception;
+import cherry.sidedoor.stub.StubReach;
 import cherry.sidedoor.stub.StubRegistry;
 import cherry.sidedoor.value.SecretMask;
 import cherry.sidedoor.web.ApiJson;
@@ -102,8 +103,9 @@ public class SidedoorAutoConfiguration {
     }
 
     @Bean
-    StubRegistry sidedoorStubRegistry(ClassResolver classResolver, ScriptEvaluator scriptEvaluator) {
-        return new StubRegistry(classResolver, scriptEvaluator);
+    StubRegistry sidedoorStubRegistry(ClassResolver classResolver, ScriptEvaluator scriptEvaluator,
+            ConfigurableListableBeanFactory beanFactory, BeanResolver beanResolver) {
+        return new StubRegistry(classResolver, scriptEvaluator, new StubReach(beanFactory, beanResolver));
     }
 
     @Bean

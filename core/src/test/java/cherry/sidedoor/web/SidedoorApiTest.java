@@ -54,6 +54,9 @@ class SidedoorApiTest {
 
     private static final String SERVICE = TargetService.class.getName();
 
+    /** このテストのアプリには、スタブを動かすアスペクトがない。 */
+    private static final String INEFFECTIVE = "\"ineffective\":\"アスペクトの範囲に入っていません。スタブを動かすアスペクトがあるかと、そのポイントカットを確かめてください\"";
+
     @LocalServerPort
     private int port;
 
@@ -278,7 +281,7 @@ class SidedoorApiTest {
         assertError(client.get(stub("add(long,long)")), 404, "STUB_NOT_FOUND");
         assertThat(client.delete(stub("add(long,long)")).body()).isEqualTo("{\"removed\":0}");
 
-        String expected = "{\"className\":\"" + SERVICE + "\",\"method\":\"add(long,long)\",\"script\":\"9999\",\"runs\":0,\"replaced\":0,\"failed\":0,\"skipped\":0}";
+        String expected = "{\"className\":\"" + SERVICE + "\",\"method\":\"add(long,long)\",\"script\":\"9999\",\"runs\":0,\"replaced\":0,\"failed\":0,\"skipped\":0," + INEFFECTIVE + "}";
         Response put = client.put(stub("add( long, long )"), "{\"script\":\"9999\"}");
         assertThat(put.status()).isEqualTo(200);
         assertThat(put.body()).isEqualTo(expected);
@@ -306,7 +309,7 @@ class SidedoorApiTest {
         assertThat(client.put(stub("add(long,long)"), "{\"script\":\"proceed() + 100\"}").json().has("name")).isFalse();
         Response put = client.put(named, "{\"script\":\"arg0 === 1 ? 9 : proceed()\"}");
         assertThat(put.body()).isEqualTo("{\"className\":\"" + SERVICE + "\",\"method\":\"add(long,long)\","
-                + "\"name\":\"注文 A&1\",\"script\":\"arg0 === 1 ? 9 : proceed()\",\"runs\":0,\"replaced\":0,\"failed\":0,\"skipped\":0}");
+                + "\"name\":\"注文 A&1\",\"script\":\"arg0 === 1 ? 9 : proceed()\",\"runs\":0,\"replaced\":0,\"failed\":0,\"skipped\":0," + INEFFECTIVE + "}");
 
         assertThat(client.get("/stubs").json().get("stubs").valueStream().map(each -> each.path("name").asString("-")))
                 .containsExactly("注文 A&1", "-");
