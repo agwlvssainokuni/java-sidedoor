@@ -924,14 +924,35 @@ public class StubScriptGeneratorTest {
         return TestCalls.start(recording, method(name), arguments);
     }
 
+    /**
+     * 作ったもののうち、登録して確かめる形。条件を付けられれば、その形とする。
+     *
+     * @param name 条件を付けられなければ空文字
+     * @param unconditional 条件を付けたときの、引数によらない形。付けられなければ、登録する形がそれなので null
+     */
+    private record Made(String className, String method, String name, String script, List<String> notes,
+            StubScript.@Nullable Form unconditional) {
+
+        static Made of(StubScript made) {
+            StubScript.Conditional conditional = made.conditional();
+            StubScript.Form form = conditional == null ? made.unconditional() : conditional.form();
+            return new Made(made.className(), made.method(), conditional == null ? "" : conditional.name(), form.script(),
+                    form.notes(), conditional == null ? null : made.unconditional());
+        }
+
+        boolean conditional() {
+            return unconditional != null;
+        }
+    }
+
     /** ここまでに記録した呼出しの1つから、スクリプトを作って登録する。 */
-    private StubScript generate(int call) {
+    private Made generate(int call) {
         return generate(call, null);
     }
 
-    private StubScript generate(int call, @Nullable CallRecord counterpart) {
+    private Made generate(int call, @Nullable CallRecord counterpart) {
         RequestRecord record = finish();
-        StubScript script = generator.generate(record, record.calls().get(call), counterpart);
+        Made script = Made.of(generator.generate(record, record.calls().get(call), counterpart));
         registry.register(script.className(), script.method(), script.script());
         return script;
     }
@@ -949,13 +970,13 @@ public class StubScriptGeneratorTest {
         return finish().calls().getFirst();
     }
 
-    private void registerUnconditional(StubScript script) {
+    private void registerUnconditional(Made script) {
         assertThat(script.conditional()).isTrue();
         assertThat(script.unconditional()).isNotNull();
         registry.register(script.className(), script.method(), script.unconditional().script());
     }
 
-    private StubScript generate(String method, @Nullable Object value) {
+    private Made generate(String method, @Nullable Object value) {
         start(method).returned(value);
         return generate(0);
     }
@@ -967,13 +988,13 @@ public class StubScriptGeneratorTest {
     }
 
     /** 先頭のコメントを除いたもの。 */
-    private static String body(StubScript script) {
+    private static String body(Made script) {
         return script.script().lines().filter(line -> !line.startsWith("//")).reduce((a, b) -> a + "\n" + b)
                 .orElseThrow();
     }
 
     /** 題と注意を除いた、ただのコメント。 */
-    private static List<String> comments(StubScript script) {
+    private static List<String> comments(Made script) {
         return script.script().lines().skip(1).filter(line -> line.startsWith("// ") && !line.startsWith("// 注意: "))
                 .toList();
     }
@@ -1087,7 +1108,7 @@ public class StubScriptGeneratorTest {
     @ParameterizedTest
     @MethodSource("values")
     void 作ったスクリプトを登録すると同じ値が返る(String method, @Nullable Object value, String expected) {
-        StubScript script = generate(method, value);
+        Made script = generate(method, value);
         assertThat(body(script)).isEqualTo(expected);
         assertThat(script.notes()).isEmpty();
         assertThat(script.script()).startsWith(
@@ -1108,7 +1129,7 @@ public class StubScriptGeneratorTest {
     void 組み立てられない部分は除いて値を書かずに注意を示す() {
         Versioned versioned = new Versioned(1L, 7, "秘密の値");
         versioned.getOrders().add(Stream.of(1));
-        StubScript script = generate("versioned", versioned);
+        Made script = generate("versioned", versioned);
         assertThat(script.notes()).containsExactly("orders は含めていません(Head)");
         assertThat(script.script().lines().filter(line -> line.startsWith("// 注意: "))
                 .map(line -> line.substring("// 注意: ".length()))).containsExactlyElementsOf(script.notes());
@@ -1143,7 +1164,7 @@ public class StubScriptGeneratorTest {
     @ValueSource(strings = { "customer", "versioned", "object" })
     void 隠した項目は除いて同じ型の値を作り理由を示す(String method) {
         maskSecrets();
-        StubScript script = generate(method, new Versioned(1L, 7, "秘密の値"));
+        Made script = generate(method, new Versioned(1L, 7, "秘密の値"));
         assertThat(script.notes()).containsExactly(
                 "secret は含めていません(秘密の値なので隠しました。対象アプリの sidedoor.recording.mask で変えられます)");
         assertThat(script.script()).doesNotContain("秘密の値\"");
@@ -1182,7 +1203,7 @@ public class StubScriptGeneratorTest {
 
     @Test
     void 変換できなければスクリプトは返して理由を示す() {
-        StubScript script = generate("stern", Stern.of("a\u2028b\nTrap"));
+        Made script = generate("stern", Stern.of("a\u2028b\nTrap"));
         assertThat(body(script)).isEqualTo("({value: \"a\\u2028b\\nTrap\"})");
         assertThat(script.notes()).singleElement().asString().startsWith("このままでは戻り値にできません: ")
                 .contains("a b Trap");
@@ -1215,7 +1236,7 @@ public class StubScriptGeneratorTest {
     @ParameterizedTest
     @MethodSource("項目へ直に入れて作る値")
     void ほかの方法で作れなければ項目へ直に入れて作る(String method, Object value, @Nullable String expected) {
-        StubScript script = generate(method, value);
+        Made script = generate(method, value);
         assertThat(script.notes()).isEmpty();
         if (expected != null) {
             assertThat(body(script)).isEqualTo(expected);
@@ -1228,7 +1249,7 @@ public class StubScriptGeneratorTest {
     @Test
     void 項目へ直に入れて作るクラスは必要なものだけにする() {
         Outcome<Customer> done = new Outcome.Done<>(bob());
-        StubScript script = generate("outcome", done);
+        Made script = generate("outcome", done);
         assertThat(script.notes()).isEmpty();
         // Done の項目の型は T なので、中の Customer も指定が要る。
         assertThat(body(script).split("make\\(")).hasSize(3);
@@ -1269,7 +1290,7 @@ public class StubScriptGeneratorTest {
     @MethodSource("exceptions")
     void 例外を投げた呼出しは同じ例外を投げる(RuntimeException thrown, String expected, @Nullable String note) {
         start("string").threw(thrown);
-        StubScript script = generate(0);
+        Made script = generate(0);
         assertThat(body(script)).isEqualTo(expected);
         if (note != null) {
             assertThat(script.notes()).singleElement().asString().startsWith(note);
@@ -1356,7 +1377,7 @@ public class StubScriptGeneratorTest {
     @MethodSource("pairs")
     void 記録と同じ引数のときだけ結果を返しほかの引数では元の処理を行う(@Nullable Object key, @Nullable Object other) {
         start("lookup", key, "x").returned("記録");
-        StubScript script = generate(0);
+        Made script = generate(0);
         assertThat(script.conditional()).isTrue();
         assertThat(script.notes()).isEmpty();
         assertThat(comments(script)).isEmpty();
@@ -1374,7 +1395,7 @@ public class StubScriptGeneratorTest {
         Customer customer = new Customer(1L, name, LocalDate.of(2026, 1, 2), Status.ACTIVE);
         customer.getOrders().add(Stream.of(1));
         start("find", "a").returned(Optional.of(customer));
-        StubScript script = generate(0);
+        Made script = generate(0);
         String note = "orders は含めていません(Head)";
         String title = "// 記録 #1 の find(String) と同じ結果にする\n// 注意: " + note + "\n";
         assertThat(script.notes()).containsExactly(note);
@@ -1421,7 +1442,7 @@ public class StubScriptGeneratorTest {
     @Test
     void 写せない引数は条件に含めず条件にできる引数がなければいつも返す() {
         start("lookup", List.of(1), "x").returned("1");
-        StubScript script = generate(0);
+        Made script = generate(0);
         assertThat(script.conditional()).isTrue();
         assertThat(script.notes()).isEmpty();
         assertThat(comments(script)).containsExactly("// arg0 は、写せない値なので、条件に含めていません");
@@ -1450,7 +1471,7 @@ public class StubScriptGeneratorTest {
     void 比べた呼出しと値の違う引数は条件に含めない() {
         CallRecord counterpart = counterpart("lookup", LocalDateTime.of(2026, 1, 2, 3, 4), "x");
         start("lookup", LocalDateTime.of(2026, 1, 1, 3, 4), "x").returned("1");
-        StubScript script = generate(0, counterpart);
+        Made script = generate(0, counterpart);
         assertThat(script.notes()).isEmpty();
         assertThat(script.script()).endsWith("""
                  と同じ結果にする
@@ -1482,7 +1503,7 @@ public class StubScriptGeneratorTest {
     void 比べた呼出しの写しが消えていれば要約で比べる() {
         CallRecord counterpart = TestCalls.erased(counterpart("lookup", "a", "x"));
         start("lookup", "a", "y").returned("1");
-        StubScript script = generate(0, counterpart);
+        Made script = generate(0, counterpart);
         assertThat(comments(script)).containsExactly("// arg1 は、比べた呼出しと値が違うので、条件に含めていません");
         assertThat(body(script)).contains("if (arg0 === \"a\") return");
         assertThat(invoke("lookup", "a", "z")).isEqualTo("1");
@@ -1495,7 +1516,7 @@ public class StubScriptGeneratorTest {
         CallRecord counterpart = counterpart("lookup", 3, "x");
         start("lookup", 1, "x").returned("1");
         start("lookup", 2, "x").returned("2");
-        StubScript script = generate(1, counterpart);
+        Made script = generate(1, counterpart);
         assertThat(script.notes()).singleElement().asString().startsWith("引数で区別できない呼出しに、結果の違うものがあります");
         assertThat(comments(script)).containsExactly("// arg0 は、比べた呼出しと値が違うので、条件に含めていません");
         assertThat(invoke("lookup", 4, "x")).isEqualTo("2");
@@ -1506,7 +1527,7 @@ public class StubScriptGeneratorTest {
     void 同じ結果になる引数の組は一つの条件にまとめ要求した呼出しの結果を先頭にする() {
         start("lookup", "a", "x").returned("1");
         start("lookup", "b", "y").returned("1");
-        StubScript script = generate(1);
+        Made script = generate(1);
         assertThat(script.notes()).isEmpty();
         assertThat(body(script)).isEqualTo("""
                 const recorded = () => {
@@ -1547,7 +1568,7 @@ public class StubScriptGeneratorTest {
     @Test
     void 同じ結果になる引数の組が多すぎればいつも返す() {
         IntStream.range(0, 50).forEach(i -> start("lookup", i, "x").returned("1"));
-        StubScript script = generate(49);
+        Made script = generate(49);
         assertThat(script.conditional()).isTrue();
         assertThat(script.notes()).isEmpty();
         // 長い条件は、組ごとに改行する。
@@ -1585,7 +1606,7 @@ public class StubScriptGeneratorTest {
         start("lookup", "2", "x").returned("2");
         start("lookup", null, "x").returned(null);
         start("lookup", "e", "x").threw(new IllegalStateException("だめ"));
-        StubScript script = generate(1);
+        Made script = generate(1);
         assertThat(script.notes()).isEmpty();
         assertThat(body(script)).isEqualTo("""
                 const recorded = () => {
@@ -1628,7 +1649,7 @@ public class StubScriptGeneratorTest {
     @Test
     void バイト列の引数は中身で比べ長いものは条件に使わない() {
         start("lookup", new byte[] { 1, 2, 3 }, "").returned("一致");
-        StubScript script = generate(0);
+        Made script = generate(0);
         assertThat(script.conditional()).isTrue();
         assertThat(script.script()).contains(
                 "if (Java.type(\"java.util.Objects\").deepEquals(arg0, Java.type(\"java.util.Base64\").getDecoder().decode(\"AQID\"))");
@@ -1656,7 +1677,7 @@ public class StubScriptGeneratorTest {
 
         // 項目が、包んだ型のとき。
         start("lookup", new Invite(new Email("a@example.com"), "ja"), "").returned("一致");
-        StubScript script = generate(0);
+        Made script = generate(0);
         assertThat(comments(script)).containsExactly("// arg0 は、Invite であることと、email、language で見分けています");
         assertThat(script.script()).contains("arg0?.email?.()?.value?.() === \"a@example.com\"");
         assertThat(invoke("lookup", new Invite(new Email("a@example.com"), "ja"), "")).isEqualTo("一致");
@@ -1670,7 +1691,7 @@ public class StubScriptGeneratorTest {
     void 取得メソッドだけが包んだ型を返すときも中の値で見分ける() {
         start("lookup", 1L, new Invite(new Email("a@example.com"), "ja").email().value()).returned("最初");
         start("describe", new Invitation(new Email("a@example.com"), 1)).returned("一致");
-        StubScript script = generate(1);
+        Made script = generate(1);
         assertThat(script.notes()).isEmpty();
         assertThat(comments(script)).containsExactly("// arg0 は、Invitation であることと、email、invitedBy で見分けています");
         assertThat(script.script()).contains("arg0?.getEmail?.()?.value?.() === \"a@example.com\"");
@@ -1683,7 +1704,7 @@ public class StubScriptGeneratorTest {
     void リクエストの内容を表す項目を読めなければ絞らずに注意を示す() {
         start("lookup", 1L, "a@example.com").returned("最初");
         start("describe", new Notice("a@example.com", 1)).returned("一致");
-        StubScript script = generate(1);
+        Made script = generate(1);
         assertThat(script.notes()).containsExactly(
                 "arg0 の email は、リクエストの内容を表していますが、スクリプトから読めないので、条件に含めていません。別の内容のリクエストにも効くことがあります");
         assertThat(comments(script)).containsExactly("// arg0 は、Notice であることと、invitedBy、state で見分けています");
@@ -1699,6 +1720,11 @@ public class StubScriptGeneratorTest {
         // 最初の呼出し自身では、どの項目も同じになる。
         start("describe", new Notice("a@example.com", 1)).returned("一致");
         assertThat(generate(0).notes()).isEmpty();
+        // 比べた呼出しと値が違えば、読めても条件に含めないので、示さない。
+        CallRecord counterpart = counterpart("describe", new Notice("b@example.com", 1));
+        start("lookup", 1L, "a@example.com").returned("最初");
+        start("describe", new Notice("a@example.com", 1)).returned("一致");
+        assertThat(generate(1, counterpart).notes()).isEmpty();
     }
 
     @Test
@@ -1714,7 +1740,7 @@ public class StubScriptGeneratorTest {
     void 引数で区別できなければ指定した呼出しの結果にして注意を示す() {
         start("describe", List.of(1)).returned("1");
         start("describe", List.of(2)).returned("2");
-        StubScript script = generate(1);
+        Made script = generate(1);
         assertThat(body(script)).isEqualTo("\"2\"");
         assertThat(script.notes()).singleElement().asString().contains("2 回呼ばれ", "引数では区別できません");
 
@@ -1753,7 +1779,7 @@ public class StubScriptGeneratorTest {
     void 結果を写せない呼出しと多すぎる引数の組は元の処理に任せて注意を示す() {
         start("lookup", "a", "x").returned("1");
         start("lookup", "big", "x").returned("a".repeat(10_001));
-        StubScript script = generate(0);
+        Made script = generate(0);
         assertThat(script.notes()).singleElement().asString().contains("String(10001文字)", "元の処理を行います");
         assertThat(invoke("lookup", "big", "x")).isEqualTo("元の処理: big");
 
@@ -1836,7 +1862,7 @@ public class StubScriptGeneratorTest {
         return variable + " instanceof Java.type(\"" + type.getName() + "\")";
     }
 
-    private static void assertCondition(StubScript script, List<String> conditions) {
+    private static void assertCondition(Made script, List<String> conditions) {
         String line = String.join(" && ", conditions);
         assertThat(conditions).isNotEmpty();
         assertThat(body(script))
@@ -1848,7 +1874,7 @@ public class StubScriptGeneratorTest {
     void オブジェクトの引数は中の値が同じときだけ結果を返す(Object recorded, Object same, Object other,
             List<String> conditions, String items) {
         start("describe", recorded).returned("記録");
-        StubScript script = generate(0);
+        Made script = generate(0);
         assertThat(script.conditional()).isTrue();
         assertThat(script.notes()).isEmpty();
         assertThat(comments(script)).containsExactly(
@@ -1873,7 +1899,7 @@ public class StubScriptGeneratorTest {
     void 宣言の型が広い引数ではクラスも条件にして中の値が同じ別のクラスでは元の処理を行う(String method) {
         start(method, new Placed("A1")).returned("記録");
         start(method, new Placed("A2")).returned("記録");
-        StubScript script = generate(0);
+        Made script = generate(0);
         assertThat(script.notes()).isEmpty();
         assertThat(script.script()).endsWith("""
                  と同じ結果にする
@@ -1924,7 +1950,7 @@ public class StubScriptGeneratorTest {
         Invoice invoice = new Invoice(1L, "a");
         Draft draft = new Draft(1L, "a");
         start("bill", invoice).returned("記録");
-        StubScript script = generate(0);
+        Made script = generate(0);
         assertThat(comments(script)).containsExactly("// arg0 は、id、title で見分けています");
         assertCondition(script, List.of("arg0?.getId?.() === 1", "arg0?.getTitle?.() === \"a\""));
         assertThat(invoke("bill", invoice)).isEqualTo("記録");
@@ -1940,7 +1966,7 @@ public class StubScriptGeneratorTest {
     }
 
     /** 記録した呼出しから作り、そのまま登録する。 */
-    private StubScript generateSave(Class<?> store) {
+    private Made generateSave(Class<?> store) {
         TestCalls.start(recording, new CallTarget(store.getName(), "save(java.lang.Object)"),
                 new Slip("A1", "C1", 2, BigDecimal.ONE, null)).returned("記録");
         return generate(0);
@@ -1948,7 +1974,7 @@ public class StubScriptGeneratorTest {
 
     @Test
     void 総称型の引数は対象のクラスで解決した型が記録したクラスならクラスを条件にしない() {
-        StubScript script = generateSave(SlipStore.class);
+        Made script = generateSave(SlipStore.class);
         assertThat(comments(script)).containsExactly("// arg0 は、slipNo、customerId、quantity、amount で見分けています");
         assertThat(body(script)).doesNotContain("instanceof");
         AspectJProxyFactory factory = new AspectJProxyFactory(new SlipStoreImpl());
@@ -1975,7 +2001,7 @@ public class StubScriptGeneratorTest {
     void 使える項目のないオブジェクトは条件に含めない(Object value) {
         String comment = "arg0 は、スクリプトから読める単純な値がないので、条件に含めていません";
         start("describe", value).returned("1");
-        StubScript script = generate(0);
+        Made script = generate(0);
         assertThat(script.conditional()).isFalse();
         assertThat(script.notes()).isEmpty();
         assertThat(script.script()).endsWith(" と同じ結果にする\n// " + comment
@@ -2002,7 +2028,7 @@ public class StubScriptGeneratorTest {
         for (Object other : Arrays.asList(null, "a", new Count(1))) {
             start("lookup", new Mark('a'), "x").returned("1");
             start("lookup", other, "x").returned("1");
-            StubScript script = generate(0);
+            Made script = generate(0);
             assertThat(comments(script)).containsExactly("// " + comment);
             assertThat(body(script)).contains("if (arg1 === \"x\") return \"1\"");
             start("lookup", other, "x").returned("1");
@@ -2017,7 +2043,7 @@ public class StubScriptGeneratorTest {
         Slip slip = new Slip("A1", "C1", 2, new BigDecimal("1.50"), null);
         start("lookup", "C1", "A1").returned("最初");
         start("enter", slip).returned("記録");
-        StubScript script = generate(1);
+        Made script = generate(1);
         assertThat(comments(script)).containsExactly("// arg0 は、slipNo、customerId で見分けています");
         assertCondition(script, List.of("arg0?.slipNo?.() === \"A1\"", "arg0?.customerId?.() === \"C1\""));
         assertThat(invoke("enter", new Slip("A1", "C1", 9, new BigDecimal("9"), "ほか"))).isEqualTo("記録");
@@ -2050,7 +2076,7 @@ public class StubScriptGeneratorTest {
         // 型か表記が違えば、同じ値ではない。
         start("lookup", 1L, "2").returned("最初");
         start("total", wide).returned("記録");
-        StubScript script = generate(1);
+        Made script = generate(1);
         assertThat(comments(script)).containsExactly("// arg0 は、a、b、c、d、e、f、g、h、i、j で見分けています");
         assertThat(invoke("total", new Wide(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0, 0))).isEqualTo("記録");
         assertThat(invoke("total", new Wide(1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 11, 12))).asString()
@@ -2061,6 +2087,12 @@ public class StubScriptGeneratorTest {
         start("total", wide).returned("記録");
         start("total", Wide.from(21)).returned("記録");
         assertThat(comments(generate(1))).containsExactly("// arg0 は、a、b、c、d、e、f、g、h、i、j で見分けています");
+
+        // 引数そのものが同じ値でも、項目は絞らない。
+        start("lookup", "x", "").returned("最初");
+        start("enterAs", new Slip("A1", "C1", 2, BigDecimal.ONE, null), "x").returned("記録");
+        assertThat(comments(generate(1)))
+                .containsExactly("// arg0 は、slipNo、customerId、quantity、amount で見分けています");
     }
 
     @Test
@@ -2068,7 +2100,7 @@ public class StubScriptGeneratorTest {
         start("lookup", 1, "").returned("最初");
         start("total", Wide.from(1)).returned("1");
         start("total", new Wide(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0)).returned("2");
-        StubScript script = generate(1);
+        Made script = generate(1);
         assertThat(script.notes()).isEmpty();
         assertThat(comments(script)).containsExactly("// arg0 は、a、b、c、d、e、f、g、h、i、j、k、l で見分けています");
         assertThat(invoke("total", Wide.from(1))).isEqualTo("1");
@@ -2080,7 +2112,7 @@ public class StubScriptGeneratorTest {
     void 比べた呼出しと値の違う項目は条件に含めない() {
         CallRecord counterpart = counterpart("describe", new Slip("A1", "C1", 3, new BigDecimal("1.5"), null));
         start("describe", new Slip("A1", "C1", 2, new BigDecimal("1.50"), null)).returned("1");
-        StubScript script = generate(0, counterpart);
+        Made script = generate(0, counterpart);
         assertThat(script.notes()).isEmpty();
         assertThat(comments(script)).containsExactly("// arg0 は、Slip であることと、slipNo、customerId で見分けています");
         assertThat(invoke("describe", new Slip("A1", "C1", 4, new BigDecimal("4"), null))).isEqualTo("1");
@@ -2109,7 +2141,7 @@ public class StubScriptGeneratorTest {
                 .containsExactly("// arg0 は、slipNo、customerId、quantity、amount で見分けています");
 
         start("enterAs", new Slip("A1", "C1", 2, BigDecimal.TWO, null), "x").returned("1");
-        StubScript script = generate(0, erased);
+        Made script = generate(0, erased);
         assertThat(comments(script)).containsExactly("// arg0 は、比べた呼出しと値が違うので、条件に含めていません");
         assertThat(body(script)).contains("if (arg1 === \"x\") return");
     }
@@ -2119,7 +2151,7 @@ public class StubScriptGeneratorTest {
         start("lookup", "A1", "C2").returned("最初");
         start("link", new Slip("A1", "C1", 2, BigDecimal.ONE, null), new Slip("B1", "C2", 3, BigDecimal.TWO, null))
                 .returned("記録");
-        StubScript script = generate(1);
+        Made script = generate(1);
         assertThat(comments(script)).containsExactly("// arg0 は、Slip であることと、slipNo で見分けています",
                 "// arg1 は、Slip であることと、customerId で見分けています");
         assertCondition(script, List.of(isInstance("arg0", Slip.class), "arg0?.slipNo?.() === \"A1\"",
@@ -2146,7 +2178,7 @@ public class StubScriptGeneratorTest {
         start("enterAs", new Slip("A1", "長い顧客の番号", 1, BigDecimal.ONE, null), "x").returned("1");
         start("enterAs", new Slip("A2", "長い顧客の番号", 2, BigDecimal.ONE, null), "x").returned("1");
         start("enterAs", new Slip("A3", "C1", 3, BigDecimal.ONE, null), "x").returned("2");
-        StubScript script = generate(0);
+        Made script = generate(0);
         assertThat(script.notes()).isEmpty();
         assertThat(body(script)).isEqualTo("""
                 const recorded = () => {
@@ -2178,7 +2210,7 @@ public class StubScriptGeneratorTest {
     void 結果が違うときに見分けに使えない項目があれば注意を示す() {
         start("enter", new Slip("A1", "C1", 1, BigDecimal.ONE, "a")).returned("1");
         start("enter", new Slip("A2", "C1", 1, BigDecimal.ONE, null)).returned("2");
-        StubScript script = generate(0);
+        Made script = generate(0);
         assertThat(script.notes()).containsExactly("arg0 の memo は、見分けに使えないので、条件に含めていません");
         assertThat(comments(script)).containsExactly("// arg0 は、slipNo、customerId、quantity、amount で見分けています");
 
@@ -2192,12 +2224,18 @@ public class StubScriptGeneratorTest {
         start("describe", new Form("a", Status.ACTIVE, 1L)).returned("2");
         assertThat(generate(0).notes())
                 .containsExactly("arg0 の value の型が呼出しによって違うので、正しく分けられないことがあります");
+
+        // 値を包む型が違えば、中の値の読み方も違う。
+        start("describe", new Form("a", Status.ACTIVE, new Email("a@example.com"))).returned("1");
+        start("describe", new Form("a", Status.ACTIVE, new Placed("a@example.com"))).returned("2");
+        assertThat(generate(0).notes()).containsExactly("arg0 の value は、見分けに使えないので、条件に含めていません",
+                "引数で区別できない呼出しに、結果の違うものがあります。そのうちの1つの結果を返します");
     }
 
     @Test
     void 項目の組が多すぎれば見分けに使う項目を示さずいつも返す() {
         IntStream.range(0, 51).forEach(i -> start("describe", new Count(i)).returned("1"));
-        StubScript script = generate(0);
+        Made script = generate(0);
         assertThat(script.conditional()).isFalse();
         assertThat(comments(script)).containsExactly("// 引数の組が 51 あるので、引数によらず、いつもこの結果を返します");
     }
@@ -2221,7 +2259,7 @@ public class StubScriptGeneratorTest {
     void 大文字と小文字を区別しないMapは区別するものになることを示す() {
         LinkedCaseInsensitiveMap<Object> row = new LinkedCaseInsensitiveMap<>();
         row.put("ORDER_NO", "A-1");
-        StubScript script = generate("row", row);
+        Made script = generate("row", row);
         assertThat(body(script)).isEqualTo("({ORDER_NO: \"A-1\"})");
         assertThat(script.notes()).containsExactly("戻り値 は、キーの大文字と小文字を区別する Map になります(記録では区別しません)");
         assertThat(generate("row", Map.of("ORDER_NO", "A-1")).notes()).isEmpty();
@@ -2234,7 +2272,7 @@ public class StubScriptGeneratorTest {
         CallRecording call = start("describe", registration);
         registration.id = 5L;
         call.returned("1");
-        StubScript script = generate(0);
+        Made script = generate(0);
         assertThat(script.notes()).containsExactly("arg0 の id は、元の処理が書き換えますが、このスタブでは書き換えません");
         assertThat(script.script()).contains("\n// 注意: arg0 の id は、元の処理が書き換えますが");
         assertThat(script.unconditional()).isNotNull();
@@ -2274,7 +2312,7 @@ public class StubScriptGeneratorTest {
         LocalDate today = LocalDate.of(2026, 1, 2);
         start("describe", "C1").returned("最初");
         start("lookup", today, "C1").returned("1");
-        StubScript script = generate(1);
+        Made script = generate(1);
         assertThat(script.notes()).isEmpty();
         assertThat(comments(script)).containsExactly("// arg0 は、日付や日時で、リクエストの内容に同じ値がないので、条件に含めていません");
         assertThat(body(script)).contains("if (arg1 === \"C1\") return \"1\"");
@@ -2304,7 +2342,7 @@ public class StubScriptGeneratorTest {
                 new Holder(new Holder(List.of(new Tags(Set.of("a")), delivery))))) {
             start("describe", request).returned("最初");
             start("lookup", delivery, "C1").returned("1");
-            StubScript script = generate(1);
+            Made script = generate(1);
             assertThat(comments(script)).as("%s", request).isEmpty();
             assertThat(body(script)).contains("String(arg0) === \"2026-01-02\" && arg1 === \"C1\"");
         }
@@ -2320,11 +2358,25 @@ public class StubScriptGeneratorTest {
         start("describe", "C1").returned("最初");
         start("lookup", day, "C1").returned("1");
         start("lookup", day.plusDays(1), "C1").returned("2");
-        StubScript script = generate(1);
+        Made script = generate(1);
         assertThat(script.notes()).containsExactly(
                 "arg0 は、日付や日時で、リクエストの内容に同じ値がないので、日が変わると、このスタブが効かなくなることがあります");
         assertThat(invoke("lookup", day, "C1")).isEqualTo("1");
         assertThat(invoke("lookup", day.plusDays(1), "C1")).isEqualTo("2");
+        // 型も違えば、どちらも示す。
+        start("describe", "C1").returned("最初");
+        start("lookup", day, "C1").returned("1");
+        start("lookup", day.atStartOfDay(), "C1").returned("2");
+        assertThat(generate(1).notes()).containsExactly(
+                "arg0 は、日付や日時で、リクエストの内容に同じ値がないので、日が変わると、このスタブが効かなくなることがあります",
+                "arg0 の型が呼出しによって違うので、正しく分けられないことがあります");
+        // 日付がどの呼出しでも同じなら、見分けるのに役立たない。
+        start("describe", "C1").returned("最初");
+        start("lookup", day, "C1").returned("1");
+        start("lookup", day, "C2").returned("2");
+        script = generate(1);
+        assertThat(script.notes()).isEmpty();
+        assertThat(comments(script)).containsExactly("// arg0 は、日付や日時で、リクエストの内容に同じ値がないので、条件に含めていません");
         // 結果が同じなら、外しても困らない。
         start("describe", "C1").returned("最初");
         start("lookup", day, "C1").returned("1");
@@ -2339,7 +2391,7 @@ public class StubScriptGeneratorTest {
         start("describe", "P2").returned("2");
         start("describe", "P1").returned("1");
         RequestRecord record = finish();
-        assertThat(record.calls()).extracting(call -> generator.generate(record, call, null).name())
+        assertThat(record.calls()).extracting(call -> Made.of(generator.generate(record, call, null)).name())
                 .containsOnly("P1;P2");
         start("describe", "P1").returned("1");
         start("describe", "P3").returned("2");

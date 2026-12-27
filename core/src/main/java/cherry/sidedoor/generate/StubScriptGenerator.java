@@ -38,6 +38,7 @@ import cherry.sidedoor.SidedoorException;
 import cherry.sidedoor.generate.ProposedStub.Kind;
 import cherry.sidedoor.generate.ResultScripts.Code;
 import cherry.sidedoor.generate.ResultScripts.Outcome;
+import cherry.sidedoor.generate.StubScript.Conditional;
 import cherry.sidedoor.generate.StubScript.Form;
 import cherry.sidedoor.record.CallRecord;
 import cherry.sidedoor.record.CallTarget;
@@ -84,6 +85,20 @@ public class StubScriptGenerator {
     }
 
     /**
+     * どちらの形のスクリプトを作るのにも使う材料。
+     *
+     * @param title スクリプトの先頭に書く題
+     * @param notes どちらの形にも付ける注意
+     * @param code 要求された呼出しの結果
+     * @param calls 同じメソッドのすべての呼出し。先頭は、要求された呼出し
+     * @param uniform どの呼出しも同じ結果か
+     * @param outcomes 引数の組ごとの結果。先頭は、要求された呼出しのもの
+     */
+    private record Material(String title, List<String> notes, Code code, List<CallRecord> calls, boolean uniform,
+            ArgumentKeys keys, Map<List<ValueSnapshot>, Outcome> outcomes) {
+    }
+
+    /**
      * スタブの案を作る。登録はしない。
      *
      * @param call {@code record} の中の呼出し
@@ -94,35 +109,33 @@ public class StubScriptGenerator {
             RegisteredScripts registered) {
         StubScript made = generate(record, call, counterpart == null ? null : counterpart.call());
         List<ProposedStub.Form> forms = new ArrayList<>();
-        if (made.conditional()) {
-            List<String> warnings = new ArrayList<>();
+        Conditional conditional = made.conditional();
+        if (conditional != null) {
+            List<String> warnings = conditional.warnings();
             // 日時のように毎回変わる引数なら、条件から外れてよい。内容の違うリクエストでは、見分けに要る引数まで外れる。
             if (counterpart != null && counterpart.record().differsInArguments(record)
                     && !counterpart.call().arguments().equals(call.arguments())) {
-                warnings.add("引数の違うリクエストと比べたので、値の違う引数を条件から外しています。残りの引数が同じなら、ほかの処理にもこの結果を返します");
-            } else {
-                warnings.addAll(made.warnings());
+                warnings = List.of("引数の違うリクエストと比べたので、値の違う引数を条件から外しています。残りの引数が同じなら、ほかの処理にもこの結果を返します");
             }
-            forms.add(proposed(Kind.CONDITIONAL, made.name(), new Form(made.script(), made.notes()), warnings,
-                    registered.script(call.target(), made.name())));
+            forms.add(proposed(Kind.CONDITIONAL, conditional.name(), conditional.form(), warnings,
+                    registered.script(call.target(), conditional.name())));
         }
-        List<String> warnings = new ArrayList<>();
-        if (!call.arguments().isEmpty()) {
-            warnings.add("引数によらず、いつもこの結果を返すので、ほかの処理でも、元の処理を行わなくなります");
-        }
+        List<String> warnings = call.arguments().isEmpty() ? List.of()
+                : List.of("引数によらず、いつもこの結果を返すので、ほかの処理でも、元の処理を行わなくなります");
         // 名前なしは最後に動くので、条件に合うときだけ返すほかのスタブを隠さない。
-        forms.add(proposed(Kind.UNCONDITIONAL, "", made.unconditional() == null ? new Form(made.script(), made.notes())
-                : made.unconditional(), warnings, registered.script(call.target(), "")));
+        forms.add(proposed(Kind.UNCONDITIONAL, "", made.unconditional(), warnings,
+                registered.script(call.target(), "")));
         return new ProposedStub(made.className(), made.method(), forms);
     }
 
     /** @param existing いま同じ名前で登録してあるスクリプト。なければ null */
     private static ProposedStub.Form proposed(Kind kind, String name, Form form, List<String> warnings,
             @Nullable String existing) {
+        List<String> all = new ArrayList<>(warnings);
         if (existing != null && !existing.strip().equals(form.script().strip())) {
-            warnings.add(name.isEmpty() ? "登録すると、いまの名前のないスタブと置き換わります" : "登録すると、いまの同じ名前のスタブと置き換わります");
+            all.add(name.isEmpty() ? "登録すると、いまの名前のないスタブと置き換わります" : "登録すると、いまの同じ名前のスタブと置き換わります");
         }
-        return new ProposedStub.Form(kind, name.isEmpty() ? null : name, form.script(), form.notes(), warnings);
+        return new ProposedStub.Form(kind, name.isEmpty() ? null : name, form.script(), form.notes(), all);
     }
 
     /**
@@ -156,47 +169,66 @@ public class StubScriptGenerator {
                 counterpart, uniform);
         Map<List<ValueSnapshot>, Outcome> outcomes = new LinkedHashMap<>();
         calls.forEach(each -> outcomes.putIfAbsent(keys.values(each), Outcome.of(each)));
-        boolean conditional = !keys.isEmpty() && (!uniform || outcomes.size() <= MAX_BRANCHES);
-        List<String> comments = new ArrayList<>(keys.comments(conditional));
 
-        String title = "// 記録 #%d の %s と同じ結果にする".formatted(record.number(), MethodNotation.shortened(method));
-        Set<String> notes = new LinkedHashSet<>();
+        List<String> notes = new ArrayList<>();
         if (record.truncated()) {
             notes.add("呼出しが多すぎて途中から記録していないので、後の呼出しとは結果が違うかもしれません");
         }
         notes.addAll(sideEffects(calls));
-        Set<String> unconditionalNotes = new LinkedHashSet<>(notes);
-        if (!uniform) {
-            unconditionalNotes.add("同じメソッドが %d 回呼ばれ、結果が違いますが、%sどの呼出しにも、この結果を返します"
-                    .formatted(calls.size(), conditional ? "" : "引数では区別できません。"));
-        }
-        unconditionalNotes.addAll(code.notes());
-        if (!conditional) {
-            if (!call.argumentValues().isEmpty()) {
-                comments.add("%sので、引数によらず、いつもこの結果を返します".formatted(keys.isEmpty()
-                        ? "条件にできる引数がない" : "引数の組が %d ある".formatted(outcomes.size())));
-            }
-            Form form = compose(title, unconditionalNotes, comments, code.script());
-            return new StubScript(className, call.target().method(), "", form.script(), form.notes(), List.of(), false,
-                    null);
-        }
-        notes.addAll(keys.warnings());
-        if (!uniform) {
+        Material material = new Material(
+                "// 記録 #%d の %s と同じ結果にする".formatted(record.number(), MethodNotation.shortened(method)), notes, code,
+                calls, uniform, keys, outcomes);
+        String obstacle = keys.isEmpty() ? "条件にできる引数がない"
+                : uniform && outcomes.size() > MAX_BRANCHES ? "引数の組が %d ある".formatted(outcomes.size()) : null;
+        return new StubScript(className, call.target().method(),
+                obstacle == null ? conditional(material, request, returnType) : null, unconditional(material, obstacle));
+    }
+
+    /** 記録と同じ引数のときだけ結果を返す形を作る。 */
+    private Conditional conditional(Material material, RequestValues request, MethodParameter returnType) {
+        List<CallRecord> calls = material.calls();
+        ArgumentKeys keys = material.keys();
+        Map<List<ValueSnapshot>, Outcome> outcomes = material.outcomes();
+        Set<String> notes = new LinkedHashSet<>(material.notes());
+        notes.addAll(keys.notes());
+        if (!material.uniform()) {
             notes.addAll(keys.doubts());
             if (calls.stream().anyMatch(each -> !Outcome.of(each).equals(outcomes.get(keys.values(each))))) {
                 notes.add("引数で区別できない呼出しに、結果の違うものがあります。そのうちの1つの結果を返します");
             }
         }
+        Outcome requested = Outcome.of(calls.getFirst());
         String body = branches(outcomes, keys,
-                outcome -> outcome.equals(requested) ? code : results.write(outcome, returnType), notes);
-        Form form = compose(title, notes, comments, body);
-        String warning = request.sharedWarning(this::parameterName);
+                outcome -> outcome.equals(requested) ? material.code() : results.write(outcome, returnType), notes);
+        List<String> comments = Stream.concat(keys.unused().stream(), keys.used().stream()).toList();
         // どの呼出しから作っても同じ名前になるよう、呼び出した順にする。
         List<List<ValueSnapshot>> sets = calls.stream().sorted(Comparator.comparingInt(CallRecord::index))
                 .map(keys::values).distinct().toList();
-        return new StubScript(className, call.target().method(), StubNames.of(sets), form.script(), form.notes(),
-                warning == null ? List.of() : List.of(warning), true,
-                compose(title, unconditionalNotes, List.of(), code.script()));
+        String warning = request.sharedWarning(this::parameterName);
+        return new Conditional(StubNames.of(sets), compose(material.title(), notes, comments, body),
+                warning == null ? List.of() : List.of(warning));
+    }
+
+    /**
+     * 引数によらず、いつも結果を返す形を作る。
+     *
+     * @param obstacle 条件を付けられない理由。付けられるなら null
+     */
+    private static Form unconditional(Material material, @Nullable String obstacle) {
+        List<CallRecord> calls = material.calls();
+        Set<String> notes = new LinkedHashSet<>(material.notes());
+        if (!material.uniform()) {
+            notes.add("同じメソッドが %d 回呼ばれ、結果が違いますが、%sどの呼出しにも、この結果を返します"
+                    .formatted(calls.size(), obstacle == null ? "" : "引数では区別できません。"));
+        }
+        notes.addAll(material.code().notes());
+        List<String> comments = new ArrayList<>();
+        // 条件を付けた形があれば、条件に含めなかった引数は、そちらに書く。
+        if (obstacle != null && !calls.getFirst().argumentValues().isEmpty()) {
+            comments.addAll(material.keys().unused());
+            comments.add(obstacle + "ので、引数によらず、いつもこの結果を返します");
+        }
+        return compose(material.title(), notes, comments, material.code().script());
     }
 
     /** 元の処理が、引数のオブジェクトを書き換えること。採番した番号を入れる処理などで、スタブにすると、番号のないまま先へ進む。 */
@@ -222,7 +254,7 @@ public class StubScriptGenerator {
     /**
      * スクリプトの全体を作る。
      *
-     * @param comments 応答には含めず、スクリプトだけに書くもの
+     * @param comments 応答には含めず、スクリプトだけに書くもの。{@code notes} にもあれば書かない
      */
     private static Form compose(String title, Set<String> notes, List<String> comments, String body) {
         List<String> lines = limit(notes);
@@ -232,7 +264,11 @@ public class StubScriptGenerator {
                 Stream.of(body)).flatMap(Function.identity()).collect(Collectors.joining("\n")), lines);
     }
 
-    /** 引数で分ける。同じ結果になる引数の組は、1つの条件にまとめる。 */
+    /**
+     * 引数で分ける。同じ結果になる引数の組は、1つの条件にまとめる。
+     *
+     * @param notes 記録と同じにならない点を加える先
+     */
     private static String branches(Map<List<ValueSnapshot>, Outcome> outcomes, ArgumentKeys keys,
             Function<Outcome, Code> write, Set<String> notes) {
         if (outcomes.size() > MAX_BRANCHES) {
