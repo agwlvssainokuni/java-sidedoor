@@ -49,7 +49,7 @@ tasks.jar {
     }
 }
 
-// 手元や社内の Maven リポジトリへ入れるため(公開リポジトリへは出さない)。
+// 手元や社内の Maven リポジトリへ入れるため(公開リポジトリへは出さない)。配るのは、下の zip。
 publishing {
     publications {
         create<MavenPublication>("core") {
@@ -57,4 +57,29 @@ publishing {
             artifactId = "java-sidedoor-core"
         }
     }
+}
+
+// 配布用の zip。展開した所が、そのまま Maven リポジトリになる。
+// 版の一覧(maven-metadata)は入れない。~/.m2/repository に展開したとき、そこにある一覧を上書きしてしまうため。
+val corePublication = publishing.publications.getByName<MavenPublication>("core")
+val mavenZip by tasks.registering(Zip::class) {
+    description = "core を、Maven リポジトリの形の zip にする。"
+    archiveFileName = "java-sidedoor-core-maven.zip"
+    destinationDirectory = layout.buildDirectory.dir("libs")
+
+    val base = "${corePublication.groupId.replace('.', '/')}/${corePublication.artifactId}/${corePublication.version}"
+    val name = "${corePublication.artifactId}-${corePublication.version}"
+    into(base) {
+        from(tasks.jar) { rename { "$name.jar" } }
+        from(tasks.named<GenerateMavenPom>("generatePomFileForCorePublication").map { it.destination }) {
+            rename { "$name.pom" }
+        }
+        from(tasks.named<GenerateModuleMetadata>("generateMetadataFileForCorePublication").map { it.outputFile }) {
+            rename { "$name.module" }
+        }
+    }
+}
+
+tasks.assemble {
+    dependsOn(mavenZip)
 }

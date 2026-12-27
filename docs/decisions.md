@@ -127,7 +127,7 @@
 | T-TEC-3 | 結果の直列化 | ライブラリ専用に設定した Jackson 3 | 対象アプリの JSON 設定に左右されない |
 | T-TEC-4 | Web コンソール | Spring Boot + Spring Security。中継は JDK の `HttpClient` による小さな実装。画面は React + TypeScript + Vite と自前の CSS | 中継の対象が1つなので、ゲートウェイ製品は要らない |
 | T-TEC-5 | CLI | Picocli + JDK の `HttpClient` + Jackson。Spring は使わず、単独で動く jar として配布する | 起動が速い |
-| T-TEC-6 | 配布 | `core` は公開リポジトリへは出さず、タグの版を取り出して、手元や社内の Maven リポジトリへ入れる。`cli` と `webconsole` の jar は GitHub Releases に置く。2026-12-27 に、Releases に置くようにした | `core` を公開リポジトリに置かないのは、本番へ混入する機会を減らすため。`cli` と `webconsole` は対象アプリに入らない。`webconsole` は、自分で作ると Node.js が要る |
+| T-TEC-6 | 配布 | `core` は公開リポジトリへは出さず、Maven リポジトリの形の zip にして、`cli` と `webconsole` の jar と一緒に GitHub Releases に置く。2026-12-27 に、Releases に置くようにした | `core` を公開リポジトリに置かないのは、本番へ混入する機会を減らすため。zip なら、使う人がビルドせずに、手元や社内の Maven リポジトリへ入れられる。`cli` と `webconsole` は対象アプリに入らない。`webconsole` は、自分で作ると Node.js が要る |
 | T-TEC-7 | null 安全性の検査 | 全モジュールの全パッケージに JSpecify の `@NullMarked` を付け、NullAway(Error Prone)で検査する。使われていない import も Error Prone で検査する。違反と警告はコンパイルエラーとする。テストは null の検査の対象外とする | 注釈と実装の食い違いをビルドで検出する。テストは異常系で意図して null を扱う |
 | T-TEC-8 | ライセンスヘッダの検査 | Spotless で、Java・`*.gradle.kts`・フロントエンドと e2e の TypeScript・CSS のヘッダだけを検査し、`check` に含める。コードの整形規則は入れない | ヘッダの付け忘れをビルドで検出する |
 | T-TEC-9 | CI | GitHub Actions で、main への push と pull request のたびに、Linux・macOS・Windows で `./gradlew build` を行い、Linux では jar から結合テスト(e2e)も行う。2 つの job は並行して動かす | OS ごとの差(改行、パス、シンボリックリンクなど)を早く見つける。結合テストは実ブラウザを要するので Linux だけにする |
