@@ -139,9 +139,8 @@ final class RecordCommand {
 
     /** start、stop、status は、同じ形の応答を返す。 */
     abstract static class Recording extends SingleCommand {
-        @Override
-        String path() {
-            return "/recording";
+        Recording(String httpMethod, @Nullable String jsonBody) {
+            super(httpMethod, "/recording", jsonBody);
         }
 
         @Override
@@ -152,48 +151,29 @@ final class RecordCommand {
 
     @Command(name = "start", description = "記録を始める")
     static final class Start extends Recording {
-        @Override
-        String httpMethod() {
-            return "PUT";
-        }
-
-        @Override
-        String jsonBody() {
-            return "{\"enabled\":true}";
+        Start() {
+            super("PUT", "{\"enabled\":true}");
         }
     }
 
     @Command(name = "stop", description = "記録を止める(記録は残る)")
     static final class Stop extends Recording {
-        @Override
-        String httpMethod() {
-            return "PUT";
-        }
-
-        @Override
-        String jsonBody() {
-            return "{\"enabled\":false}";
+        Stop() {
+            super("PUT", "{\"enabled\":false}");
         }
     }
 
     @Command(name = "status", description = "記録しているかと、隠す値の名前を表示する")
     static final class Status extends Recording {
-        @Override
-        String httpMethod() {
-            return "GET";
+        Status() {
+            super("GET", null);
         }
     }
 
     @Command(name = "list", description = "記録したリクエストを、新しい順に一覧する")
     static final class ListRecords extends SingleCommand {
-        @Override
-        String httpMethod() {
-            return "GET";
-        }
-
-        @Override
-        String path() {
-            return "/records";
+        ListRecords() {
+            super("GET", "/records");
         }
 
         @Override
@@ -223,14 +203,8 @@ final class RecordCommand {
         @Parameters(paramLabel = "ID", description = "record list に出る番号(12)か、記録の id")
         String id;
 
-        @Override
-        String httpMethod() {
-            return "GET";
-        }
-
-        @Override
-        String path() {
-            return "/record";
+        Show() {
+            super("GET", "/record");
         }
 
         @Override
@@ -274,14 +248,8 @@ final class RecordCommand {
         @Mixin
         final Pair pair = new Pair();
 
-        @Override
-        String httpMethod() {
-            return "GET";
-        }
-
-        @Override
-        String path() {
-            return "/comparison";
+        Compare() {
+            super("GET", "/comparison");
         }
 
         @Override
@@ -350,14 +318,8 @@ final class RecordCommand {
 
     @Command(name = "clear", description = "記録をすべて消す")
     static final class Clear extends SingleCommand {
-        @Override
-        String httpMethod() {
-            return "DELETE";
-        }
-
-        @Override
-        String path() {
-            return "/records";
+        Clear() {
+            super("DELETE", "/records");
         }
 
         @Override

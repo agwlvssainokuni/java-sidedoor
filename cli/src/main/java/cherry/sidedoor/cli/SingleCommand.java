@@ -26,17 +26,25 @@ import tools.jackson.databind.JsonNode;
 /** API を1回呼んで結果を出すコマンドの共通部分。失敗(HTTP エラー、接続エラー)は終了コード 1。 */
 abstract class SingleCommand extends BaseCommand {
 
-    abstract String httpMethod();
+    private final String httpMethod;
 
-    abstract String path();
+    private final String path;
+
+    private final @Nullable String jsonBody;
+
+    SingleCommand(String httpMethod, String path) {
+        this(httpMethod, path, null);
+    }
+
+    SingleCommand(String httpMethod, String path, @Nullable String jsonBody) {
+        this.httpMethod = httpMethod;
+        this.path = path;
+        this.jsonBody = jsonBody;
+    }
 
     /** 要求のクエリ。引数に誤りがあれば ParameterException を投げる(まだ API は呼ばない)。 */
     Map<String, String> query() {
         return Map.of();
-    }
-
-    @Nullable String jsonBody() {
-        return null;
     }
 
     abstract List<String> textLines(JsonNode body);
@@ -47,7 +55,7 @@ abstract class SingleCommand extends BaseCommand {
         Map<String, String> query = query();
         Api.Reply reply;
         try (Api api = new Api(settings)) {
-            reply = api.call(httpMethod(), path(), query, jsonBody());
+            reply = api.call(httpMethod, path, query, jsonBody);
         }
         JsonNode body = reply.body();
         if (body == null || !reply.ok()) {

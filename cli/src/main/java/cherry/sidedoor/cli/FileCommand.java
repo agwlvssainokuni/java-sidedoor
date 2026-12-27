@@ -46,7 +46,7 @@ abstract class FileCommand extends BaseCommand {
      *
      * @param errors 外さなかったか、外せなかった理由
      */
-    record Removal(List<StubCommand.Target> removed, List<String> errors) {
+    record Removal(List<Target> removed, List<String> errors) {
     }
 
     /**
@@ -151,7 +151,7 @@ abstract class FileCommand extends BaseCommand {
         }
         if (removal != null) {
             var removed = doc.putArray("removed");
-            for (StubCommand.Target stub : removal.removed()) {
+            for (Target stub : removal.removed()) {
                 stub.query().forEach(removed.addObject()::put);
             }
             if (!removal.errors().isEmpty()) {
@@ -167,7 +167,7 @@ abstract class FileCommand extends BaseCommand {
         for (Result r : results) {
             out.println((r.ok() ? "OK " : "NG ") + r.file().path());
             String notation = Json.str(r.response(), "method");
-            String target = r.file().named(notation == null ? r.file().method() : notation);
+            String target = Target.named(notation == null ? r.file().method() : notation, r.file().name());
             out.println(Render.indent("target: " + r.file().className() + "#" + target, "  "));
             for (String d : r.details()) {
                 out.println(Render.indent(d, "  "));
