@@ -189,7 +189,7 @@
 - [x] 確実に効かないと分かるスタブは、登録したときに理由を知らせる
 - [ ] 版を付けてリリースする
   - [x] タグから Web コンソールと CLI の jar を作り、GitHub Releases に出す仕組みと、変更点(`CHANGELOG.md`)
-  - [ ] core と Web コンソールの版を画面に出し、違っていれば知らせる
+  - [x] core と Web コンソールの版を画面に出し、違っていれば知らせる
   - [ ] 最初の版(0.0.0)を出す
 
 ## 検証の記録
@@ -198,10 +198,10 @@
 
 | 対象 | 件数 |
 | :--- | ---: |
-| core(JUnit) | 1567 |
+| core(JUnit) | 1568 |
 | demo(JUnit) | 77 |
 | cli(JUnit) | 80 |
 | webconsole サーバ(JUnit) | 41 |
-| webconsole 画面(Vitest) | 444 |
+| webconsole 画面(Vitest) | 450 |
 | integration(JUnit) | 111 |
-| e2e(Playwright、共有キーなし・あり) | 113 |
+| e2e(Playwright、共有キーなし・あり) | 115 |
