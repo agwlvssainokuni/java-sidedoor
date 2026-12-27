@@ -214,13 +214,14 @@ public class StubLoader implements SmartInitializingSingleton {
 | 設定 | 環境変数 | 既定 | 内容 |
 | :--- | :--- | :--- | :--- |
 | `sidedoor.api.key` | `SIDEDOOR_API_KEY` | (なし) | 共有キー |
+| `sidedoor.api.header` | `SIDEDOOR_API_HEADER` | `X-Sidedoor-Api-Key` | 共有キーを載せるヘッダの名前。変えるときは、Web コンソールと CLI にも同じ値を設定する |
 | `sidedoor.api.enabled` | `SIDEDOOR_API_ENABLED` | `true` | `false` にすると、組み込んだまま HTTP API を閉じる |
 | `sidedoor.recording.mask` | `SIDEDOOR_RECORDING_MASK` | `password,passwd,pwd,passphrase,secret` | 記録で値を隠す名前([記録に残る値](#記録に残る値)) |
 
 ### 1.8 補足
 
 - **DevTools**: 設定は要りません。再起動すると、登録したスタブは消えます。
-- **JPA のエンティティ**: 遅延読込みの関連を持つものは、そのままでは結果に表示できません。依存に `tools.jackson.datatype:jackson-datatype-hibernate7` を加えると、読み込んでいない関連を null として表示します。ただし、**アプリ自身の JSON の応答も変わり**、JPA の `@Transient` の項目が出なくなります。避けるには、`spring.jackson.find-and-add-modules=false` を加えます(sidedoor の表示には効いたままです)。
+- **JPA のエンティティ**: 遅延読込みの関連を持つものは、そのままでは結果に表示できません。依存に `tools.jackson.datatype:jackson-datatype-hibernate7`(版は Spring Boot が管理します)を加えると、読み込んでいない関連を null として表示します。ただし、**アプリ自身の JSON の応答も変わり**、JPA の `@Transient` の項目が出なくなります。避けるには、`spring.jackson.find-and-add-modules=false` を加えます(sidedoor の表示には効いたままです)。
 - **ブラウザから対象アプリの API を直接呼ぶとき**: 別のサイトのページからの要求は、403 で拒否します。間にリバースプロキシがあるときは、`Host` ヘッダを書き換えないでください。Web コンソールを使うときは、関係ありません。
 - **GraalVM の警告**: 初めてスクリプトを動かしたときに、ログに出ます。動作に影響はありません。抑えるには、`--enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow -Dpolyglot.engine.WarnInterpreterOnly=false` を付けて起動します。
 
@@ -245,7 +246,10 @@ java -jar java-sidedoor-webconsole.jar
 | 設定 | 環境変数 | 既定 | 内容 |
 | :--- | :--- | :--- | :--- |
 | `sidedoor.console.backend-url` | `SIDEDOOR_CONSOLE_BACKENDURL` | `http://localhost:8080` | 対象アプリの URL。コンテキストパスも含める |
+| `sidedoor.console.connect-timeout` | `SIDEDOOR_CONSOLE_CONNECTTIMEOUT` | `5s` | 対象アプリへの接続の時間切れ |
+| `sidedoor.console.read-timeout` | `SIDEDOOR_CONSOLE_READTIMEOUT` | `5m` | 対象アプリの応答を受け取り終えるまでの時間切れ |
 | `sidedoor.api.key` | `SIDEDOOR_API_KEY` | (なし) | 共有キー |
+| `sidedoor.api.header` | `SIDEDOOR_API_HEADER` | `X-Sidedoor-Api-Key` | 共有キーを載せるヘッダの名前 |
 | `sidedoor.console.users[0].username` / `.password` | `SIDEDOOR_CONSOLE_USERS_0_USERNAME` / `_PASSWORD` | (なし) | 画面を開くときの Basic 認証。パスワードは、そのまま書くか、`{bcrypt}…` の形のハッシュで書く |
 | `server.address` | `SERVER_ADDRESS` | `127.0.0.1` | 待ち受けるアドレス |
 | `server.port` | `SERVER_PORT` | `9090` | 待ち受けるポート |
@@ -401,6 +405,8 @@ alias sidedoor='java -jar /path/to/java-sidedoor-cli.jar'
 
 `alias` は、シェルスクリプトや CI の中では働きません。そこでは、`java -jar /path/to/java-sidedoor-cli.jar invoke calls` のように、そのまま書いてください。
 
+対象アプリで共有キーのヘッダの名前を変えているときは、環境変数 `SIDEDOOR_API_HEADER` に同じ名前を設定します。
+
 ### 3.1 ファイルの置き方
 
 `<クラス名>/<メソッド>.js` という名前で置きます。Web コンソールの「保存」で作ったファイルや、「まとめて保存」の ZIP を展開したものも、そのまま使えます。
@@ -436,14 +442,17 @@ stubs/
 sidedoor stub put stubs --replace    # 登録済みのスタブを、stubs の中身と同じにする
 ```
 
-ほかの人が登録したスタブも外れるので、対象アプリを共有しているときは気を付けてください。
+ほかの人が登録したスタブも外れるので、対象アプリを共有しているときは気を付けてください。1件でも登録に失敗したときと、ファイルが1件もないときは、何も外さず、終了コードは 1 になります。
+
+次のオプションは、どのコマンドでも使えます。コマンドの前にも後ろにも書けます。
 
 | オプション | 内容 |
 | :--- | :--- |
-| `--url URL` | 接続先。`SIDEDOOR_URL` より優先する |
+| `--url URL` | 接続先。`SIDEDOOR_URL` より優先する。どちらもなければ `http://localhost:8080` |
 | `--format json` | 結果を JSON で出す |
 | `--basic-auth USER:PASS` | Basic 認証を付ける。Web コンソールやリバースプロキシを経由するときや、対象アプリの利用者として呼ぶときに使う |
-| `--header "NAME: VALUE"` | ヘッダを加える |
+| `--header "NAME: VALUE"` | ヘッダを加える。複数書ける |
+| `--help`、`--version` | 使い方と、CLI の版を表示する |
 
 ### 3.3 結果を判定する
 
@@ -458,9 +467,9 @@ total=3 ok=2 ng=1
 
 | 終了コード | 状況 |
 | :---: | :--- |
-| 0 | すべて成功 |
+| 0 | すべて成功。ファイルが1件もないときも含む |
 | 1 | 失敗が1件以上。接続できないときや、呼び出したメソッドが例外を投げたときも含む |
-| 2 | 引数の誤り、ディレクトリがない |
+| 2 | 引数の誤り、ディレクトリがない。対象アプリには何も送っていない |
 
 次のファイルも `NG` になります。
 
@@ -469,7 +478,7 @@ total=3 ok=2 ng=1
 
 `CompletableFuture` などを返す非同期のメソッドは、終わるのを待って(60秒まで)、その値か例外で判定します。
 
-`invoke` は、戻り値が期待どおりかを判定しません。確かめるときは、`--format json` の出力を `jq` などで調べてください。
+`invoke` は、戻り値が期待どおりかを判定しません。確かめるときは、`--format json` の出力([形](architecture.md#4-cli))を `jq` などで調べてください。
 
 ### 3.4 記録して比べる
 
@@ -536,7 +545,7 @@ total=2
 | :--- | :--- |
 | `sidedoor record start`、`stop`、`status` | 記録を始める、止める、記録しているかを確かめる |
 | `sidedoor record list` | 記録したリクエストを、新しい順に一覧する。`#3` のような番号が付く |
-| `sidedoor record show 3` | 番号 3 の記録の、呼出しの順番、引数、戻り値を表示する |
+| `sidedoor record show 3` | 番号 3 の記録の、呼出しの順番、引数、戻り値を表示する。`#3` と書くなら、シェルのコメントにならないよう、引用符で囲む |
 | `sidedoor record compare` | 2つの記録を比べる |
 | `sidedoor record stub DIR` | 成功した記録と同じ結果になる、スタブのファイルをまとめて作る |
 | `sidedoor record clear` | 記録をすべて消す |
