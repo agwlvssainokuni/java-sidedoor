@@ -16,7 +16,17 @@ Java 25 以上と、Spring Boot 4.2 系に対応します(4.1 系は[下の補�
 
 ### 1.1 ライブラリを用意する
 
-**対象アプリに組み込む core** は、公開リポジトリには置いていません。使う版を取り出し、手元の Maven リポジトリに入れます。
+**対象アプリに組み込む core** は、公開リポジトリには置いていません。[Releases](https://github.com/agwlvssainokuni/java-sidedoor/releases) の zip を、手元の Maven リポジトリに展開します。Gradle からも Maven からも使えます。
+
+```bash
+curl -fLO https://github.com/agwlvssainokuni/java-sidedoor/releases/download/v0.1.0/java-sidedoor-core-maven.zip
+mkdir -p ~/.m2/repository
+unzip java-sidedoor-core-maven.zip -d ~/.m2/repository
+```
+
+`~/.m2/repository` に入れたくなければ、好きなフォルダに展開し、ビルドの設定でそのフォルダを指定します(1.2 の例のコメント。Maven では `<repositories>`)。
+
+自分でビルドするなら、次のようにします。`~/.m2/repository` に入ります。
 
 ```bash
 git clone --branch v0.1.0 --depth 1 https://github.com/agwlvssainokuni/java-sidedoor.git
@@ -36,7 +46,7 @@ cd java-sidedoor
 
 ```kotlin
 repositories {
-    mavenLocal()
+    mavenLocal()    // 別のフォルダに展開したなら maven { url = uri("/path/to/folder") }
     mavenCentral()
 }
 

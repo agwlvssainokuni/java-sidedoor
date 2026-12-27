@@ -1,4 +1,4 @@
-# v で始まるタグを push すると、Web コンソールと CLI の jar を作り、その jar で e2e を流してから、GitHub Releases に出す。
+# v で始まるタグを push すると、core の zip と、Web コンソールと CLI の jar を作り、e2e を流してから、GitHub Releases に出す。
 # 手順は README の「リリースする」にある。
 name: Release
 
@@ -68,5 +68,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
+            core/build/libs/java-sidedoor-core-maven.zip \
             webconsole/build/libs/java-sidedoor-webconsole.jar \
             cli/build/libs/java-sidedoor-cli.jar

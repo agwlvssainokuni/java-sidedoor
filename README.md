@@ -32,11 +32,11 @@ java -jar webconsole/build/libs/java-sidedoor-webconsole.jar
 
 Java 25 以上、Spring Boot 4.2 系に対応します。次の3つで組み込めます。
 
-1. 依存に `cherry.sidedoor:java-sidedoor-core` と `spring-boot-starter-aspectj` を加える。core は、手元の Maven リポジトリに入れて使う。
+1. 依存に `cherry.sidedoor:java-sidedoor-core` と `spring-boot-starter-aspectj` を加える。core は、Releases の zip を手元の Maven リポジトリに展開して使う。
 2. 差し替えと記録を許す範囲を示すアスペクトを1つ置く。
 3. 対象アプリ、Web コンソール、CLI に、同じ共有キー(`SIDEDOOR_API_KEY`)を設定する。
 
-Web コンソールと CLI の jar は、[Releases](https://github.com/agwlvssainokuni/java-sidedoor/releases) にあります。版ごとの違いは、[変更点](CHANGELOG.md)を見てください。
+core の zip と、Web コンソールと CLI の jar は、[Releases](https://github.com/agwlvssainokuni/java-sidedoor/releases) にあります。版ごとの違いは、[変更点](CHANGELOG.md)を見てください。
 
 手順、本番用の jar に入れない方法、Spring Security の設定、Web コンソールと CLI の使い方、困ったときの対処は、**[ユーザガイド](docs/guide.md)** にあります。
 
@@ -70,7 +70,7 @@ Java、`*.gradle.kts`、フロントエンドと e2e の TypeScript・CSS の先
 
 ### リリースする
 
-タグを打つと、GitHub Actions が Web コンソールと CLI の jar を作り、その jar で結合テスト(e2e)を行ってから、[Releases](https://github.com/agwlvssainokuni/java-sidedoor/releases) に出します。どこかで失敗すれば、何も出しません。
+タグを打つと、GitHub Actions が core の zip と、Web コンソールと CLI の jar を作り、結合テスト(e2e)を行ってから、[Releases](https://github.com/agwlvssainokuni/java-sidedoor/releases) に出します。どこかで失敗すれば、何も出しません。
 
 1. 版を決める。使う側に影響する変更があれば2つ目の数字を、なければ3つ目の数字を上げる。
 2. 次の3つを直した pull request を出す。そろっているかは CI が確かめる(手元では `.github/release-notes.sh`)。
