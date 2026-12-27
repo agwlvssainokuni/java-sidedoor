@@ -329,7 +329,8 @@ class CliTest {
             for (String command : List.of("put", "show")) {
                 Run run = run("stub", command, tmp.toString(), "--url", s.url());
                 assertThat(run.code()).isZero();
-                assertThat(run.out().replace("\r\n", "\n")).contains("target: a.Svc#m(int)\n  ineffective: " + reason + "\n  script: 9999");
+                assertThat(run.out().replace("\r\n", "\n")).contains("target: a.Svc#m(int)\n  ineffective: " + reason + "\n  script: 9999")
+                        .endsWith("total=1 ok=1 ng=0 ineffective=1\n");
                 assertThat(run("stub", command, tmp.toString(), "--url", s.url(), "--format", "json").json()
                         .at("/results/0/response/ineffective").asString()).isEqualTo(reason);
             }
