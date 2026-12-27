@@ -104,19 +104,12 @@ public final class RequestRecording {
             truncated = true;
             return null;
         }
-        String transaction = CurrentTransaction.name();
-        // 同じ名前のトランザクションの中から、オーバーロードしたメソッドなどが呼ばれても、始めたのは外側の呼出しである。
-        boolean startsTransaction = ownTransaction.equals(transaction)
-                && !(innermost != null && ownTransaction.equals(innermost.transaction()));
+        String transactionName = CurrentTransaction.name();
         CapturedArguments captured = capture.arguments(target.className(), target.method(), parameters, arguments);
-        boolean transactionActive = CurrentTransaction.isActive();
-        boolean readOnly = CurrentTransaction.isReadOnly();
-        if (transactionActive && !startsTransaction && innermost != null) {
-            innermost.enteredInTransaction(readOnly);
-        }
+        TransactionTrace transaction = TransactionTrace.start(ownTransaction, transactionName,
+                innermost == null ? null : innermost.transaction());
         CallRecording call = new CallRecording(this, innermost, target, captured,
-                innermost == handler ? inputs(captured) : RequestInputs.NONE, returnsVoid, transaction,
-                startsTransaction, transactionActive, readOnly, stubbed);
+                innermost == handler ? inputs(captured) : RequestInputs.NONE, returnsVoid, transaction, stubbed);
         calls.add(call);
         innermost = call;
         return call;

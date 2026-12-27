@@ -96,9 +96,7 @@ class SecretMaskTest {
     }
 
     private void result(CallTarget target, Object value) {
-        CallRecording call = recording.start(target, "", false, false, null, new Object[0]);
-        assertThat(call).isNotNull();
-        call.returned(value);
+        TestCalls.start(recording, target).returned(value);
     }
 
     /** ここまでの記録を終える。 */
@@ -328,9 +326,7 @@ class SecretMaskTest {
 
     @Test
     void 呼出しの投げた例外の項目とメッセージも隠す() {
-        CallRecording call = recording.start(LOGIN, "", false, false, null, new Object[0]);
-        assertThat(call).isNotNull();
-        call.threw(new RejectedException("だめ " + BCRYPT, PLAIN));
+        TestCalls.start(recording, LOGIN).threw(new RejectedException("だめ " + BCRYPT, PLAIN));
         CallRecord record = only();
         assertThat(record.exception()).isNotNull();
         assertThat(record.exception().message()).matches("だめ " + MARK);

@@ -61,9 +61,7 @@ class RequestInputsTest {
     private final RequestRecording recording = new CallRecorder().start("POST /");
 
     private CallRecording start(CallTarget target, @Nullable Object... arguments) {
-        CallRecording call = recording.start(target, "", false, false, null, arguments);
-        assertThat(call).isNotNull();
-        return call;
+        return TestCalls.start(recording, target, arguments);
     }
 
     private void call(CallTarget target, @Nullable Object... arguments) {
@@ -202,10 +200,7 @@ class RequestInputsTest {
         Product pen = new Product("P1", 1);
         for (String orderNo : List.of("A-1", "A-2", "A-1")) {
             RequestRecording each = recorder.start("POST /orders");
-            CallRecording call = each.start(INVITE, "", false, false, null,
-                    new Object[] { new Order(new Header(orderNo, null), List.of(pen), Map.of()) });
-            assertThat(call).isNotNull();
-            call.returned(1);
+            TestCalls.start(each, INVITE, new Order(new Header(orderNo, null), List.of(pen), Map.of())).returned(1);
             recorder.finish(each, recorder.records().size() == 2 ? 409 : 200);
         }
         List<RequestRecord> records = recorder.records();

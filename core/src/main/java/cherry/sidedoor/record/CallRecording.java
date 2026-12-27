@@ -52,29 +52,12 @@ public final class CallRecording {
 
     private final boolean returnsVoid;
 
-    private final @Nullable String transaction;
-
-    private final boolean startsTransaction;
-
-    /** 始まった時点で、トランザクションが動いていたか。 */
-    private final boolean transactionActive;
-
-    /** この呼出しの中で、トランザクションが始まったか。 */
-    private boolean transactionInside;
-
-    /** 始めたか、中で始まったトランザクションに、読み取り専用でないものがあるか。 */
-    private boolean updatable;
-
-    /** 中で始まったトランザクションが終わるのを待っているか。 */
-    private boolean awaitsCompletion;
+    private final TransactionTrace transaction;
 
     private final boolean stubbed;
 
     /** スタブが結果を差し替えたか。 */
     private boolean replaced;
-
-    /** 始めたか、中で始まったトランザクションが取消しになっていたか。例外を投げたときは false。 */
-    private boolean rolledBack;
 
     /** 終わった順。終わっていなければ -1。 */
     private int finishOrder = -1;
@@ -86,8 +69,8 @@ public final class CallRecording {
     private @Nullable ThrownException exception;
 
     CallRecording(RequestRecording recording, @Nullable CallRecording parent, CallTarget target,
-            CapturedArguments captured, RequestInputs inputs, boolean returnsVoid, @Nullable String transaction,
-            boolean startsTransaction, boolean transactionActive, boolean readOnly, boolean stubbed) {
+            CapturedArguments captured, RequestInputs inputs, boolean returnsVoid, TransactionTrace transaction,
+            boolean stubbed) {
         this.recording = recording;
         this.parent = parent;
         this.depth = parent == null ? 0 : parent.depth + 1;
@@ -98,32 +81,8 @@ public final class CallRecording {
         this.inputs = inputs;
         this.returnsVoid = returnsVoid;
         this.transaction = transaction;
-        this.startsTransaction = startsTransaction;
-        this.transactionActive = transactionActive;
-        this.updatable = startsTransaction && !readOnly;
         this.stubbed = stubbed;
         this.replaced = stubbed;
-    }
-
-    /** 直に内側の呼出しが、トランザクションの中で始まった。その呼出しが始めたものを除く。 */
-    void enteredInTransaction(boolean readOnly) {
-        if (transactionActive) {
-            return;
-        }
-        transactionInside = true;
-        updatable |= !readOnly;
-        if (awaitsCompletion) {
-            return;
-        }
-        try {
-            CurrentTransaction.onCompletion(cancelled -> {
-                awaitsCompletion = false;
-                rolledBack |= cancelled;
-            });
-            awaitsCompletion = true;
-        } catch (Throwable e) {
-            // 取消しになったかが分からないだけで、ほかの項目は残す。
-        }
     }
 
     /** スタブが、元の処理の結果をそのまま渡した。{@link #returned} か {@link #threw} より先に呼ぶ。 */
@@ -134,7 +93,7 @@ public final class CallRecording {
     /** 正常に戻った。 */
     public void returned(@Nullable Object value) {
         try {
-            rolledBack |= startsTransaction && isRollbackOnly();
+            transaction.returned();
             argumentChanges = argumentChanges();
             if (returnsVoid) {
                 recording.finish(this, null, null, null);
@@ -156,19 +115,10 @@ public final class CallRecording {
         }
     }
 
-    /** 今のトランザクションが取消しになっているか。調べられなければ、ほかの項目は残せるよう、false とする。 */
-    private static boolean isRollbackOnly() {
-        try {
-            return CurrentTransaction.isRollbackOnly();
-        } catch (Throwable e) {
-            return false;
-        }
-    }
-
     /** 例外を投げた。 */
     public void threw(Throwable thrown) {
         try {
-            rolledBack = false;
+            transaction.threw();
             recording.finish(this, null, recording.contentsOf(thrown), recording.thrown(thrown));
         } catch (Throwable e) {
             // 記録に残らないだけで、元の処理は続ける。
@@ -192,13 +142,12 @@ public final class CallRecording {
         return parent;
     }
 
-    @Nullable String transaction() {
+    TransactionTrace transaction() {
         return transaction;
     }
 
     CallRecord toRecord(int index) {
         return new CallRecord(index, depth, finishOrder, target, arguments, argumentValues, inputs, argumentChanges,
-                result, snapshot, exception, transaction, startsTransaction, transactionInside, updatable, stubbed,
-                replaced, rolledBack);
+                result, snapshot, exception, transaction.toUse(), stubbed, replaced);
     }
 }

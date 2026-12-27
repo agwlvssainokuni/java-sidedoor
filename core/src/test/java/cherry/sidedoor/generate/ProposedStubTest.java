@@ -34,11 +34,10 @@ import cherry.sidedoor.generate.ProposedStub.Kind;
 import cherry.sidedoor.generate.StubScriptGenerator.Counterpart;
 import cherry.sidedoor.record.CallRecorder;
 import cherry.sidedoor.record.CallRecording;
-import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.record.RequestRecording;
+import cherry.sidedoor.record.TestCalls;
 import cherry.sidedoor.resolve.ClassResolver;
-import cherry.sidedoor.resolve.MethodNotation;
 import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ValueConverter;
 
@@ -98,10 +97,7 @@ class ProposedStubTest {
     private static CallRecording start(RequestRecording recording, String name, Object... arguments) {
         Method method = Stream.of(Samples.class.getDeclaredMethods()).filter(each -> each.getName().equals(name))
                 .findFirst().orElseThrow();
-        CallRecording call = recording.start(new CallTarget(Samples.class.getName(), MethodNotation.canonical(method)), "",
-                method.getReturnType() == void.class, false, null, arguments);
-        assertThat(call).isNotNull();
-        return call;
+        return TestCalls.start(recording, method, arguments);
     }
 
     /** コントローラから呼んだ place(orderNo) の中で、指定した呼出しを行ったリクエスト。 */

@@ -57,6 +57,7 @@ import cherry.sidedoor.record.CallRecorder.Binding;
 import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.record.RequestRecording;
+import cherry.sidedoor.record.TestCalls;
 import cherry.sidedoor.resolve.ClassResolver;
 import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ValueConverter;
@@ -669,10 +670,8 @@ public class InterceptedCallRecordTest {
     void トランザクションの部品がなくても記録できる() {
         assertThat(getClass().getClassLoader().getResource("org/springframework/transaction/support/"
                 + "TransactionSynchronizationManager.class")).isNull();
-        assertThat(record(() -> service.register("bob"))).hasSize(3).allSatisfy(call -> {
-            assertThat(call.transaction()).isNull();
-            assertThat(call.startsTransaction()).isFalse();
-        });
+        assertThat(record(() -> service.register("bob"))).hasSize(3)
+                .allSatisfy(call -> assertThat(call.transaction()).isEqualTo(TestCalls.NO_TRANSACTION));
     }
 
     @Test

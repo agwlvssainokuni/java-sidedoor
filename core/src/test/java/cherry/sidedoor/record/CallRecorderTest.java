@@ -45,7 +45,7 @@ class CallRecorderTest {
     private final CallRecorder recorder = new CallRecorder(SecretMask.NONE, Instant.EPOCH);
 
     private static void call(RequestRecording recording, CallTarget target, Object... arguments) {
-        CallRecording call = recording.start(target, "a.Own.tx", false, false, null, arguments);
+        CallRecording call = TestCalls.startUnlessFull(recording, target, arguments);
         if (call != null) {
             call.returned("result");
         }
@@ -147,7 +147,7 @@ class CallRecorderTest {
     @Test
     void 呼出しは1000件まで残し途中から記録しなかったことを示す() {
         RequestRecording recording = recorder.start("GET /");
-        CallRecording outer = recording.start(OUTER, "a.Own.tx", false, false, null, new Object[0]);
+        CallRecording outer = TestCalls.start(recording, OUTER);
         for (int i = 1; i <= 999; i++) {
             call(recording, INNER, i);
         }
@@ -168,8 +168,7 @@ class CallRecorderTest {
     @Test
     void 長い例外のメッセージとリクエストは切る() {
         RequestRecording recording = recorder.start("GET /" + "a".repeat(2000));
-        recording.start(OUTER, "a.Own.tx", false, false, null, new Object[0])
-                .threw(new IllegalStateException("m".repeat(2000)));
+        TestCalls.start(recording, OUTER).threw(new IllegalStateException("m".repeat(2000)));
         recorder.finish(recording, 200);
         RequestRecord record = recorder.records().getFirst();
         assertThat(record.request()).hasSize(1001).endsWith("a…");
@@ -220,10 +219,7 @@ class CallRecorderTest {
         for (int i = 0; i < 26; i++) {
             RequestRecording recording = recorder.start("GET /" + i);
             for (int j = 0; j < 20; j++) {
-                CallRecording call = recording.start(new CallTarget("a.B", "c(int)"), "a.B.c", false, false,
-                        null, new Object[0]);
-                assertThat(call).isNotNull();
-                call.returned(numbers);
+                TestCalls.start(recording, new CallTarget("a.B", "c(int)")).returned(numbers);
             }
             recorder.finish(recording, 200);
         }
@@ -264,10 +260,7 @@ class CallRecorderTest {
         for (int i = 0; i < 25; i++) {
             RequestRecording recording = recorder.start("GET /" + i);
             for (int j = 0; j < 20; j++) {
-                CallRecording call = recording.start(new CallTarget("a.B", "c(a.Item)"), "a.B.c", false, false,
-                        null, new Object[] { new Item("A" + j, j) });
-                assertThat(call).isNotNull();
-                call.returned(numbers);
+                TestCalls.start(recording, new CallTarget("a.B", "c(a.Item)"), new Item("A" + j, j)).returned(numbers);
             }
             recorder.finish(recording, 200);
         }

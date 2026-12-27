@@ -596,7 +596,7 @@ class CallRecordingTest {
             TransactionSynchronizationManager.setCurrentTransactionName(null);
         }
         recorder.finish(recording, 200);
-        assertThat(recorder.records().getFirst().calls()).extracting(CallRecord::startsTransaction)
+        assertThat(recorder.records().getFirst().calls()).extracting(call -> call.transaction().starts())
                 .containsExactly(true, false, false);
     }
 }

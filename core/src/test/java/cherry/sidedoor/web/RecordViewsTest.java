@@ -22,7 +22,6 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Objects;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -37,6 +36,8 @@ import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.record.RequestInputs;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.record.RequestRecording;
+import cherry.sidedoor.record.TestCalls;
+import cherry.sidedoor.record.TransactionUse;
 import cherry.sidedoor.web.RecordViews.CallView;
 import cherry.sidedoor.web.RecordViews.ComparisonView;
 import cherry.sidedoor.web.RecordViews.RecordView;
@@ -57,13 +58,17 @@ class RecordViewsTest {
     /** 外側の呼出しでは、スタブが動いている。 */
     private static CallRecord call(int index, boolean rolledBack) {
         return new CallRecord(index, index, 1 - index, new CallTarget("a.B", "c" + index + "()"), List.of(), List.of(),
-                RequestInputs.NONE, List.of(), null, null, null, "a.B.c0", index == 0, false, index == 0, index == 0,
-                false, rolledBack);
+                RequestInputs.NONE, List.of(), null, null, null,
+                new TransactionUse("a.B.c0", index == 0, false, index == 0, rolledBack), index == 0, false);
     }
 
     private static RequestRecord record(boolean... rolledBack) {
+        return request(call(0, rolledBack[0]), call(1, rolledBack[1]));
+    }
+
+    private static RequestRecord request(CallRecord... calls) {
         return new RequestRecord(1, OffsetDateTime.parse("2026-01-02T03:04:05.678+09:00"), "POST /", 200, null, false,
-                List.of(call(0, rolledBack[0]), call(1, rolledBack[1])), 0, 0);
+                List.of(calls), 0, 0);
     }
 
     private static String calls(String outer, String inner) {
@@ -97,12 +102,11 @@ class RecordViewsTest {
     @Test
     void トランザクションが中で始まった呼出しに印を付け取消しの場所に注意を付ける() {
         CallRecord call = new CallRecord(0, 0, 0, new CallTarget("a.B", "c()"), List.of(), List.of(),
-                RequestInputs.NONE, List.of(), null, null, null,
-                null, false, true, true, false, false, false);
+                RequestInputs.NONE, List.of(), null, null, null, new TransactionUse(null, false, true, true, false),
+                false, false);
         assertThat(json.format(CallView.of(call))).isEqualTo("{\"index\":0,\"depth\":0,\"className\":\"a.B\","
                 + "\"method\":\"c()\",\"arguments\":[],\"outcome\":\"RETURNED\",\"transactionInside\":true}");
-        RequestRecord record = new RequestRecord(1, OffsetDateTime.parse("2026-01-02T03:04:05.678+09:00"), "POST /", 200,
-                null, false, List.of(call), 0, 0);
+        RequestRecord record = request(call);
         assertThat(json.format(ComparisonView.of(record, record))).endsWith("\"rollbackPoints\":[{\"className\":\"a.B\","
                 + "\"method\":\"c()\",\"script\":" + json.format(RollbackScript.of(true).script())
                 + ",\"warnings\":[\"メソッドの中で始まるトランザクションを、外側の1つにまとめて取り消します\","
@@ -114,8 +118,7 @@ class RecordViewsTest {
         CallRecorder recorder = new CallRecorder();
         RequestRecording recording = recorder.start("POST /");
         List<Integer> value = IntStream.range(0, 30).mapToObj(i -> i < 30 - differing ? 7 : 8).toList();
-        Objects.requireNonNull(recording.start(new CallTarget("a.B", "c()"), "", false, false, null, new Object[0]))
-                .returned(value);
+        TestCalls.start(recording, new CallTarget("a.B", "c()")).returned(value);
         recorder.finish(recording, 200);
         return recorder.records().getFirst();
     }
@@ -134,8 +137,7 @@ class RecordViewsTest {
 
     @Test
     void 片方だけの呼出しには最初のものと数を付ける() {
-        RequestRecord empty = new RequestRecord(1, OffsetDateTime.parse("2026-01-02T03:04:05.678+09:00"), "POST /", 200,
-                null, false, List.of(), 0, 0);
+        RequestRecord empty = request();
         String base = json.format(ComparisonView.of(record(false, false), empty));
         assertThat(base).contains("{\"kind\":\"CALL\",\"base\":{\"index\":1,", ",\"baseOnly\":2}]")
                 .doesNotContain("targetOnly");
@@ -155,8 +157,7 @@ class RecordViewsTest {
         CallRecorder recorder = new CallRecorder();
         RequestRecording recording = recorder.start("POST /");
         for (int i = 0; i < values.length; i++) {
-            CallRecording call = recording.start(new CallTarget("a.B", "c" + i + "()"), "", false, false, null,
-                    new Object[0]);
+            CallRecording call = TestCalls.startUnlessFull(recording, new CallTarget("a.B", "c" + i + "()"));
             if (call != null) {
                 call.returned(values[i]);
             }

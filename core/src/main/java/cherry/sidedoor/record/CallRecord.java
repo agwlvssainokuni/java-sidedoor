@@ -37,20 +37,13 @@ import cherry.sidedoor.value.ValueSummary;
  * @param result 戻り値。戻り値のないメソッドと、例外を投げた呼出しでは null
  * @param snapshot 戻り値の写し。例外を投げた呼出しでは、例外の、メッセージのほかの内容の写し。どちらもなければ null
  * @param exception 投げた例外。正常に戻ったときは null
- * @param transaction 呼出しの時点で動いていたトランザクションの名前。なければ null
- * @param startsTransaction そのトランザクションを始めたメソッドの呼出しか
- * @param transactionInside 始まった時点では動いていなかったトランザクションが、呼出しの中で始まったか。{@code TransactionTemplate} を
- *     使うメソッドなど
- * @param updatable 呼出しが始めたか、中で始まったトランザクションに、読み取り専用でないものがあるか
  * @param stubbed スタブが動いたか
  * @param replaced スタブが結果を差し替えたか。スタブが動いても、元の処理の結果をそのまま渡したときは false
- * @param rolledBack 正常に戻ったが、その呼出しが始めたか、中で始まったトランザクションが、取消しになっていたか
  */
 public record CallRecord(int index, int depth, int finishOrder, CallTarget target, List<String> arguments,
         List<ValueSnapshot> argumentValues, RequestInputs inputs, List<ArgumentChange> argumentChanges,
         @Nullable ValueSummary result, @Nullable ValueSnapshot snapshot, @Nullable ThrownException exception,
-        @Nullable String transaction, boolean startsTransaction, boolean transactionInside, boolean updatable,
-        boolean stubbed, boolean replaced, boolean rolledBack) {
+        TransactionUse transaction, boolean stubbed, boolean replaced) {
 
     /** 写しを消したもの。戻り値が同じかどうかは、消した後も比べられる。 */
     CallRecord withoutSnapshots() {
@@ -58,7 +51,6 @@ public record CallRecord(int index, int depth, int finishOrder, CallTarget targe
         ValueSnapshot omitted = new ValueSnapshot.Omitted(reason);
         return new CallRecord(index, depth, finishOrder, target, arguments,
                 argumentValues.stream().map(_ -> omitted).toList(), inputs, argumentChanges, result,
-                snapshot == null ? null : snapshot.discarded(reason), exception, transaction, startsTransaction,
-                transactionInside, updatable, stubbed, replaced, rolledBack);
+                snapshot == null ? null : snapshot.discarded(reason), exception, transaction, stubbed, replaced);
     }
 }

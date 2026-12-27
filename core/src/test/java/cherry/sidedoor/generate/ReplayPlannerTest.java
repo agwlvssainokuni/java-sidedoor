@@ -31,12 +31,11 @@ import org.springframework.context.ApplicationContext;
 
 import cherry.sidedoor.generate.ReplayPlan.Stub;
 import cherry.sidedoor.record.CallRecording;
-import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.record.CallRecorder;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.record.RequestRecording;
+import cherry.sidedoor.record.TestCalls;
 import cherry.sidedoor.resolve.ClassResolver;
-import cherry.sidedoor.resolve.MethodNotation;
 import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ValueConverter;
 
@@ -75,10 +74,8 @@ class ReplayPlannerTest {
         for (Call each : calls) {
             Method method = Stream.of(Samples.class.getDeclaredMethods())
                     .filter(one -> one.getName().equals(each.name())).findFirst().orElseThrow();
-            CallRecording call = recording.start(
-                    new CallTarget(Samples.class.getName(), MethodNotation.canonical(method)), "", false, false, null,
+            CallRecording call = TestCalls.start(recording, method,
                     each.argument() == null ? new Object[0] : new Object[] { each.argument() });
-            assertThat(call).isNotNull();
             if (each.result() instanceof Exception e) {
                 call.threw(e);
             } else {
