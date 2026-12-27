@@ -32,6 +32,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
@@ -41,7 +42,7 @@ import cherry.sidedoor.value.SecretMask;
 import cherry.sidedoor.value.ValueCapture;
 
 /**
- * トランザクションが取消しになっていた呼出しの印。
+ * トランザクションが取消しになっていた呼出しの印と、更新できるトランザクションの見分け。
  *
  * <p>core のテストのクラスパスには {@code spring-tx} がないので、トランザクションの状態は差し替える。実際のトランザクションでの振る舞いは
  * {@code integration} で確かめる。
@@ -78,22 +79,26 @@ class RolledBackCallTest {
         return recording.toRecord(1, 200).calls();
     }
 
+    private List<TransactionUse> uses() {
+        return calls().stream().map(CallRecord::transaction).toList();
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = { false, true })
     void 正常に戻った時点で取消しになっていれば印を付ける(boolean returnsVoid) {
         start(REGISTER, returnsVoid).returned("result");
         transaction.when(CurrentTransaction::isRollbackOnly).thenReturn(false);
         start(REGISTER, returnsVoid).returned("result");
-        assertThat(calls()).extracting(CallRecord::startsTransaction).containsExactly(true, true);
-        assertThat(calls()).extracting(CallRecord::rolledBack).containsExactly(true, false);
+        assertThat(uses()).extracting(TransactionUse::starts).containsExactly(true, true);
+        assertThat(uses()).extracting(TransactionUse::rolledBack).containsExactly(true, false);
     }
 
     @Test
     void 例外で終わった呼出しには印を付けず調べもしない() {
         start(REGISTER, false).threw(new IllegalStateException("x"));
-        assertThat(calls()).singleElement().satisfies(call -> {
-            assertThat(call.startsTransaction()).isTrue();
-            assertThat(call.rolledBack()).isFalse();
+        assertThat(uses()).singleElement().satisfies(use -> {
+            assertThat(use.starts()).isTrue();
+            assertThat(use.rolledBack()).isFalse();
         });
         transaction.verify(CurrentTransaction::isRollbackOnly, never());
     }
@@ -109,7 +114,7 @@ class RolledBackCallTest {
         transaction.verify(CurrentTransaction::isRollbackOnly, never());
 
         outer.returned("result");
-        assertThat(calls()).extracting(CallRecord::rolledBack).containsExactly(true, false, false, false);
+        assertThat(uses()).extracting(TransactionUse::rolledBack).containsExactly(true, false, false, false);
     }
 
     /** 今のトランザクションが終わったときに知らせる先。知らせてから次を始める。 */
@@ -138,9 +143,9 @@ class RolledBackCallTest {
         active(false);
         inner.returned("result");
         outer.returned("result");
-        assertThat(calls()).extracting(CallRecord::transactionInside).containsExactly(false, true, false, false);
-        assertThat(calls()).extracting(CallRecord::startsTransaction).containsOnly(false);
-        assertThat(calls()).extracting(CallRecord::rolledBack).containsExactly(false, cancelled, false, false);
+        assertThat(uses()).extracting(TransactionUse::inside).containsExactly(false, true, false, false);
+        assertThat(uses()).extracting(TransactionUse::starts).containsOnly(false);
+        assertThat(uses()).extracting(TransactionUse::rolledBack).containsExactly(false, cancelled, false, false);
         transaction.verify(CurrentTransaction::isRollbackOnly, never());
     }
 
@@ -156,7 +161,7 @@ class RolledBackCallTest {
         }
         transaction.verify(() -> CurrentTransaction.onCompletion(any()), times(2));
         outer.returned("result");
-        assertThat(calls()).extracting(CallRecord::rolledBack).containsExactly(true, false, false);
+        assertThat(uses()).extracting(TransactionUse::rolledBack).containsExactly(true, false, false);
     }
 
     /** 外側の呼出しの前から動いていたか、内側の呼出しが自分で始めた。 */
@@ -173,7 +178,7 @@ class RolledBackCallTest {
         transaction.when(CurrentTransaction::isActive).thenReturn(true);
         start(REGISTER, false).returned("result");
         other.returned("result");
-        assertThat(calls()).extracting(CallRecord::transactionInside).containsOnly(false);
+        assertThat(uses()).extracting(TransactionUse::inside).containsOnly(false);
         transaction.verify(() -> CurrentTransaction.onCompletion(any()), never());
     }
 
@@ -185,8 +190,8 @@ class RolledBackCallTest {
         start("a.Repository.save", false).returned("result");
         completion().accept(true);
         outer.threw(new IllegalStateException("x"));
-        assertThat(calls()).extracting(CallRecord::transactionInside).containsExactly(true, false);
-        assertThat(calls()).extracting(CallRecord::rolledBack).containsOnly(false);
+        assertThat(uses()).extracting(TransactionUse::inside).containsExactly(true, false);
+        assertThat(uses()).extracting(TransactionUse::rolledBack).containsOnly(false);
     }
 
     @ParameterizedTest
@@ -198,8 +203,8 @@ class RolledBackCallTest {
         active(true);
         start("a.Repository.save", false).returned("result");
         outer.returned("result");
-        assertThat(calls()).extracting(CallRecord::transactionInside).containsExactly(true, false);
-        assertThat(calls()).extracting(CallRecord::rolledBack).containsOnly(false);
+        assertThat(uses()).extracting(TransactionUse::inside).containsExactly(true, false);
+        assertThat(uses()).extracting(TransactionUse::rolledBack).containsOnly(false);
     }
 
     static Stream<Throwable> 調べる処理の失敗() {
@@ -214,16 +219,41 @@ class RolledBackCallTest {
         CallRecording call = start(REGISTER, false);
         assertThatNoException().isThrownBy(() -> call.returned("result"));
         assertThat(calls()).singleElement().satisfies(each -> {
-            assertThat(each.rolledBack()).isFalse();
+            assertThat(each.transaction().rolledBack()).isFalse();
             assertThat(each.result()).isEqualTo(new ValueCapture(SecretMask.NONE).result("", "", "result").summary());
-            assertThat(each.transaction()).isEqualTo(REGISTER);
+            assertThat(each.transaction().name()).isEqualTo(REGISTER);
         });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void 始めたトランザクションが読み取り専用でなければ更新できるとみなす(boolean readOnly) {
+        transaction.when(CurrentTransaction::isReadOnly).thenReturn(readOnly);
+        start(REGISTER, false).returned("result");
+        assertThat(uses()).extracting(TransactionUse::updatable).containsExactly(!readOnly);
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "true, true, false", "true, false, true", "false, true, true" })
+    void 中で続けて始まったトランザクションのどれかが読み取り専用でなければ更新できるとみなす(boolean first, boolean second,
+            boolean updatable) {
+        active(false);
+        CallRecording outer = start(REGISTER, false);
+        for (boolean readOnly : List.of(first, second)) {
+            active(true);
+            transaction.when(CurrentTransaction::isReadOnly).thenReturn(readOnly);
+            start("a.Repository.find", false).returned("result");
+            completion().accept(false);
+            active(false);
+        }
+        outer.returned("result");
+        assertThat(uses()).extracting(TransactionUse::updatable).containsExactly(updatable, false, false);
     }
 
     @Test
     void 写しを消しても印は残る() {
         start(REGISTER, false).returned("result");
-        assertThat(recording.toRecord(1, 200).withoutSnapshots().calls()).extracting(CallRecord::rolledBack)
-                .containsExactly(true);
+        assertThat(recording.toRecord(1, 200).withoutSnapshots().calls())
+                .extracting(call -> call.transaction().rolledBack()).containsExactly(true);
     }
 }

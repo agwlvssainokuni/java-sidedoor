@@ -32,6 +32,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import cherry.sidedoor.record.CallRecorder;
 import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.record.RequestRecord;
+import cherry.sidedoor.record.TestCalls;
 
 /** 記録の処理が失敗しても、リクエストの処理は変わらない。コンテナで動かす場合は {@link RecordingApiTest} で確かめる。 */
 class RecordingFilterTest {
@@ -53,8 +54,7 @@ class RecordingFilterTest {
     private void doFilter(HttpServletRequest request, Exception thrown) throws ServletException, IOException {
         recorder.setEnabled(true);
         FilterChain chain = (_, _) -> {
-            recorder.current().start(new CallTarget("a.Service", "call()"), "", false, false, null, new Object[0])
-                    .returned(1);
+            TestCalls.start(recorder.current(), new CallTarget("a.Service", "call()")).returned(1);
             switch (thrown) {
                 case ServletException e -> throw e;
                 case IOException e -> throw e;

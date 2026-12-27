@@ -49,8 +49,7 @@ class ReplayCallTest {
     private record Call(CallTarget target, @Nullable Object result, List<Call> inner) {
 
         void addTo(RequestRecording recording) {
-            CallRecording call = recording.start(target, "a.Own.tx", false, false, null, new Object[0]);
-            assertThat(call).isNotNull();
+            CallRecording call = TestCalls.start(recording, target);
             inner.forEach(each -> each.addTo(recording));
             if (result instanceof Exception e) {
                 call.threw(e);

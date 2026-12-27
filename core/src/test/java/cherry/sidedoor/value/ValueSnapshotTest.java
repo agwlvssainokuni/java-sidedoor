@@ -49,6 +49,7 @@ import cherry.sidedoor.record.CallRecorder;
 import cherry.sidedoor.record.CallRecording;
 import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.record.RequestRecording;
+import cherry.sidedoor.record.TestCalls;
 import cherry.sidedoor.value.ValueSnapshot.Entries;
 import cherry.sidedoor.value.ValueSnapshot.Entry;
 import cherry.sidedoor.value.ValueSnapshot.Fields;
@@ -264,9 +265,7 @@ class ValueSnapshotTest {
         RequestRecording recording = recorder.start("GET /");
         List<Integer> numbers = IntStream.range(0, 999).boxed().toList();
         for (int i = 0; i < 21; i++) {
-            CallRecording call = recording.start(new CallTarget("a.B", "c()"), "a.B.c", false, false, null, new Object[0]);
-            assertThat(call).isNotNull();
-            call.returned(i == 20 ? 1 : numbers);
+            TestCalls.start(recording, new CallTarget("a.B", "c()")).returned(i == 20 ? 1 : numbers);
         }
         recorder.finish(recording, 200);
         List<CallRecord> calls = recorder.records().getFirst().calls();
@@ -391,10 +390,7 @@ class ValueSnapshotTest {
         CallRecorder recorder = new CallRecorder();
         RequestRecording recording = recorder.start("GET /");
         for (int i = 0; i < count; i++) {
-            CallRecording call = recording.start(new CallTarget("a.B", "c(int)"), "a.B.c", false, false,
-                    null, new Object[] { argument.apply(i) });
-            assertThat(call).isNotNull();
-            call.returned(result.apply(i));
+            TestCalls.start(recording, new CallTarget("a.B", "c(int)"), argument.apply(i)).returned(result.apply(i));
         }
         recorder.finish(recording, 200);
         return recorder.records().getFirst().calls();

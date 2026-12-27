@@ -138,8 +138,9 @@ public record RecordComparison(List<Difference> differences, @Nullable Integer s
 
     /** 認証のように、コントローラに入る前に終わる処理と、読み取るだけの処理は、取り消しても繰り返せるようにはならないので除く。 */
     private static List<RollbackPoint> rollbackPoints(RequestRecord base, @Nullable CallRecord suggested) {
-        List<CallRecord> calls = base.calls().stream().skip(base.handlerIndex()).filter(CallRecord::updatable).toList();
-        Set<CallTarget> starters = calls.stream().filter(CallRecord::startsTransaction).map(CallRecord::target)
+        List<CallRecord> calls = base.calls().stream().skip(base.handlerIndex())
+                .filter(call -> call.transaction().updatable()).toList();
+        Set<CallTarget> starters = calls.stream().filter(call -> call.transaction().starts()).map(CallRecord::target)
                 .collect(Collectors.toSet());
         Set<CallTarget> enclosing = enclosing(base.calls(), suggested);
         return calls.stream().map(CallRecord::target).distinct()

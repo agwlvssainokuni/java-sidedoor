@@ -18,7 +18,6 @@ package cherry.sidedoor.record;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.time.OffsetDateTime;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -41,11 +40,9 @@ class RecordPairsTest {
     /** 引数の値と、毎回変わりそうな値で見分ける記録。 */
     private static RequestRecord record(long id, String request, int status, boolean replaced, List<Integer> values,
             List<Integer> changing) {
-        CallRecord call = new CallRecord(0, 0, 0, TARGET, List.of(), List.of(),
-                new RequestInputs(inputs(values), inputs(changing)), List.of(), null, null, null, null, false, false,
-                false, true, replaced, false);
-        return new RequestRecord(id, OffsetDateTime.parse("2026-01-02T03:04:05+09:00"), request, status, null, false,
-                List.of(call), 0, 0);
+        CallRecord call = TestCalls.call(0, TARGET).inputs(new RequestInputs(inputs(values), inputs(changing)))
+                .stubbed(true, replaced).build();
+        return TestCalls.request(id, request, status, 0, call);
     }
 
     private static Map<Long, Long> inputs(List<Integer> values) {

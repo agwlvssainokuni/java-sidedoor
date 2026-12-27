@@ -46,7 +46,6 @@ import cherry.sidedoor.record.RecordComparison.Kind;
 import cherry.sidedoor.record.RecordComparison.RollbackPoint;
 import cherry.sidedoor.value.SecretMask;
 import cherry.sidedoor.value.ThrownException;
-import cherry.sidedoor.value.ValueCapture;
 import cherry.sidedoor.value.ValueDifferences;
 import cherry.sidedoor.value.ValueDifferences.Place;
 import cherry.sidedoor.value.ValueSnapshot;
@@ -73,7 +72,7 @@ class RecordComparisonTest {
 
     private static Call returning(CallTarget target, @Nullable Object value, Call... inner) {
         return recording -> {
-            CallRecording call = start(recording, target, false);
+            CallRecording call = TestCalls.start(recording, target);
             Stream.of(inner).forEach(each -> each.addTo(recording));
             call.returned(value);
         };
@@ -81,16 +80,10 @@ class RecordComparisonTest {
 
     private static Call throwing(CallTarget target, Throwable e, Call... inner) {
         return recording -> {
-            CallRecording call = start(recording, target, false);
+            CallRecording call = TestCalls.start(recording, target);
             Stream.of(inner).forEach(each -> each.addTo(recording));
             call.threw(e);
         };
-    }
-
-    private static CallRecording start(RequestRecording recording, CallTarget target, boolean returnsVoid) {
-        CallRecording call = recording.start(target, "a.Own.tx", returnsVoid, false, null, new Object[0]);
-        assertThat(call).isNotNull();
-        return call;
     }
 
     private static RequestRecord record(int status, Call... calls) {
@@ -189,7 +182,7 @@ class RecordComparisonTest {
 
     @Test
     void 戻り値のないメソッドは例外の有無だけを比べる() {
-        Call nothing = recording -> start(recording, NOTIFY, true).returned(null);
+        Call nothing = recording -> recording.start(NOTIFY, "a.Own.tx", true, false, null, new Object[0]).returned(null);
         assertThat(RecordComparison.of(record(200, nothing), record(200, nothing)).differences()).isEmpty();
         assertThat(RecordComparison.of(record(200, nothing), record(200, throwing(NOTIFY, new IOException())))
                 .differences()).extracting(Difference::kind).containsExactly(Kind.EXCEPTION);
@@ -412,9 +405,7 @@ class RecordComparisonTest {
 
     private static Call calling(CallTarget target, Object argument, Object value) {
         return recording -> {
-            CallRecording call = recording.start(target, "a.Own.tx", false, false, null, new Object[] { argument });
-            assertThat(call).isNotNull();
-            call.returned(value);
+            TestCalls.start(recording, target, argument).returned(value);
         };
     }
 
@@ -526,14 +517,13 @@ class RecordComparisonTest {
 
     /** 値が index で決まり、比べる側では違う呼出し。 */
     private static CallRecord valued(int index, CallTarget target, Object value, boolean replaced) {
-        return new CallRecord(index, 0, index, target, List.of(), List.of(), RequestInputs.NONE, List.of(),
-                new ValueCapture(SecretMask.NONE).result("", "", value).summary(), null,
-                value instanceof Exception e ? ThrownException.of(e) : null, null, false, false, false, replaced,
-                replaced, false);
+        return TestCalls.call(index, target).result(value)
+                .exception(value instanceof Exception e ? ThrownException.of(e) : null).stubbed(replaced, replaced)
+                .build();
     }
 
     private static RequestRecord recordOf(int status, CallRecord... calls) {
-        return new RequestRecord(1, record(200).startedAt(), "POST /", status, null, false, List.of(calls), 0, 0);
+        return TestCalls.request(1, "POST /", status, 0, calls);
     }
 
     @Test
@@ -563,17 +553,14 @@ class RecordComparisonTest {
 
     private static CallRecord call(int index, int depth, CallTarget target, boolean startsTransaction,
             boolean transactionInside, boolean updatable) {
-        return new CallRecord(index, depth, index, target, List.of(), List.of(), RequestInputs.NONE, List.of(), null,
-                null, null, "tx",
-                startsTransaction, transactionInside, updatable, false, false, false);
+        return TestCalls.call(index, target).depth(depth)
+                .transaction(new TransactionUse("tx", startsTransaction, transactionInside, updatable, false)).build();
     }
 
     @Test
     void 読み取り専用のトランザクションとコントローラに入る前の処理は取り消す場所にしない() {
-        RequestRecord template = record(200);
-        List<CallRecord> calls = List.of(call(0, REGISTER, true), call(1, 0, FIND, true, false, false),
-                call(2, 0, SAVE, false, true, false), call(3, NOTIFY, true));
-        RequestRecord base = new RequestRecord(1, template.startedAt(), "POST /", 200, null, false, calls, 0, 1);
+        RequestRecord base = TestCalls.request(1, "POST /", 200, 1, call(0, REGISTER, true),
+                call(1, 0, FIND, true, false, false), call(2, 0, SAVE, false, true, false), call(3, NOTIFY, true));
         assertThat(RecordComparison.of(base, base).rollbackPoints()).containsExactly(new RollbackPoint(NOTIFY, false));
     }
 
@@ -584,15 +571,11 @@ class RecordComparisonTest {
         CallTarget store = new CallTarget("a.Store", "insert()");
         // 終わる順は、audit、store、register。
         RequestRecord base = recordOf(200,
-                new CallRecord(0, 0, 0, audit, List.of(), List.of(), RequestInputs.NONE, List.of(),
-                        new ValueCapture(SecretMask.NONE).result("", "", 1).summary(), null, null, null, true, false,
-                        true, false, false, false),
-                new CallRecord(1, 0, 2, REGISTER, List.of(), List.of(), RequestInputs.NONE, List.of(),
-                        new ValueCapture(SecretMask.NONE).result("", "", 1).summary(), null, null, null, false,
-                        true, true, false, false, false),
-                new CallRecord(2, 1, 1, store, List.of(), List.of(), RequestInputs.NONE, List.of(),
-                        new ValueCapture(SecretMask.NONE).result("", "", 1).summary(), null, null, null, false, false,
-                        false, false, false, false));
+                TestCalls.call(0, audit).result(1).transaction(new TransactionUse(null, true, false, true, false))
+                        .build(),
+                TestCalls.call(1, REGISTER).finishOrder(2).result(1)
+                        .transaction(new TransactionUse(null, false, true, true, false)).build(),
+                TestCalls.call(2, store).depth(1).finishOrder(1).result(1).build());
         RequestRecord target = recordOf(409, valued(0, audit, 1, false), valued(1, store, 0, false));
         RecordComparison comparison = RecordComparison.of(base, target);
         assertThat(comparison.differences().getFirst().base().target()).isEqualTo(store);
@@ -670,14 +653,10 @@ class RecordComparisonTest {
 
     @Test
     void 基準の記録でトランザクションを始めたメソッドを重複なく返す() {
-        RequestRecord template = record(200);
-        RequestRecord base = new RequestRecord(1, template.startedAt(), "POST /", 200, null, false,
-                List.of(call(0, REGISTER, true), call(1, FIND, false), call(2, NOTIFY, false, true),
-                        call(3, REGISTER, false, true), call(4, NOTIFY, false, true), call(5, SAVE, false, true),
-                        call(6, SAVE, true)),
-                0, 0);
-        RequestRecord target = new RequestRecord(2, template.startedAt(), "POST /", 200, null, false,
-                List.of(call(0, SAVE, true)), 0, 0);
+        RequestRecord base = recordOf(200, call(0, REGISTER, true), call(1, FIND, false), call(2, NOTIFY, false, true),
+                call(3, REGISTER, false, true), call(4, NOTIFY, false, true), call(5, SAVE, false, true),
+                call(6, SAVE, true));
+        RequestRecord target = recordOf(200, call(0, SAVE, true));
         assertThat(RecordComparison.of(base, target).rollbackPoints()).containsExactly(new RollbackPoint(REGISTER, false),
                 new RollbackPoint(NOTIFY, true), new RollbackPoint(SAVE, false));
     }

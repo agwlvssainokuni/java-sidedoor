@@ -86,6 +86,7 @@ import cherry.sidedoor.record.CallRecording;
 import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.record.RequestRecording;
+import cherry.sidedoor.record.TestCalls;
 import cherry.sidedoor.resolve.ClassResolver;
 import cherry.sidedoor.resolve.MethodNotation;
 import cherry.sidedoor.script.ScriptEvaluator;
@@ -94,7 +95,6 @@ import cherry.sidedoor.stub.StubExecutionException;
 import cherry.sidedoor.stub.StubInterception;
 import cherry.sidedoor.stub.StubRegistry;
 import cherry.sidedoor.value.SecretMask;
-import cherry.sidedoor.value.ValueSnapshot.Omitted;
 
 /** 記録した呼出しから作ったスクリプト。実際に登録して、同じ結果になることを確かめる。 */
 // 項目は写しだけが読む。古い日付の型は、値の例として使う。
@@ -921,11 +921,7 @@ public class StubScriptGeneratorTest {
     }
 
     private CallRecording start(String name, @Nullable Object... arguments) {
-        Method method = method(name);
-        CallRecording call = recording.start(new CallTarget(Samples.class.getName(), MethodNotation.canonical(method)),
-                "", method.getReturnType() == void.class, false, null, arguments);
-        assertThat(call).isNotNull();
-        return call;
+        return TestCalls.start(recording, method(name), arguments);
     }
 
     /** ここまでに記録した呼出しの1つから、スクリプトを作って登録する。 */
@@ -951,14 +947,6 @@ public class StubScriptGeneratorTest {
     private CallRecord counterpart(String name, @Nullable Object... arguments) {
         start(name, arguments).returned("相手");
         return finish().calls().getFirst();
-    }
-
-    /** 写しが消えた、古い記録のもの。 */
-    private static CallRecord erased(CallRecord call) {
-        return new CallRecord(call.index(), call.depth(), call.finishOrder(), call.target(), call.arguments(),
-                Collections.nCopies(call.arguments().size(), new Omitted("古い記録")), call.inputs(),
-                call.argumentChanges(), call.result(),
-                new Omitted("古い記録"), null, null, false, false, false, false, false, false);
     }
 
     private void registerUnconditional(StubScript script) {
@@ -1492,7 +1480,7 @@ public class StubScriptGeneratorTest {
 
     @Test
     void 比べた呼出しの写しが消えていれば要約で比べる() {
-        CallRecord counterpart = erased(counterpart("lookup", "a", "x"));
+        CallRecord counterpart = TestCalls.erased(counterpart("lookup", "a", "x"));
         start("lookup", "a", "y").returned("1");
         StubScript script = generate(0, counterpart);
         assertThat(comments(script)).containsExactly("// arg1 は、比べた呼出しと値が違うので、条件に含めていません");
@@ -1778,7 +1766,7 @@ public class StubScriptGeneratorTest {
         for (int i = 0; i < 1000; i++) {
             start("lookup", i, "x").returned("1");
         }
-        assertThat(recording.start(new CallTarget("a.B", "c()"), "", false, false, null, new Object[0])).isNull();
+        assertThat(TestCalls.startUnlessFull(recording, new CallTarget("a.B", "c()"))).isNull();
         script = generate(0);
         assertThat(body(script)).isEqualTo("\"1\"");
         assertThat(script.notes()).singleElement().asString().startsWith("呼出しが多すぎて途中から記録していない");
@@ -1953,10 +1941,8 @@ public class StubScriptGeneratorTest {
 
     /** 記録した呼出しから作り、そのまま登録する。 */
     private StubScript generateSave(Class<?> store) {
-        CallRecording call = recording.start(new CallTarget(store.getName(), "save(java.lang.Object)"), "", false,
-                false, null, new Object[] { new Slip("A1", "C1", 2, BigDecimal.ONE, null) });
-        assertThat(call).isNotNull();
-        call.returned("記録");
+        TestCalls.start(recording, new CallTarget(store.getName(), "save(java.lang.Object)"),
+                new Slip("A1", "C1", 2, BigDecimal.ONE, null)).returned("記録");
         return generate(0);
     }
 
@@ -2117,7 +2103,7 @@ public class StubScriptGeneratorTest {
 
     @Test
     void 比べた呼出しの写しが消えていれば引数全体の要約が同じときだけ項目を使う() {
-        CallRecord erased = erased(counterpart("enterAs", new Slip("A1", "C1", 2, BigDecimal.ONE, null), "x"));
+        CallRecord erased = TestCalls.erased(counterpart("enterAs", new Slip("A1", "C1", 2, BigDecimal.ONE, null), "x"));
         start("enterAs", new Slip("A1", "C1", 2, BigDecimal.ONE, null), "x").returned("1");
         assertThat(comments(generate(0, erased)))
                 .containsExactly("// arg0 は、slipNo、customerId、quantity、amount で見分けています");
@@ -2224,10 +2210,8 @@ public class StubScriptGeneratorTest {
         factory.addAspect(new StubAspect(new StubInterception(registry, scriptEvaluator, valueConverter)));
         CustomerFinder finder = factory.getProxy();
 
-        CallRecording call = recording.start(new CallTarget(CustomerFinder.class.getName(), "find(java.lang.String)"),
-                "", false, false, null, new Object[] { "a" });
-        assertThat(call).isNotNull();
-        call.returned(Optional.of(bob()));
+        TestCalls.start(recording, new CallTarget(CustomerFinder.class.getName(), "find(java.lang.String)"), "a")
+                .returned(Optional.of(bob()));
         assertThat(generate(0).notes()).isEmpty();
         assertThat(finder.find("a").map(Customer::getName)).contains("bob");
     }

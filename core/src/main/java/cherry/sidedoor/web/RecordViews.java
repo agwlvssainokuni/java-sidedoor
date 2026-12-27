@@ -91,7 +91,7 @@ final class RecordViews {
                     record.status(), ThrownView.of(record.exception()), trueOrNull(record.truncated()),
                     record.calls().size(), trueOrNull(stubbed),
                     stubbed ? record.isReplaced() : null,
-                    trueOrNull(record.calls().stream().anyMatch(CallRecord::rolledBack)),
+                    trueOrNull(record.calls().stream().anyMatch(call -> call.transaction().rolledBack())),
                     record.calls().isEmpty() ? null : FirstCallView.of(record.mainCall()), suggestedBase,
                     suggestedTarget, calls);
         }
@@ -114,8 +114,8 @@ final class RecordViews {
             return new CallView(call.index(), call.depth(), call.target().className(), call.target().method(),
                     call.arguments(), call.exception() == null ? Outcome.RETURNED : Outcome.THREW,
                     call.result() == null ? null : call.result().text(), ThrownView.of(call.exception()),
-                    call.transaction(), trueOrNull(call.transactionInside()), trueOrNull(call.stubbed()), call.stubbed() ? call.replaced() : null,
-                    trueOrNull(call.rolledBack()));
+                    call.transaction().name(), trueOrNull(call.transaction().inside()), trueOrNull(call.stubbed()),
+                    call.stubbed() ? call.replaced() : null, trueOrNull(call.transaction().rolledBack()));
         }
     }
 
