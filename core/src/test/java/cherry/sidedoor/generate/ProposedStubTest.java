@@ -113,7 +113,8 @@ class ProposedStubTest {
 
     private ProposedStub propose(RequestRecord record, @Nullable RequestRecord counterpart, Map<String, String> registered) {
         ProposedStub proposed = generator.propose(record, record.calls().get(1),
-                counterpart == null ? null : new Counterpart(counterpart, counterpart.calls().get(1)), registered::get);
+                counterpart == null ? null : new Counterpart(counterpart, counterpart.calls().get(1)),
+                (_, name) -> registered.get(name));
         assertThat(proposed.className()).isEqualTo(Samples.class.getName());
         return proposed;
     }
@@ -223,7 +224,7 @@ class ProposedStubTest {
                 .isEmpty();
         // 最初の処理自身の引数は、すべてリクエストの内容になる。
         RequestRecord record = request("decrease", new Object[] { "P1", 1 }, "find", "P1", "x");
-        assertThat(generator.propose(record, record.calls().getFirst(), null, _ -> null).forms().getFirst().warnings())
+        assertThat(generator.propose(record, record.calls().getFirst(), null, (_, _) -> null).forms().getFirst().warnings())
                 .isEmpty();
     }
 }

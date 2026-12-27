@@ -18,6 +18,8 @@ package cherry.sidedoor.value;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
 
@@ -60,6 +62,38 @@ public sealed interface ValueSnapshot {
     /** 写しを捨てたもの。中身が同じかどうかだけは、比べられるようにする。 */
     default ValueSnapshot discarded(String reason) {
         return this instanceof Omitted ? this : new Omitted(reason, null, ValueDigest.of(this));
+    }
+
+    /**
+     * 写せない部分と、その場所。
+     *
+     * @param path 全体なら空文字
+     */
+    record Omission(String path, Omitted value) {
+    }
+
+    /**
+     * 写しの中の、写せない部分を、前から順に挙げる。マップのキーの中は見ない。
+     *
+     * @param path この写しの場所。全体なら空文字
+     * @param key マップの要素の場所を表す、キーの示し方
+     */
+    static Stream<Omission> omissions(String path, ValueSnapshot value, Function<ValueSnapshot, String> key) {
+        return switch (value) {
+            case Omitted omitted -> Stream.of(new Omission(path, omitted));
+            case OptionalValue(var _, var content) -> content == null ? Stream.empty() : omissions(path, content, key);
+            case Items(var _, var items) -> items.stream().flatMap(item -> omissions(path + "[]", item, key));
+            case Entries entries -> entries.entries().stream()
+                    .flatMap(entry -> omissions(path + "[" + key.apply(entry.key()) + "]", entry.value(), key));
+            case Fields(var _, var values) -> values.entrySet().stream()
+                    .flatMap(field -> omissions(join(path, field.getKey()), field.getValue(), key));
+            case Null _, Scalar _ -> Stream.empty();
+        };
+    }
+
+    /** オブジェクトの項目の場所。 */
+    static String join(String path, String name) {
+        return path.isEmpty() ? name : path + "." + name;
     }
 
     /** null。 */

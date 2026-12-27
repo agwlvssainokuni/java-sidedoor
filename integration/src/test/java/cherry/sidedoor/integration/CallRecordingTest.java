@@ -47,7 +47,6 @@ import cherry.sidedoor.integration.app.service.CustomerImportService;
 import cherry.sidedoor.integration.app.service.CredentialService;
 import cherry.sidedoor.integration.app.service.CustomerService;
 import cherry.sidedoor.integration.app.service.EnrollmentService;
-import cherry.sidedoor.record.CallRecord;
 import cherry.sidedoor.record.CallRecorder;
 import cherry.sidedoor.record.CallRecording;
 import cherry.sidedoor.record.CallTarget;

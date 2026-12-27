@@ -36,11 +36,15 @@ public record ThrownException(String type, @Nullable String message) {
         return new ThrownException(e.getClass().getName(), message(e, mask));
     }
 
-    /** 例外のメッセージだけは、アプリのクラスのメソッドを呼んで得る。得られなければ、その理由にする。 */
     private static @Nullable String message(Throwable e, SecretMask mask) {
+        String message = messageOf(e);
+        return message == null ? null : SummaryWriter.limit(mask.maskText(message), MAX_MESSAGE);
+    }
+
+    /** 例外のメッセージ。アプリのクラスのメソッドを呼ぶので、得られないことがある。そのときは、その理由にする。 */
+    public static @Nullable String messageOf(Throwable e) {
         try {
-            String message = e.getMessage();
-            return message == null ? null : SummaryWriter.limit(mask.maskText(message), MAX_MESSAGE);
+            return e.getMessage();
         } catch (Throwable failure) {
             return "(メッセージを取得できません: " + failure.getClass().getName() + ")";
         }

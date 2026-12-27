@@ -79,11 +79,6 @@ final class RecordStubCommand extends BaseCommand {
             return new Stub(target, form.path("name").asString(), form.path("form").asString(),
                     form.path("script").asString(), notices(form));
         }
-
-        /** 名前があれば、{@code @名前} を付ける。 */
-        String named(String method) {
-            return name.isEmpty() ? method : method + "@" + name;
-        }
     }
 
     /** 応答の {@code notes} と {@code warnings} を、この順に知らせる。 */
@@ -216,7 +211,7 @@ final class RecordStubCommand extends BaseCommand {
         String name = get(api, "/methods", Map.of("className", className)).path("methods").valueStream()
                 .filter(each -> each.path("method").asString().equals(method))
                 .map(each -> each.path("shortMethod").asString()).findFirst().orElse(method);
-        return dir.resolve(className).resolve(stub.named(name) + ".js");
+        return dir.resolve(className).resolve(Target.named(name, stub.name()) + ".js");
     }
 
     /** 一部だけを書いて終わらないよう、書けるかをすべて確かめてから書く。 */
@@ -270,7 +265,7 @@ final class RecordStubCommand extends BaseCommand {
                 + RecordCommand.number(comparison.path("target")));
         files.forEach((file, stub) -> {
             out.println("OK " + file);
-            out.println("  target: " + stub.named(RecordCommand.target(stub.target())));
+            out.println("  target: " + Target.named(RecordCommand.target(stub.target()), stub.name()));
             out.println("  form: " + stub.form());
             stub.warnings().forEach(warning -> out.println(Render.indent("warning: " + warning, "  ")));
         });

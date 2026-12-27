@@ -21,12 +21,14 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import cherry.sidedoor.value.ValueSnapshot;
 import cherry.sidedoor.value.ValueSnapshot.Entries;
 import cherry.sidedoor.value.ValueSnapshot.Entry;
 import cherry.sidedoor.value.ValueSnapshot.Fields;
 import cherry.sidedoor.value.ValueSnapshot.Items;
+import cherry.sidedoor.value.ValueSnapshot.Omission;
 import cherry.sidedoor.value.ValueSnapshot.Omitted;
 import cherry.sidedoor.value.ValueSnapshot.OptionalValue;
 import cherry.sidedoor.value.ValueSnapshot.Scalar;
@@ -50,28 +52,17 @@ final class SnapshotDifferences {
         return List.copyOf(differences.notes);
     }
 
-    /** 値を作れなかったときに、原因になりうる、写せなかった部分。 */
-    static List<String> omissions(ValueSnapshot recorded) {
-        SnapshotDifferences differences = new SnapshotDifferences(new ScriptWriter(false, Set.of(), Set.of()));
-        differences.noteOmissions("", recorded);
-        return List.copyOf(differences.notes);
-    }
-
     /**
      * 写せなかった部分を、どの形でも同じように数える。型の違う形を、写せない項目がそこにないというだけで、良い形とみなさないように
-     * する。
+     * する。値を作れなかったときは、原因になりうるものを示すのにも使う。
      */
-    private void noteOmissions(String path, ValueSnapshot value) {
-        switch (value) {
-            case Omitted omitted when !omitted.isCircular() -> note(path, omission(omitted));
-            case OptionalValue(var _, var content) when content != null -> noteOmissions(path, content);
-            case Items(var _, var items) -> items.forEach(item -> noteOmissions(path + "[]", item));
-            case Entries entries -> entries.entries().forEach(entry -> noteOmissions(path + "[]", entry.value()));
-            case Fields(var _, var values) -> values.forEach(
-                    (name, item) -> noteOmissions(path.isEmpty() ? name : path + "." + name, item));
-            default -> {
-            }
-        }
+    static Stream<String> omissions(String path, ValueSnapshot recorded) {
+        return known(path, recorded).map(omission -> describe(omission.path(), omission(omission.value()))).distinct();
+    }
+
+    /** 写せなかった部分。循環した参照は、どちらも同じつながり方をしているので除く。 */
+    private static Stream<Omission> known(String path, ValueSnapshot value) {
+        return ValueSnapshot.omissions(path, value, _ -> "").filter(each -> !each.value().isCircular());
     }
 
     private static String omission(Omitted omitted) {
@@ -84,14 +75,7 @@ final class SnapshotDifferences {
     }
 
     private static boolean hasUnknown(ValueSnapshot value) {
-        return switch (value) {
-            case Omitted omitted -> !omitted.isCircular();
-            case OptionalValue(var _, var content) -> content != null && hasUnknown(content);
-            case Items(var _, var items) -> items.stream().anyMatch(SnapshotDifferences::hasUnknown);
-            case Entries entries -> entries.entries().stream().anyMatch(entry -> hasUnknown(entry.value()));
-            case Fields(var _, var values) -> values.values().stream().anyMatch(SnapshotDifferences::hasUnknown);
-            default -> false;
-        };
+        return known("", value).findAny().isPresent();
     }
 
     private void compare(String path, ValueSnapshot recorded, ValueSnapshot made) {
@@ -122,7 +106,7 @@ final class SnapshotDifferences {
             case Fields fields when made instanceof Fields other -> compareFields(path, fields, other);
             default -> {
                 note(path, "の型が違います(%s → %s)".formatted(recorded.kind(), made.kind()));
-                noteOmissions(path, recorded);
+                omissions(path, recorded).forEach(notes::add);
             }
         }
     }
@@ -171,10 +155,10 @@ final class SnapshotDifferences {
             note(path, "の型が違います(%s → %s)".formatted(recorded.kind(), made.kind()));
         }
         for (Map.Entry<String, ValueSnapshot> field : recorded.values().entrySet()) {
-            String name = path.isEmpty() ? field.getKey() : path + "." + field.getKey();
+            String name = ValueSnapshot.join(path, field.getKey());
             ValueSnapshot other = made.values().get(field.getKey());
             if (other == null) {
-                noteOmissions(name, field.getValue());
+                omissions(name, field.getValue()).forEach(notes::add);
                 continue;
             }
             if (isSame(field.getValue(), other)) {
@@ -189,6 +173,10 @@ final class SnapshotDifferences {
     }
 
     private void note(String path, String message) {
-        notes.add((path.isEmpty() ? "戻り値" : path) + " " + message);
+        notes.add(describe(path, message));
+    }
+
+    private static String describe(String path, String message) {
+        return (path.isEmpty() ? "戻り値" : path) + " " + message;
     }
 }

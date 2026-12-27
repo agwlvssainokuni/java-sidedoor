@@ -186,7 +186,7 @@ public final class MethodSelection {
     }
 
     /** クラスで宣言しているか、継承して見えるメソッドか。別のパッケージの、公開していないメソッドは見えない。 */
-    public static boolean isVisible(Method method, Class<?> type) {
+    static boolean isVisible(Method method, Class<?> type) {
         int modifiers = method.getModifiers();
         return Modifier.isPublic(modifiers) || Modifier.isProtected(modifiers) || method.getDeclaringClass() == type
                 || (!Modifier.isPrivate(modifiers) && isSamePackage(method, type));

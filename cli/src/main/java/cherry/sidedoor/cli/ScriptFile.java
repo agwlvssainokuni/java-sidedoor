@@ -77,11 +77,6 @@ record ScriptFile(Path path, String className, String method, String name) {
         return (className + method + name).indexOf('\uFFFD') >= 0;
     }
 
-    /** 名前があれば、{@code @名前} を付ける。 */
-    String named(String method) {
-        return name.isEmpty() ? method : method + "@" + name;
-    }
-
     /** UTF-8 として厳密に読む(不正なバイト列は例外)。先頭の BOM は除く。 */
     static String read(Path path) throws IOException {
         byte[] bytes = Files.readAllBytes(path);

@@ -26,6 +26,8 @@ import org.jspecify.annotations.Nullable;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 
+import cherry.sidedoor.value.ThrownException;
+
 /** 例外の表現。 */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 record ExceptionView(String type, @Nullable String message, List<String> stackTrace, @Nullable ExceptionView cause) {
@@ -40,17 +42,8 @@ record ExceptionView(String type, @Nullable String message, List<String> stackTr
     private static ExceptionView of(Throwable e, Set<Throwable> visited) {
         visited.add(e);
         Throwable cause = e.getCause();
-        return new ExceptionView(e.getClass().getName(), messageOf(e),
+        return new ExceptionView(e.getClass().getName(), ThrownException.messageOf(e),
                 Stream.of(e.getStackTrace()).map(StackTraceElement::toString).toList(),
                 cause == null || visited.contains(cause) || visited.size() >= MAX_DEPTH ? null : of(cause, visited));
-    }
-
-    /** 例外のメッセージ。取得に失敗する例外があっても、応答を返せるようにする。 */
-    static @Nullable String messageOf(Throwable e) {
-        try {
-            return e.getMessage();
-        } catch (RuntimeException failure) {
-            return "(メッセージを取得できません: " + failure.getClass().getName() + ")";
-        }
     }
 }

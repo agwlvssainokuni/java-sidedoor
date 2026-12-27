@@ -24,6 +24,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 
 import cherry.sidedoor.ErrorCode;
 import cherry.sidedoor.SidedoorException;
+import cherry.sidedoor.value.ThrownException;
 
 /** エラーの応答。 */
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -37,7 +38,7 @@ record ErrorView(ErrorCode code, String message, @Nullable List<String> candidat
 
     static ErrorView ofUnexpected(Throwable e) {
         return new ErrorView(ErrorCode.INTERNAL_ERROR,
-                "想定外の例外が発生しました: %s: %s".formatted(e.getClass().getName(), ExceptionView.messageOf(e)), null,
+                "想定外の例外が発生しました: %s: %s".formatted(e.getClass().getName(), ThrownException.messageOf(e)), null,
                 ExceptionView.of(e));
     }
 }

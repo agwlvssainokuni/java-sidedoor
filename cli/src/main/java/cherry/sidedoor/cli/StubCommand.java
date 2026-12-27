@@ -36,40 +36,6 @@ import tools.jackson.databind.node.ObjectNode;
                 StubCommand.ListStubs.class, StubCommand.Clear.class })
 final class StubCommand {
 
-    /**
-     * スタブの対象。
-     *
-     * @param method メソッドの指定。応答から得たものは正規の表記なので、ファイル名の書き方によらず比べられる
-     * @param name 同じメソッドのほかのスタブと区別する名前。なければ空文字
-     */
-    record Target(String className, String method, String name) {
-
-        static Target of(ScriptFile file) {
-            return new Target(file.className(), file.method(), file.name());
-        }
-
-        /** @param stub 応答の中のスタブ */
-        static Target of(JsonNode stub) {
-            return new Target(stub.path("className").asString(), stub.path("method").asString(),
-                    stub.path("name").asString());
-        }
-
-        Map<String, String> query() {
-            Map<String, String> q = new LinkedHashMap<>();
-            q.put("className", className);
-            q.put("method", method);
-            if (!name.isEmpty()) {
-                q.put("name", name);
-            }
-            return q;
-        }
-
-        @Override
-        public String toString() {
-            return className + "#" + method + (name.isEmpty() ? "" : "@" + name);
-        }
-    }
-
     /** 成功の詳細。効かない見込みがあれば、その理由を、スクリプトの前に付ける。 */
     private static List<String> details(JsonNode body) {
         List<String> lines = new ArrayList<>();
@@ -185,9 +151,8 @@ final class StubCommand {
         @Option(names = "--class", paramLabel = "NAME", description = "登録時のクラス名で絞り込む")
         @Nullable String className;
 
-        @Override
-        String path() {
-            return "/stubs";
+        Bulk(String httpMethod) {
+            super(httpMethod, "/stubs");
         }
 
         @Override
@@ -202,46 +167,40 @@ final class StubCommand {
 
     @Command(name = "list", description = "登録済みのスタブを一覧する")
     static final class ListStubs extends Bulk {
-        @Override
-        String httpMethod() {
-            return "GET";
+        ListStubs() {
+            super("GET");
         }
 
         @Override
         List<String> textLines(JsonNode body) {
             List<String> lines = new ArrayList<>();
-            JsonNode stubs = body.get("stubs");
-            int n = 0;
-            if (stubs != null && stubs.isArray()) {
-                for (JsonNode s : stubs) {
-                    n++;
-                    lines.add(Target.of(s).toString());
-                    lines.add("  runs=%s replaced=%s failed=%s skipped=%s".formatted(s.get("runs"), s.get("replaced"),
-                            s.get("failed"), s.get("skipped")));
-                    String ineffective = Json.str(s, "ineffective");
-                    if (ineffective != null) {
-                        lines.add(Render.indent("ineffective: " + ineffective, "  "));
-                    }
-                    String failure = Json.str(s, "failure");
-                    if (failure != null) {
-                        lines.add(Render.indent("failure: " + failure, "  "));
-                    }
-                    String script = Json.str(s, "script");
-                    if (script != null) {
-                        lines.add(Render.indent(script, "  "));
-                    }
+            JsonNode stubs = body.path("stubs");
+            for (JsonNode s : stubs) {
+                lines.add(Target.of(s).toString());
+                lines.add("  runs=%s replaced=%s failed=%s skipped=%s".formatted(s.get("runs"), s.get("replaced"),
+                        s.get("failed"), s.get("skipped")));
+                String ineffective = Json.str(s, "ineffective");
+                if (ineffective != null) {
+                    lines.add(Render.indent("ineffective: " + ineffective, "  "));
+                }
+                String failure = Json.str(s, "failure");
+                if (failure != null) {
+                    lines.add(Render.indent("failure: " + failure, "  "));
+                }
+                String script = Json.str(s, "script");
+                if (script != null) {
+                    lines.add(Render.indent(script, "  "));
                 }
             }
-            lines.add("total=" + n);
+            lines.add("total=" + stubs.size());
             return lines;
         }
     }
 
     @Command(name = "clear", description = "登録済みのスタブを一括解除する")
     static final class Clear extends Bulk {
-        @Override
-        String httpMethod() {
-            return "DELETE";
+        Clear() {
+            super("DELETE");
         }
 
         @Override

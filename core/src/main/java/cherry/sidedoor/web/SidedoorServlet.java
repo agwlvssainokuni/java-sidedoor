@@ -46,6 +46,7 @@ import cherry.sidedoor.generate.StubScriptGenerator.Counterpart;
 import cherry.sidedoor.invoke.MethodInvoker;
 import cherry.sidedoor.record.CallRecord;
 import cherry.sidedoor.record.CallRecorder;
+import cherry.sidedoor.record.CallTarget;
 import cherry.sidedoor.record.RecordPairs;
 import cherry.sidedoor.record.RequestRecord;
 import cherry.sidedoor.resolve.BeanCandidate;
@@ -55,6 +56,7 @@ import cherry.sidedoor.resolve.MethodNotation;
 import cherry.sidedoor.resolve.MethodResolver;
 import cherry.sidedoor.stub.Stub;
 import cherry.sidedoor.stub.StubArchive;
+import cherry.sidedoor.stub.StubFileName;
 import cherry.sidedoor.stub.StubRegistry;
 import cherry.sidedoor.web.RecordViews.ComparisonView;
 import cherry.sidedoor.web.RecordViews.RecordView;
@@ -299,7 +301,7 @@ public class SidedoorServlet extends HttpServlet {
 
     /** 監査ログに残す、スタブの対象。ファイル名と同じ形にする。 */
     private static String named(String method, @Nullable String name) {
-        return name == null || name.isEmpty() ? method : method + "@" + name;
+        return new StubFileName(method, Objects.requireNonNullElse(name, "")).toString();
     }
 
     private Object listBeans(HttpServletRequest request) {
@@ -355,10 +357,7 @@ public class SidedoorServlet extends HttpServlet {
         RequestRecord record = record(requiredId(request, "id"));
         CallRecord call = call(record, requiredId(request, "call"));
         Counterpart counterpart = counterpart(request, call);
-        return scriptGenerator.propose(record, call, counterpart, name -> {
-            Stub registered = stubRegistry.find(call.target().className(), call.target().method(), name);
-            return registered == null ? null : registered.script();
-        });
+        return scriptGenerator.propose(record, call, counterpart, this::registeredScript);
     }
 
     /** 比べた相手。指定がなければ null。 */
@@ -377,33 +376,22 @@ public class SidedoorServlet extends HttpServlet {
 
     private ReplayPlan planReplay(HttpServletRequest request) {
         RequestRecord base = record(requiredId(request, "base"));
-        return replayPlanner.plan(base, optionalRecord(request, "target"), (target, name) -> {
-            Stub registered = stubRegistry.find(target.className(), target.method(), name);
-            return registered == null ? null : registered.script();
-        });
+        return replayPlanner.plan(base, optionalRecord(request, "target"), this::registeredScript);
+    }
+
+    private @Nullable String registeredScript(CallTarget target, String name) {
+        Stub registered = stubRegistry.find(target.className(), target.method(), name);
+        return registered == null ? null : registered.script();
     }
 
     private Object compareRecords(HttpServletRequest request) {
-        RequestRecord base = optionalRecord(request, "base");
-        RequestRecord target = optionalRecord(request, "target");
-        if (base != null && target != null) {
-            return ComparisonView.of(base, target);
-        }
-        RecordPairs pairs = new RecordPairs(recorder.records());
-        if (base == null && target == null) {
-            RecordPairs.Pair suggested = pairs.suggested();
-            base = suggested == null ? null : suggested.base();
-            target = suggested == null ? null : suggested.target();
-        } else if (target != null) {
-            base = pairs.baseFor(target);
-        } else if (base != null) {
-            target = pairs.targetFor(base);
-        }
-        if (base == null || target == null) {
+        RecordPairs.Pair pair = new RecordPairs(recorder.records()).complete(optionalRecord(request, "base"),
+                optionalRecord(request, "target"));
+        if (pair == null) {
             throw new SidedoorException(ErrorCode.RECORD_NOT_FOUND,
                     "比べる相手の記録がありません。同じリクエストの成功と、その後の失敗を記録するか、base と target を指定してください");
         }
-        return ComparisonView.of(base, target);
+        return ComparisonView.of(pair.base(), pair.target());
     }
 
     private @Nullable RequestRecord optionalRecord(HttpServletRequest request, String name) {

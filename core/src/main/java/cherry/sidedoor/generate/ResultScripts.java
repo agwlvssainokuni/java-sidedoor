@@ -205,7 +205,7 @@ final class ResultScripts {
                 if (unknown == null || !excluded.add(unknown)) {
                     return new Code(text, false, true,
                             Stream.concat(Stream.of("このままでは戻り値にできません: " + describe(e)),
-                                    SnapshotDifferences.omissions(value).stream()).toList());
+                                    SnapshotDifferences.omissions("", value)).toList());
                 }
             }
         }
@@ -221,12 +221,8 @@ final class ResultScripts {
     }
 
     private static String describe(Throwable e) {
-        try {
-            String message = e.getMessage();
-            return message == null ? e.getClass().getName() : message;
-        } catch (RuntimeException failure) {
-            return e.getClass().getName();
-        }
+        String message = ThrownException.messageOf(e);
+        return message == null ? e.getClass().getName() : message;
     }
 
     /** よくあるコンストラクタを順に試す。 */

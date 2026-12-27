@@ -49,6 +49,19 @@ public final class RecordPairs {
         this.records = records;
     }
 
+    /** 片方か両方を省いた組を、勧めるもので補う。補えなければ null。 */
+    public @Nullable Pair complete(@Nullable RequestRecord base, @Nullable RequestRecord target) {
+        if (base != null) {
+            RequestRecord found = target == null ? targetFor(base) : target;
+            return found == null ? null : new Pair(base, found);
+        }
+        if (target != null) {
+            RequestRecord found = baseFor(target);
+            return found == null ? null : new Pair(found, target);
+        }
+        return suggested();
+    }
+
     /** 比べるのに勧める組。基準のある失敗のうち、最も新しいものを比較先にする。なければ null。 */
     public @Nullable Pair suggested() {
         for (RequestRecord target : records) {
