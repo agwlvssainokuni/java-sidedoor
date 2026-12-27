@@ -17,15 +17,19 @@
 package cherry.sidedoor.cli;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 
 import com.sun.net.httpserver.HttpServer;
+
+import tools.jackson.databind.JsonNode;
 
 /** API の偽サーバ。要求を記録し、与えた関数で応答する。 */
 final class FakeServer implements AutoCloseable {
@@ -40,6 +44,17 @@ final class FakeServer implements AutoCloseable {
     record Res(int status, String contentType, String body, Map<String, String> headers) {
         static Res json(int status, String body) {
             return new Res(status, "application/json", body, Map.of());
+        }
+
+        static Res json(int status, JsonNode body) {
+            return json(status, body.toString());
+        }
+    }
+
+    /** 応答の見本。本物の応答と同じことは、core のテスト(ApiSampleTest)で確かめる。 */
+    static JsonNode sample(String name) throws IOException {
+        try (InputStream in = FakeServer.class.getResourceAsStream("/api/" + name + ".json")) {
+            return Json.MAPPER.readTree(Objects.requireNonNull(in, name));
         }
     }
 
@@ -65,6 +80,12 @@ final class FakeServer implements AutoCloseable {
             ex.close();
         });
         server.start();
+    }
+
+    /** 応答の見本を、いつも返すサーバ。 */
+    static FakeServer serving(int status, String sample) throws IOException {
+        Res response = Res.json(status, sample(sample));
+        return new FakeServer(_ -> response);
     }
 
     String url() {

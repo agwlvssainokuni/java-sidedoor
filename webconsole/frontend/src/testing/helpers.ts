@@ -21,7 +21,8 @@ import type userEvent from '@testing-library/user-event'
 
 export type User = ReturnType<typeof userEvent.setup>
 
-export const json = (status: number, body: unknown) =>
+/** 本物と同じ形にしたい応答では、json<Comparison>(200, …) のように、本体の型を付ける。 */
+export const json = <T = unknown>(status: number, body: T) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
 /** 手で解く約束。応答を遅らせたい所で、gate に p を渡し、release() で進める。 */

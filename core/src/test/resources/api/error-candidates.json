@@ -1,0 +1,5 @@
+{
+  "code" : "METHOD_AMBIGUOUS",
+  "message" : "メソッドが1つに決まりません",
+  "candidates" : [ "find(int)", "find(long)" ]
+}

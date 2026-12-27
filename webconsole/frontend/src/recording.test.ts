@@ -30,12 +30,11 @@ describe('recording', () => {
     expect(startedTransaction(c)).toBe(false)
   })
 
-  it('スタブの対象は、両側があれば比較先、なければ基準。method が略されていれば null', () => {
-    const b = call(0, 'a.B', 'x()')
-    const t = call(0, 'a.C', 'y()')
-    expect(stubTarget(b, t)).toEqual({ className: 'a.C', method: 'y()' })
-    expect(stubTarget(b, undefined)).toEqual({ className: 'a.B', method: 'x()' })
-    expect(stubTarget(undefined, undefined)).toBeNull()
+  it('スタブの対象は、両側があれば比較先、なければ基準', () => {
+    const base = call(0, 'a.B', 'x()')
+    const target = call(0, 'a.C', 'y()')
+    expect(stubTarget({ kind: 'CALL', base, target })).toBe(target)
+    expect(stubTarget({ kind: 'CALL', base })).toBe(base)
   })
 
   it('kind の日本語', () => {

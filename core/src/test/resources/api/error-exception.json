@@ -1,0 +1,14 @@
+{
+  "code" : "INTERNAL_ERROR",
+  "message" : "想定外の例外が発生しました",
+  "exception" : {
+    "type" : "java.lang.IllegalStateException",
+    "message" : "接続できません",
+    "stackTrace" : [ "a.b.Pool.get(Pool.java:1)", "a.b.Repository.find(Repository.java:2)", "a.b.Service.load(Service.java:3)", "a.b.Controller.load(Controller.java:4)", "a.b.Filter.run(Filter.java:5)", "a.b.Server.run(Server.java:6)" ],
+    "cause" : {
+      "type" : "java.net.ConnectException",
+      "message" : "拒否されました",
+      "stackTrace" : [ "a.b.Socket.open(Socket.java:7)" ]
+    }
+  }
+}

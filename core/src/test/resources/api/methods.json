@@ -1,0 +1,15 @@
+{
+  "methods" : [ {
+    "method" : "charge(java.lang.String,java.math.BigDecimal)",
+    "shortMethod" : "charge(String,BigDecimal)",
+    "returnType" : "a.b.PaymentReceipt",
+    "declaringClass" : "a.b.PaymentGateway"
+  }, {
+    "method" : "findById(java.lang.Object)",
+    "shortMethod" : "findById(Object)",
+    "returnType" : "java.util.Optional",
+    "declaringClass" : "org.springframework.data.repository.CrudRepository",
+    "actualMethod" : "findById(Long)",
+    "actualReturnType" : "Optional<Stock>"
+  } ]
+}

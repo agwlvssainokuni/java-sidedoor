@@ -1,0 +1,129 @@
+{
+  "base" : 179828753400001,
+  "target" : 179828753400003,
+  "argumentsDiffer" : true,
+  "differences" : [ {
+    "kind" : "VALUE",
+    "base" : {
+      "index" : 4,
+      "depth" : 1,
+      "className" : "a.b.StockRepository",
+      "method" : "find(java.lang.String)",
+      "arguments" : [ "\"P-2\"" ],
+      "outcome" : "RETURNED",
+      "result" : "Stock{quantity=99}",
+      "transaction" : "a.b.OrderService.place",
+      "stubbed" : true,
+      "replaced" : true
+    },
+    "target" : {
+      "index" : 5,
+      "depth" : 1,
+      "className" : "a.b.StockRepository",
+      "method" : "find(java.lang.String)",
+      "arguments" : [ "\"P-2\"" ],
+      "outcome" : "RETURNED",
+      "result" : "Stock{quantity=98}",
+      "transaction" : "a.b.OrderService.place",
+      "stubbed" : true,
+      "replaced" : false
+    },
+    "places" : [ {
+      "path" : "quantity",
+      "base" : "99",
+      "target" : "98"
+    }, {
+      "path" : "lines[1]",
+      "base" : "Line{no=2}"
+    } ],
+    "morePlaces" : 7
+  }, {
+    "kind" : "EXCEPTION",
+    "base" : {
+      "index" : 6,
+      "depth" : 1,
+      "className" : "a.b.PaymentGateway",
+      "method" : "charge(java.lang.String,java.math.BigDecimal)",
+      "arguments" : [ "\"A-1\"", "800.00" ],
+      "outcome" : "RETURNED",
+      "result" : "Receipt{no=\"PAY-1\"}",
+      "transaction" : "a.b.OrderService.place"
+    },
+    "target" : {
+      "index" : 7,
+      "depth" : 1,
+      "className" : "a.b.PaymentGateway",
+      "method" : "charge(java.lang.String,java.math.BigDecimal)",
+      "arguments" : [ "\"A-1\"", "800.00" ],
+      "outcome" : "THREW",
+      "exception" : {
+        "type" : "a.b.DuplicatePaymentException",
+        "message" : "決済を受け付け済みです"
+      },
+      "transaction" : "a.b.OrderService.place"
+    }
+  }, {
+    "kind" : "CALL",
+    "base" : {
+      "index" : 8,
+      "depth" : 1,
+      "className" : "a.b.Coupons",
+      "method" : "use(int)",
+      "arguments" : [ "1" ],
+      "outcome" : "THREW",
+      "exception" : {
+        "type" : "a.b.DuplicatePaymentException",
+        "message" : "決済を受け付け済みです"
+      },
+      "transaction" : "a.b.OrderService.place"
+    },
+    "baseOnly" : 1
+  }, {
+    "kind" : "CALL",
+    "base" : {
+      "index" : 10,
+      "depth" : 0,
+      "className" : "a.b.AuditService",
+      "method" : "write()",
+      "arguments" : [ ],
+      "outcome" : "RETURNED",
+      "transactionInside" : true,
+      "stubbed" : true,
+      "replaced" : false,
+      "rolledBack" : true
+    },
+    "target" : {
+      "index" : 9,
+      "depth" : 0,
+      "className" : "a.b.ErrorService",
+      "method" : "report()",
+      "arguments" : [ ],
+      "outcome" : "RETURNED",
+      "transactionInside" : true,
+      "stubbed" : true,
+      "replaced" : false,
+      "rolledBack" : true
+    },
+    "baseOnly" : 4,
+    "targetOnly" : 2
+  } ],
+  "suggested" : 1,
+  "uncompared" : [ {
+    "index" : 3,
+    "className" : "a.b.Files",
+    "method" : "open()",
+    "reason" : "大きすぎます"
+  } ],
+  "truncated" : true,
+  "rollbackPoints" : [ {
+    "className" : "a.b.OrderService",
+    "method" : "place(java.lang.String,int)",
+    "script" : "tx.setRollbackOnly()",
+    "warnings" : [ "確定をきっかけに動く処理は動きません", "決済やメールは取り消せません" ]
+  }, {
+    "className" : "a.b.AuditService",
+    "method" : "write()",
+    "script" : "tx.setRollbackOnly()",
+    "warnings" : [ "確定をきっかけに動く処理は動きません", "決済やメールは取り消せません" ]
+  } ]
+}

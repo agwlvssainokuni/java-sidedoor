@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { ApiError, BeanInfo, MethodInfo, NewStub, StubInfo, StubList } from '../types'
 import { json } from './helpers'
 
 // 対象アプリの API(/sidedoor/v1)の偽物。fetch を差し替えて、要求を記録し、応答を返す。
@@ -22,14 +23,15 @@ import { json } from './helpers'
 // サーバは要求の時点で処理し、応答だけを gate で遅らせる。
 // ファイルごとの違いは、handlers の該当のキー('GET /beans' など)を上書きして表す。
 
-export type Stub = { className: string; method: string; name?: string; script: string; runs?: number; replaced?: number; failed?: number; failure?: string; skipped?: number }
+/** 登録済みのスタブ。回数は、省けば 0。 */
+export type Stub = NewStub & Partial<StubInfo>
 
 /** 同じメソッドの中で、同じ名前か(名前なしは、省略も空文字も同じ)。 */
 const sameStub = (x: Stub, cn: string | null, m: string | null, name: string | null) =>
   x.className === cn && x.method === m && (x.name ?? '') === (name ?? '')
 
-/** 応答の形(StubView)。回数は、指定がなければ 0。 */
-const stubView = (s: Stub) => ({ runs: 0, replaced: 0, failed: 0, skipped: 0, ...s })
+/** 応答の形。 */
+const stubView = (s: Stub): StubInfo => ({ runs: 0, replaced: 0, failed: 0, skipped: 0, ...s })
 
 export interface Call {
   /** 'GET /beans' のような、メソッドと(/sidedoor/v1 を除いた)パス。 */
@@ -73,8 +75,8 @@ export interface FakeServer {
 
 const START_0 = '2026-12-27T10:00:00.000+09:00'
 
-export const notFound = (message: string) => json(404, { code: 'X', message })
-export const backendDown = () => json(502, { code: 'BACKEND_UNAVAILABLE', message: 'down' })
+export const notFound = (message: string) => json<ApiError>(404, { code: 'X', message })
+export const backendDown = () => json<ApiError>(502, { code: 'BACKEND_UNAVAILABLE', message: 'down' })
 
 /** 既定は、クラス app.Svc に a() と b() があり、スタブを保持する対象アプリ。 */
 export function installFakeServer(): FakeServer {
@@ -94,13 +96,13 @@ export function installFakeServer(): FakeServer {
     count: (key) => server.calls.filter((c) => c.key === key).length,
     bodies: () => server.calls.filter((c) => c.body !== undefined).map((c) => c.body),
     handlers: {
-      'GET /beans': () => json(200, { beans: [{ beanName: 'svc', className: 'app.Svc' }] }),
-      'GET /methods': (c) => json(200, {
+      'GET /beans': () => json<{ beans: BeanInfo[] }>(200, { beans: [{ beanName: 'svc', className: 'app.Svc' }] }),
+      'GET /methods': (c) => json<{ methods: MethodInfo[] }>(200, {
         methods: ['a()', 'b()'].map((x) => ({
-          method: x, shortMethod: x, returnType: 'int', declaringClass: c.params.get('className'),
+          method: x, shortMethod: x, returnType: 'int', declaringClass: c.params.get('className')!,
         })),
       }),
-      'GET /stubs': () => json(200, { startedAt: server.startedAt, ...(server.coreVersion ? { version: server.coreVersion } : {}), stubs: server.stubs.map(stubView) }),
+      'GET /stubs': () => json<StubList>(200, { startedAt: server.startedAt, ...(server.coreVersion ? { version: server.coreVersion } : {}), stubs: server.stubs.map(stubView) }),
       // Web コンソール自身の API('/console')。対象アプリの API ではない。
       'GET /console/target': () => json(200, { url: 'http://localhost:8080' }),
       'PUT /stub': (c) => {
@@ -108,7 +110,7 @@ export function installFakeServer(): FakeServer {
         const m = c.params.get('method')!
         const name = c.params.get('name') ?? ''
         // サーバは、ファイル名に使えない名前を断る。
-        if (/[\\/:*?"<>|]/.test(name)) return json(400, { code: 'INVALID_REQUEST', message: `name が使えません: ${name}` })
+        if (/[\\/:*?"<>|]/.test(name)) return json<ApiError>(400, { code: 'INVALID_REQUEST', message: `name が使えません: ${name}` })
         const s: Stub = { className: cn, method: m, ...(name ? { name } : {}), script: c.body.script as string }
         server.stubs = [...server.stubs.filter((x) => !sameStub(x, cn, m, name)), s]
         return json(200, stubView(s))

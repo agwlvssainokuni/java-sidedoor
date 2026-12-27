@@ -62,6 +62,8 @@ val frontendSources = files(
     frontendDir.file("package-lock.json"),
     frontendDir.file("tsconfig.json"),
     frontendDir.file("vite.config.ts"),
+    // 応答の見本。型検査で types.ts と比べる(testing/apiSamples.ts)。
+    rootProject.layout.projectDirectory.dir("core/src/test/resources/api"),
 )
 
 val buildFrontend = tasks.register<Exec>("buildFrontend") {

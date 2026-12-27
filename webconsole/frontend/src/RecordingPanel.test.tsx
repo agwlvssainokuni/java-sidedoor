@@ -22,7 +22,20 @@ import { App } from './App'
 import { type FakeServer, installFakeServer } from './testing/fakeServer'
 import { type User, deferred, flush, focusWindow, json, settle, tick, useTimers } from './testing/helpers'
 import { reveal } from './reveal'
-import type { ListedRecord, SuggestedPair } from './types'
+import type {
+  Comparison,
+  ListedRecord,
+  ProposedForm,
+  RecordCall,
+  RecordDetail,
+  RecordingState,
+  RecordList,
+  RecordScript,
+  RecordSummary,
+  ResultDifference,
+  ScriptForm,
+  SuggestedPair,
+} from './types'
 
 // スクロールの量は reveal.test.ts で確かめる。ここでは、呼ばれるかどうかだけを見る。
 vi.mock('./reveal', () => ({ reveal: vi.fn() }))
@@ -35,11 +48,15 @@ const FIND = 'findByName(java.lang.String)'
 /** 応答に付く、更新だけを取り消すスクリプト。 */
 const ROLLBACK = 'const result = proceed()\ntx.setRollbackOnly()\nresult'
 
-const summary = (id: number, request: string, status: number, callCount = 2): ListedRecord => ({
+const summary = (id: number, request: string, status: number, callCount = 2): RecordSummary => ({
   id, startedAt: '2026-12-24T10:00:05.123+09:00', request, status, callCount,
 })
+/** 呼出し1件。省けば、引数も戻り値もなく、正常に戻ったもの。 */
+const call = (index: number, className: string, method: string, extra: Partial<RecordCall> = {}): RecordCall => ({
+  index, depth: 0, className, method, arguments: [], outcome: 'RETURNED', ...extra,
+})
 // サーバが勧める組は、応答に直に書く(選び方の規則は、ここでは作り直さない)。
-const RECORDS = [
+const RECORDS: ListedRecord[] = [
   { ...summary(13, 'POST /api/customers/bob', 500), suggestedBase: 12 },
   { ...summary(12, 'POST /api/customers/bob', 201), suggestedTarget: 13 },
   summary(11, 'GET /api/customers', 200, 1),
@@ -56,36 +73,34 @@ const NO_PAIR = [
   summary(12, 'POST /api/customers/alice', 201),
   summary(11, 'GET /api/customers', 200, 1),
 ]
-const detail13 = {
-  ...RECORDS[0],
-  calls: [
-    { index: 0, depth: 0, className: SVC, method: REGISTER, arguments: ['"bob"'], outcome: 'THREW',
-      exception: { type: 'a.b.DuplicateException', message: 'dup bob' }, transaction: `${SVC}.register` },
-    { index: 1, depth: 1, className: REPO, method: FIND, arguments: ['"bob"'], outcome: 'RETURNED',
-      result: 'Optional[Customer{id=1}]', transaction: `${SVC}.register`, stubbed: true, replaced: true },
-  ],
+const REGISTER_12 = call(0, SVC, REGISTER, { arguments: ['"bob"'], result: 'Customer{id=2}' })
+const FIND_12 = call(1, REPO, FIND, { depth: 1, arguments: ['"bob"'], result: 'Optional.empty' })
+const REGISTER_13 = call(0, SVC, REGISTER, {
+  arguments: ['"bob"'], outcome: 'THREW', exception: { type: 'a.b.DuplicateException', message: 'dup bob' }, transaction: `${SVC}.register`,
+})
+const FIND_13 = call(1, REPO, FIND, {
+  depth: 1, arguments: ['"bob"'], result: 'Optional[Customer{id=1}]', transaction: `${SVC}.register`, stubbed: true, replaced: true,
+})
+const detail13: RecordDetail = {
+  ...summary(13, 'POST /api/customers/bob', 500), stubbed: true, replaced: true, calls: [REGISTER_13, FIND_13],
 }
-const detail12 = {
-  ...RECORDS[1],
-  calls: [
-    { index: 0, depth: 0, className: SVC, method: REGISTER, arguments: ['"bob"'], outcome: 'RETURNED', result: 'Customer{id=2}' },
-    { index: 1, depth: 1, className: REPO, method: FIND, arguments: ['"bob"'], outcome: 'RETURNED', result: 'Optional.empty' },
-  ],
-}
-const diffPresence = {
+const detail12: RecordDetail = { ...summary(12, 'POST /api/customers/bob', 201), calls: [REGISTER_12, FIND_12] }
+const diffPresence: ResultDifference = {
   kind: 'PRESENCE',
-  base: { index: 1, className: REPO, method: FIND, arguments: ['"bob"'], outcome: 'RETURNED', result: 'Optional.empty' },
-  target: { index: 1, className: REPO, method: FIND, arguments: ['"bob"'], outcome: 'RETURNED', result: 'Optional[Customer{id=1}]' },
+  base: FIND_12,
+  target: { ...FIND_12, result: 'Optional[Customer{id=1}]' },
 }
-const COMPARISON = {
+const COMPARISON: Comparison = {
   base: 12, target: 13, differences: [diffPresence], suggested: 0,
   rollbackPoints: [{ className: SVC, method: REGISTER, script: ROLLBACK, warnings: ['決済やメールの送信のような、データベースの外への作用は取り消せないので、別に差し替えてください'] }],
 }
+/** 比較の応答。COMPARISON との違いだけを渡す。 */
+const compared = (extra: Partial<Comparison> = {}) => json(200, { ...COMPARISON, ...extra })
 
 const WARN_ALWAYS = '引数によらず、いつもこの結果を返すので、ほかの処理でも、元の処理を行わなくなります'
 const WARN_REPLACE = '登録すると、いまの同じ名前のスタブと置き換わります'
-const proposed = (form: string, script: string, extra: { name?: string; notes?: string[]; warnings?: string[] } = {}) => ({ form, script, notes: [], warnings: [], ...extra })
-const SCRIPT_OK = {
+const proposed = (form: ScriptForm, script: string, extra: Partial<ProposedForm> = {}): ProposedForm => ({ form, script, notes: [], warnings: [], ...extra })
+const SCRIPT_OK: RecordScript = {
   className: REPO,
   method: FIND,
   forms: [proposed('UNCONDITIONAL', '// 記録 #12\nOptional.empty()', { warnings: [WARN_ALWAYS] })],
@@ -95,7 +110,7 @@ let server: FakeServer
 let enabled: boolean
 let records: ListedRecord[]
 let suggested: SuggestedPair | undefined
-let details: Record<number, any>
+let details: Record<number, RecordDetail>
 let comparison: (base: string, target: string) => Response
 let recordScript: (id: string, call: string) => Response
 let recordingStatus: (() => Response) | null
@@ -108,7 +123,7 @@ beforeEach(() => {
   records = [...RECORDS]
   suggested = SUGGESTED
   details = { 13: detail13, 12: detail12 }
-  comparison = () => json(200, COMPARISON)
+  comparison = () => compared()
   recordScript = () => json(200, SCRIPT_OK)
   recordingStatus = null
   recordsResponse = null
@@ -121,9 +136,9 @@ beforeEach(() => {
     const m = cn === SVC ? REGISTER : FIND
     return json(200, { methods: [{ method: m, shortMethod: m.replace('java.lang.', ''), returnType: 'void', declaringClass: cn }] })
   }
-  server.handlers['GET /recording'] = () => (recordingStatus ? recordingStatus() : json(200, { enabled, masked: [] }))
-  server.handlers['PUT /recording'] = ({ body }) => { enabled = body.enabled; return json(200, { enabled, masked: [] }) }
-  server.handlers['GET /records'] = () => (recordsResponse ? recordsResponse() : json(200, { records, suggested }))
+  server.handlers['GET /recording'] = () => (recordingStatus ? recordingStatus() : json<RecordingState>(200, { enabled, masked: [] }))
+  server.handlers['PUT /recording'] = ({ body }) => { enabled = body.enabled; return json<RecordingState>(200, { enabled, masked: [] }) }
+  server.handlers['GET /records'] = () => (recordsResponse ? recordsResponse() : json<RecordList>(200, { records, suggested }))
   server.handlers['DELETE /records'] = () => { const n = records.length; records = []; return json(200, { removed: n }) }
   server.handlers['GET /record'] = ({ params }) => {
     const d = details[Number(params.get('id'))]
@@ -666,7 +681,7 @@ describe('記録のタブ: 比較の結果', () => {
     ]
     suggested = { base: B, target: T }
     details[T] = { ...detail13, id: T }
-    comparison = () => json(200, { ...COMPARISON, base: B, target: T })
+    comparison = () => compared({ base: B, target: T })
     const user = await openList()
     expect(inRec().getByRole('radio', { name: '基準にする: #11 POST /api/customers/bob' })).toBeChecked()
     expect(inRec().getByRole('radio', { name: '比較先にする: #12 POST /api/customers/bob' })).toBeChecked()
@@ -682,10 +697,10 @@ describe('記録のタブ: 比較の結果', () => {
   })
 
   it('argumentsDiffer のときだけ、引数の値が違うリクエストどうしだと示す', async () => {
-    comparison = () => json(200, { ...COMPARISON, argumentsDiffer: true })
+    comparison = () => compared({ argumentsDiffer: true })
     const user = await openComparison()
     expect(inRec().getByRole('region', { name: '比較の結果' })).toHaveTextContent('基準 #12 と比較先 #13 を比べました。引数の値が違うリクエストどうしです。')
-    comparison = () => json(200, COMPARISON)
+    comparison = () => compared()
     await user.click(compareButton())
     await waitFor(() => expect(server.count('GET /comparison')).toBe(2))
     await waitFor(() => expect(inRec().getByRole('region', { name: '比較の結果' })).not.toHaveTextContent('引数の値が違うリクエストどうしです。'))
@@ -710,7 +725,7 @@ describe('記録のタブ: 比較の結果', () => {
       expect(prepareButton()).not.toHaveClass('primary')
       expect(prepareButton()).toHaveAttribute('aria-disabled', 'false')
       expect(server.count('GET /comparison')).toBe(1) // 自動では比べ直さない
-      comparison = () => json(200, { ...COMPARISON, target: 14 })
+      comparison = () => compared({ target: 14 })
       await user.click(compareButton())
       await waitFor(() => expect(inRec().queryByText(/この結果は、前に比べた/)).toBeNull())
       expect(prepareButton()).toHaveClass('primary')
@@ -742,8 +757,8 @@ describe('記録のタブ: 比較の結果', () => {
   })
 
   describe('違うところ', () => {
-    const withPlaces = (extra: object) => {
-      comparison = () => json(200, { ...COMPARISON, differences: [{ ...diffPresence, kind: 'VALUE', ...extra }] })
+    const withPlaces = (extra: Partial<ResultDifference>) => {
+      comparison = () => compared({ differences: [{ ...diffPresence, kind: 'VALUE', ...extra }] })
     }
 
     it('候補と違いの一覧の両方に、場所と両側の値を示す', async () => {
@@ -771,22 +786,19 @@ describe('記録のタブ: 比較の結果', () => {
     })
 
     it('places がなければ何も出さない', async () => {
-      withPlaces({ morePlaces: 3 })
+      withPlaces({})
       await openComparison()
       expect(inRec().queryByRole('list', { name: '違うところ' })).not.toBeInTheDocument()
       expect(inRec().queryByText('違うところ')).not.toBeInTheDocument()
-      expect(inRec().queryByText(/ほか 3 か所/)).not.toBeInTheDocument()
     })
   })
 
-  it.each([
+  it.each<[ResultDifference['kind'], string, Partial<RecordCall>, string]>([
     ['EXCEPTION', '例外が違う', { outcome: 'THREW', exception: { type: 'a.b.Boom', message: 'bang' } }, 'a.b.Boom'],
-    ['PRESENCE', '戻り値が null・空・0・false かどうかが違う', { outcome: 'RETURNED', result: '0' }, '0'],
-    ['VALUE', '戻り値の値が違う', { outcome: 'RETURNED', result: 'Customer{id=9}' }, 'Customer{id=9}'],
-    ['CALL', '片方だけの呼出し', { outcome: 'RETURNED', result: 'x' }, 'x'],
+    ['PRESENCE', '戻り値が null・空・0・false かどうかが違う', { result: '0' }, '0'],
+    ['VALUE', '戻り値の値が違う', { result: 'Customer{id=9}' }, 'Customer{id=9}'],
   ])('kind %s を日本語の言葉で示す', async (kind, label, side, shown) => {
-    comparison = () =>
-      json(200, { ...COMPARISON, differences: [{ kind, base: { index: 1, className: REPO, method: FIND, arguments: [] }, target: { index: 1, className: REPO, method: FIND, arguments: [], ...side } }] })
+    comparison = () => compared({ differences: [{ kind, base: call(1, REPO, FIND), target: call(1, REPO, FIND, side) }] })
     await openComparison()
     const cand = inRec().getByRole('region', { name: 'スタブの候補' })
     expect(cand).toHaveTextContent(label)
@@ -795,7 +807,7 @@ describe('記録のタブ: 比較の結果', () => {
   })
 
   it('outsideCalls のときは、記録の外で失敗した可能性と、取消しのスタブを示す', async () => {
-    comparison = () => json(200, { base: 12, target: 13, differences: [], outsideCalls: true, rollbackPoints: COMPARISON.rollbackPoints })
+    comparison = () => json<Comparison>(200, { base: 12, target: 13, differences: [], outsideCalls: true, rollbackPoints: COMPARISON.rollbackPoints })
     await openComparison()
     const note = inRec().getByRole('region', { name: '記録した呼出しの外での失敗' })
     expect(note).toHaveTextContent('トランザクションの確定')
@@ -806,7 +818,7 @@ describe('記録のタブ: 比較の結果', () => {
 
   it('中身を比べられなかった呼出しと、記録の打切りを示す。候補がないときだけ、注意の色にする', async () => {
     const uncompared = [{ index: 2, className: REPO, method: FIND, reason: 'lines: UnmodifiableRandomAccessList' }]
-    comparison = () => json(200, { base: 12, target: 13, differences: [], uncompared, truncated: true, rollbackPoints: [] })
+    comparison = () => json<Comparison>(200, { base: 12, target: 13, differences: [], uncompared, truncated: true, rollbackPoints: [] })
     const user = await openComparison()
     const spots = () => inRec().getByRole('region', { name: '比べられなかったところ' })
     expect(spots()).toHaveTextContent('途中から記録していません')
@@ -814,18 +826,18 @@ describe('記録のタブ: 比較の結果', () => {
     expect(spots()).toHaveClass('warn')
     expect(inRec().queryByRole('region', { name: '記録した呼出しの外での失敗' })).toBeNull()
 
-    comparison = () => json(200, { ...COMPARISON, uncompared })
+    comparison = () => compared({ uncompared })
     await user.click(inRec().getByRole('button', { name: '比べる' }))
     await waitFor(() => expect(spots()).not.toHaveClass('warn'))
     expect(spots()).not.toHaveTextContent('途中から記録していません')
 
-    comparison = () => json(200, COMPARISON)
+    comparison = () => compared()
     await user.click(inRec().getByRole('button', { name: '比べる' }))
     await waitFor(() => expect(inRec().queryByRole('region', { name: '比べられなかったところ' })).toBeNull())
   })
 
   it('outsideCalls のときは、候補より先に取消しのスタブを示す', async () => {
-    comparison = () => json(200, { ...COMPARISON, differences: [{ ...diffPresence, kind: 'VALUE' }], outsideCalls: true })
+    comparison = () => compared({ differences: [{ ...diffPresence, kind: 'VALUE' }], outsideCalls: true })
     await openComparison()
     const rollback = inRec().getByRole('region', { name: '更新を取り消す場所' })
     expect(rollback).toHaveTextContent('データベースの外への作用は取り消せないので、別に差し替えてください。')
@@ -835,7 +847,7 @@ describe('記録のタブ: 比較の結果', () => {
   })
 
   it('outsideCalls でも取り消す場所がなければ、そのことを示す', async () => {
-    comparison = () => json(200, { base: 12, target: 13, differences: [], outsideCalls: true, rollbackPoints: [] })
+    comparison = () => json<Comparison>(200, { base: 12, target: 13, differences: [], outsideCalls: true, rollbackPoints: [] })
     await openComparison()
     const note = inRec().getByRole('region', { name: '記録した呼出しの外での失敗' })
     expect(note).toHaveTextContent('トランザクションを始めたメソッドは、記録した呼出しの中にありません')
@@ -844,8 +856,8 @@ describe('記録のタブ: 比較の結果', () => {
 
   it('候補の比較先がスタブの値なら、作り直しても直らないことがあると知らせる。例外なら知らせない', async () => {
     const user = userEvent.setup()
-    const show = async (target: object, rollbackPoints: object[] = COMPARISON.rollbackPoints) => {
-      comparison = () => json(200, { ...COMPARISON, differences: [{ ...diffPresence, target: { ...diffPresence.target, ...target } }], rollbackPoints })
+    const show = async (target: Partial<RecordCall>, rollbackPoints = COMPARISON.rollbackPoints) => {
+      comparison = () => compared({ differences: [{ ...diffPresence, target: { ...diffPresence.target, ...target } }], rollbackPoints })
       await compare(user)
       return inRec().getByRole('region', { name: 'スタブの候補' })
     }
@@ -863,7 +875,10 @@ describe('記録のタブ: 比較の結果', () => {
     await waitFor(() => expect(inRec().getByRole('region', { name: 'スタブの候補' })).not.toHaveTextContent('更新を取り消すスタブ'))
     expect(inRec().getByRole('region', { name: 'スタブの候補' })).toHaveTextContent('作り直しても直りません。スクリプトに書き足してください。')
 
-    for (const target of [{}, { stubbed: true, replaced: false }, { stubbed: true, replaced: true, outcome: 'THREW', result: undefined, exception: { type: 'a.b.E' } }]) {
+    const others: Partial<RecordCall>[] = [
+      {}, { stubbed: true, replaced: false }, { stubbed: true, replaced: true, outcome: 'THREW', result: undefined, exception: { type: 'a.b.E' } },
+    ]
+    for (const target of others) {
       await show(target)
       await waitFor(() => expect(inRec().getByRole('region', { name: 'スタブの候補' })).not.toHaveTextContent(NOTE))
     }
@@ -874,13 +889,13 @@ describe('記録のタブ: 比較の結果', () => {
     const ORDER = '候補の呼出しを囲むものを、先に並べています。'
     await compare(user)
     expect(inRec().getByRole('region', { name: '更新を取り消す場所' })).not.toHaveTextContent(ORDER)
-    comparison = () => json(200, { ...COMPARISON, rollbackPoints: [...COMPARISON.rollbackPoints, { className: REPO, method: FIND, script: ROLLBACK, warnings: [] }] })
+    comparison = () => compared({ rollbackPoints: [...COMPARISON.rollbackPoints, { className: REPO, method: FIND, script: ROLLBACK, warnings: [] }] })
     await compare(user)
     await waitFor(() => expect(inRec().getByRole('region', { name: '更新を取り消す場所' })).toHaveTextContent(ORDER))
   })
 
   it('戻り値の型の違いでも、基準と同じ結果のスタブを用意できる', async () => {
-    comparison = () => json(200, { ...COMPARISON, differences: [{ ...diffPresence, kind: 'TYPE' }] })
+    comparison = () => compared({ differences: [{ ...diffPresence, kind: 'TYPE' }] })
     await openComparison()
     const candidate = inRec().getByRole('region', { name: 'スタブの候補' })
     expect(candidate).toHaveTextContent('戻り値の型が違う')
@@ -888,7 +903,7 @@ describe('記録のタブ: 比較の結果', () => {
   })
 
   it('違いがなければ、その旨を示す', async () => {
-    comparison = () => json(200, { base: 12, target: 13, differences: [], rollbackPoints: [] })
+    comparison = () => json<Comparison>(200, { base: 12, target: 13, differences: [], rollbackPoints: [] })
     await openComparison()
     expect(inRec().getByText(/結果の違いはありません/)).toBeInTheDocument()
     expect(inRec().queryByRole('region', { name: 'スタブの候補' })).not.toBeInTheDocument()
@@ -897,10 +912,9 @@ describe('記録のタブ: 比較の結果', () => {
 
   it('違いの一覧は終わった順で、候補にだけ印が付く', async () => {
     comparison = () =>
-      json(200, {
-        ...COMPARISON,
+      compared({
         differences: [
-          { kind: 'VALUE', base: { index: 0, className: SVC, method: REGISTER, arguments: [], result: '1' }, target: { index: 0, className: SVC, method: REGISTER, arguments: [], result: '2' } },
+          { kind: 'VALUE', base: call(0, SVC, REGISTER, { result: '1' }), target: call(0, SVC, REGISTER, { result: '2' }) },
           diffPresence,
         ],
         suggested: 1,
@@ -916,13 +930,16 @@ describe('記録のタブ: 比較の結果', () => {
   })
 
   it('続けて行った片方だけの呼出しは、最初のものと数を示す。1件なら数は出さない', async () => {
-    const side = { index: 0, className: SVC, method: REGISTER, arguments: [], result: '1' }
-    comparison = () => json(200, { ...COMPARISON, differences: [
-      { kind: 'CALL', base: side, target: side, baseOnly: 3, targetOnly: 1 },
-      { kind: 'CALL', target: side, targetOnly: 2 },
-      { kind: 'CALL', base: side, baseOnly: 1 },
+    comparison = () => compared({ differences: [
+      { kind: 'CALL', base: call(0, SVC, REGISTER), target: call(0, REPO, FIND, { result: 'Customer{id=9}' }), baseOnly: 3, targetOnly: 1 },
+      { kind: 'CALL', target: call(1, SVC, REGISTER), targetOnly: 2 },
+      { kind: 'CALL', base: call(3, SVC, REGISTER), baseOnly: 1 },
     ] })
     await openComparison()
+    const candidate = inRec().getByRole('region', { name: 'スタブの候補' })
+    expect(candidate).toHaveTextContent('片方だけの呼出し')
+    expect(candidate).toHaveTextContent('Customer{id=9}')
+    expect(candidate).not.toHaveTextContent('CALL')
     const items = within(inRec().getByRole('list', { name: '違いの一覧' })).getAllByRole('listitem')
     expect(items[0]).toHaveTextContent('続けて、基準だけの呼出しが 3 件、比較先だけの呼出しが 1 件あります。最初のものだけを示しています。')
     expect(items[1]).toHaveTextContent('続けて、比較先だけの呼出しが 2 件あります。')
@@ -1027,15 +1044,11 @@ describe('記録のタブ: スタブへの橋渡し', () => {
 
   it('比較先と基準の両側があるときは比較先、比較先がなければ基準のメソッドを使う', async () => {
     comparison = () =>
-      json(200, {
-        ...COMPARISON,
+      compared({
         differences: [
-          { kind: 'CALL',
-            base: { index: 0, className: SVC, method: REGISTER, arguments: [] },
-            target: { index: 0, className: REPO, method: FIND, arguments: [] } },
-          { kind: 'CALL', base: { index: 3, className: SVC, method: REGISTER, arguments: [] } },
+          { kind: 'CALL', base: call(0, SVC, REGISTER), target: call(0, REPO, FIND), baseOnly: 1, targetOnly: 1 },
+          { kind: 'CALL', base: call(3, SVC, REGISTER), baseOnly: 1 },
         ],
-        suggested: 0,
       })
     const user = await openComparison()
     const list = inRec().getByRole('list', { name: '違いの一覧' })
@@ -1084,11 +1097,7 @@ describe('記録のタブ: 1件の内容', () => {
   })
 
   it('スタブは動いたが差し替えていない呼出しは、目立たない印「スタブから元の処理」にする', async () => {
-    const [c0, c1] = detail13.calls
-    details[13] = {
-      ...detail13,
-      calls: [{ ...c0, stubbed: true, replaced: false }, c1],
-    }
+    details[13] = { ...detail13, calls: [{ ...REGISTER_13, stubbed: true, replaced: false }, FIND_13] }
     const user = await openList()
     await user.click(inRec().getByRole('button', { name: /^内容: #13 / }))
     const view = await inRec().findByRole('region', { name: '記録の内容' })
@@ -1100,7 +1109,7 @@ describe('記録のタブ: 1件の内容', () => {
   })
 
   it('リクエスト全体が例外で終わっていれば、その例外を示す', async () => {
-    details[13] = { ...detail13, exception: { type: 'a.b.CommitException', message: 'dup key' }, calls: [detail12.calls[0]] }
+    details[13] = { ...detail13, exception: { type: 'a.b.CommitException', message: 'dup key' }, calls: [REGISTER_12] }
     const user = userEvent.setup()
     render(<App />)
     await user.click(screen.getByRole('tab', { name: '記録' }))
@@ -1191,7 +1200,7 @@ describe('記録のタブ: 遅れて届いた応答', () => {
     server.ignoreAbort = true
     await user.click(compareButton())
     await user.click(baseRadio(12))
-    comparison = (b, t) => json(200, { base: Number(b), target: Number(t), differences: [], rollbackPoints: [] })
+    comparison = (b, t) => json<Comparison>(200, { base: Number(b), target: Number(t), differences: [], rollbackPoints: [] })
     await user.click(compareButton())
     expect(await inRec().findByText(/結果の違いはありません/)).toBeInTheDocument()
     g.release()
@@ -1312,25 +1321,14 @@ describe('記録のタブ: 記録と同じ結果のスタブ', () => {
     expect(msgOf()).toHaveTextContent('更新だけを取り消すスクリプトを入れました。')
   })
 
-  it('outsideCalls の候補では目立たせない。CALL と、基準のない違いには出さない', async () => {
-    const side = { index: 0, className: SVC, method: REGISTER, arguments: [] }
-    comparison = () =>
-      json(200, {
-        ...COMPARISON,
-        outsideCalls: true,
-        differences: [
-          diffPresence,
-          { kind: 'CALL', base: side, target: side },
-          { kind: 'VALUE', target: side },
-        ],
-        suggested: 0,
-      })
+  it('outsideCalls の候補では目立たせない。CALL には出さない', async () => {
+    comparison = () => compared({ outsideCalls: true, differences: [diffPresence, { kind: 'CALL', base: call(2, SVC, REGISTER), baseOnly: 1 }] })
     await openComparison()
     expect(candidate().getByRole('button', { name: new RegExp(`^${FROM_BASE}`) })).not.toHaveClass('primary')
     const items = within(inRec().getByRole('list', { name: '違いの一覧' })).getAllByRole('listitem')
-    expect(items).toHaveLength(3)
+    expect(items).toHaveLength(2)
     expect(within(items[0]!).getByRole('button', { name: new RegExp(`^${FROM_BASE}`) })).toBeInTheDocument()
-    for (const i of [1, 2]) expect(within(items[i]!).queryByRole('button', { name: new RegExp(FROM_BASE) })).not.toBeInTheDocument()
+    expect(within(items[1]!).queryByRole('button', { name: new RegExp(FROM_BASE) })).not.toBeInTheDocument()
   })
 
   it('記録の内容では、各呼出しに出し、開いている記録の id と呼出しの index を送る', async () => {
@@ -1943,14 +1941,14 @@ describe('記録のタブ: スクリプトの形の選択', () => {
   const REPLACE_TEXT = `${WARN_REPLACE}。`
   const L_COND = 'この引数のときだけ返す'
   const L_ALWAYS = 'いつも返す'
-  const COND = {
+  const COND: RecordScript = {
     ...SCRIPT_OK,
     forms: [
       proposed('CONDITIONAL', '// cond\nrecorded()', { name: 'bob' }),
       proposed('UNCONDITIONAL', '// uncond\n({id: 1})', { warnings: [WARN_ALWAYS] }),
     ],
   }
-  const formScript = (r: { forms: { form: string; script: string }[] }, form: string) => r.forms.find((f) => f.form === form)!.script
+  const formScript = (r: RecordScript, form: ScriptForm) => r.forms.find((f) => f.form === form)!.script
   const candidate = () => within(inRec().getByRole('region', { name: 'スタブの候補' }))
   const msgOf = () => document.querySelector<HTMLElement>('#op-panel-stub .op-status')!
   const radio = (name: string) => screen.queryByRole('radio', { name })
@@ -1973,21 +1971,6 @@ describe('記録のタブ: スクリプトの形の選択', () => {
     recordScript = () => json(200, COND)
     await prepare()
     expect(Object.fromEntries(sentScript())).toEqual({ id: '12', call: '1', target: '13', targetCall: '1' })
-  })
-
-  it('比較先の呼出しが別のメソッドなら、target は送らない', async () => {
-    recordScript = () => json(200, COND)
-    comparison = () =>
-      json(200, { ...COMPARISON, differences: [{ ...diffPresence, target: { ...diffPresence.target, method: REGISTER } }] })
-    await prepare()
-    expect(Object.fromEntries(sentScript())).toEqual({ id: '12', call: '1' })
-  })
-
-  it('比較先の呼出しがなければ、target は送らない', async () => {
-    recordScript = () => json(200, COND)
-    comparison = () => json(200, { ...COMPARISON, differences: [{ kind: 'PRESENCE', base: diffPresence.base }] })
-    await prepare()
-    expect(Object.fromEntries(sentScript())).toEqual({ id: '12', call: '1' })
   })
 
   it('記録の内容からは、target を送らない', async () => {
@@ -2268,7 +2251,7 @@ describe('記録のタブ: 長い例外のメッセージの畳み', () => {
   const withMessage = (message: string, target = 13) => {
     const d = structuredClone(detail13)
     d.calls[0]!.exception!.message = message
-    ;(d as any).exception = { type: 'a.b.DuplicateException', message }
+    d.exception = { type: 'a.b.DuplicateException', message }
     details[target] = d
   }
   const openDetail = async () => {
@@ -2396,8 +2379,7 @@ describe('記録のタブ: 更新を取り消した印', () => {
   })
 
   it('記録の内容では、rolledBack が true の呼出しにだけ印を付ける', async () => {
-    const [c0, c1] = detail13.calls
-    details[13] = { ...detail13, calls: [{ ...c0, outcome: 'RETURNED', result: 'ok', rolledBack: true }, c1] }
+    details[13] = { ...detail13, calls: [{ ...REGISTER_12, transaction: `${SVC}.register`, rolledBack: true }, FIND_13] }
     const user = await openList()
     await user.click(inRec().getByRole('button', { name: /^内容: #13 / }))
     const view = await inRec().findByRole('region', { name: '記録の内容' })
@@ -2407,8 +2389,7 @@ describe('記録のタブ: 更新を取り消した印', () => {
   })
 
   it('トランザクションが中で始まった呼出しには、始めた呼出しとは別の印を付ける', async () => {
-    const [c0, c1] = detail13.calls
-    details[13] = { ...detail13, calls: [{ ...c0, transaction: undefined, transactionInside: true }, { ...c1, transaction: undefined }] }
+    details[13] = { ...detail13, calls: [{ ...REGISTER_13, transaction: undefined, transactionInside: true }, { ...FIND_13, transaction: undefined }] }
     const user = await openList()
     await user.click(inRec().getByRole('button', { name: /^内容: #13 / }))
     const view = await inRec().findByRole('region', { name: '記録の内容' })
@@ -2419,7 +2400,7 @@ describe('記録のタブ: 更新を取り消した印', () => {
   })
 
   it('取消しのスタブには、応答のスクリプトと、応答の注意をつなげた説明を入れる', async () => {
-    comparison = () => json(200, { ...COMPARISON, rollbackPoints: [{ className: SVC, method: REGISTER, script: 'outer(proceed)', warnings: ['外側の1つにまとめます', '確定の後の処理は動きません'] }] })
+    comparison = () => compared({ rollbackPoints: [{ className: SVC, method: REGISTER, script: 'outer(proceed)', warnings: ['外側の1つにまとめます', '確定の後の処理は動きません'] }] })
     const user = await openComparison()
     await user.click(inRec().getByRole('button', { name: /^取消しのスタブを用意/ }))
     await waitFor(() => expect(stubEditorText()).toBe('outer(proceed)'))

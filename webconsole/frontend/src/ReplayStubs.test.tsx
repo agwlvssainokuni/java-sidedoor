@@ -20,7 +20,7 @@ import { EditorView } from '@codemirror/view'
 import { App } from './App'
 import { type FakeServer, backendDown, installFakeServer } from './testing/fakeServer'
 import { type User, deferred, json, list, panel, settle, stubEditor } from './testing/helpers'
-import type { ListedRecord, ReplayPlan, ReplayStub, SuggestedPair } from './types'
+import type { Comparison, Difference, ListedRecord, RecordCall, RecordDetail, RecordingState, RecordList, ReplayPlan, ReplayStub, SuggestedPair } from './types'
 
 // 成功した記録と同じ結果にするスタブを、まとめて登録する。比較の結果と、記録の内容の両方で使う。
 const GATEWAY = 'a.b.PaymentGateway'
@@ -49,15 +49,15 @@ const record = (id: number, status: number, extra: Partial<ListedRecord> = {}): 
 })
 const FAILED = record(13, 409, { suggestedBase: 12 })
 const SUCCEEDED = record(12, 201, { suggestedTarget: 13 })
-const side = { index: 6, className: GATEWAY, method: CHARGE, arguments: ['"A-1"'], outcome: 'RETURNED' as const, result: 'Receipt{}' }
-const DIFFERENCE = { kind: 'EXCEPTION', base: side, target: { ...side, outcome: 'THREW', result: undefined, exception: { type: 'a.b.Paid' } } }
+const side: RecordCall = { index: 6, depth: 0, className: GATEWAY, method: CHARGE, arguments: ['"A-1"'], outcome: 'RETURNED', result: 'Receipt{}' }
+const DIFFERENCE: Difference = { kind: 'EXCEPTION', base: side, target: { ...side, outcome: 'THREW', result: undefined, exception: { type: 'a.b.Paid' } } }
 
 let server: FakeServer
 let records: ListedRecord[]
 let suggested: SuggestedPair
-let comparison: object
+let comparison: Partial<Comparison>
 let plan: () => Response
-let exception: object | undefined
+let exception: RecordDetail['exception']
 
 beforeEach(() => {
   records = [FAILED, SUCCEEDED]
@@ -72,14 +72,15 @@ beforeEach(() => {
     const method = byClass[className]!
     return json(200, { methods: [{ method, shortMethod: method, returnType: 'void', declaringClass: className }] })
   }
-  server.handlers['GET /recording'] = () => json(200, { enabled: false, masked: [] })
-  server.handlers['GET /records'] = () => json(200, { records, suggested })
+  server.handlers['GET /recording'] = () => json<RecordingState>(200, { enabled: false, masked: [] })
+  server.handlers['GET /records'] = () => json<RecordList>(200, { records, suggested })
   server.handlers['GET /record'] = ({ params }) => {
-    const found = records.find((r) => r.id === Number(params.get('id')))!
-    return json(200, { ...found, exception, calls: [{ ...side, depth: 0 }] })
+    // 次の2つは、一覧にだけ付く。
+    const { suggestedBase, suggestedTarget, ...found } = records.find((r) => r.id === Number(params.get('id')))!
+    return json<RecordDetail>(200, { ...found, exception, calls: [side] })
   }
   server.handlers['GET /comparison'] = ({ params }) =>
-    json(200, { base: Number(params.get('base')), target: Number(params.get('target')), differences: [DIFFERENCE], suggested: 0, rollbackPoints: [], ...comparison })
+    json<Comparison>(200, { base: Number(params.get('base')), target: Number(params.get('target')), differences: [DIFFERENCE], suggested: 0, rollbackPoints: [], ...comparison })
   server.handlers['GET /replay'] = () => plan()
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -344,7 +345,7 @@ describe('比較の結果: まとめて登録するものがないとき', () =>
   }
 
   it('勧めるものがなければ出さず、候補のボタンを主なボタンのままにする', async () => {
-    plan = () => json(200, { stubs: PLAN.stubs.map((s) => ({ ...s, recommended: false })), unavailable: PLAN.unavailable })
+    plan = () => json<ReplayPlan>(200, { stubs: PLAN.stubs.map((s) => ({ ...s, recommended: false })), unavailable: PLAN.unavailable })
     await openCompared()
     plain()
     expect(candidateButton()).toHaveClass('primary')
@@ -371,7 +372,7 @@ describe('記録の内容: この記録をまとめてスタブにする', () =>
     const user = await openDetail(12)
     expect(replays()).toEqual([])
     expect(recording().queryByRole('region', { name: 'まとめてスタブにする' })).toBeNull()
-    plan = () => json(200, {
+    plan = () => json<ReplayPlan>(200, {
       stubs: [stub(6, GATEWAY, CHARGE, { name: 'A-1' }), stub(7, ORDERS, INSERT, { recommended: false, form: 'UNCONDITIONAL' })],
       unavailable: PLAN.unavailable,
     })
@@ -429,7 +430,7 @@ describe('記録の内容: この記録をまとめてスタブにする', () =>
     const user = await openDetail(12)
     await user.click(makeButton()!)
     expect(await recording().findByRole('alert')).toHaveTextContent('記録がありません')
-    plan = () => json(200, { stubs: [], unavailable: [] })
+    plan = () => json<ReplayPlan>(200, { stubs: [], unavailable: [] })
     await user.click(makeButton()!)
     expect(await recording().findByText('この記録から作れるスタブはありません。')).toBeInTheDocument()
     expect(recording().queryByRole('alert')).toBeNull()

@@ -1,0 +1,6 @@
+{
+  "beans" : [ {
+    "beanName" : "paymentGateway",
+    "className" : "a.b.PaymentGateway"
+  } ]
+}
