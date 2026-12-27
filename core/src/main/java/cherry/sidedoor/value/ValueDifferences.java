@@ -22,7 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -152,30 +152,11 @@ public final class ValueDifferences {
      * <p>項目にある、遅延読込みの関連などは数えない。
      */
     public static @Nullable String unknown(@Nullable ValueSnapshot base, @Nullable ValueSnapshot target) {
-        String reason = base == null ? null : unknown("", base);
-        return reason != null || target == null ? reason : unknown("", target);
-    }
-
-    private static @Nullable String unknown(String path, ValueSnapshot value) {
-        return switch (value) {
-            case Omitted omitted -> !omitted.isUnknown() ? null
-                    : path.isEmpty() ? omitted.reason() : path + ": " + omitted.reason();
-            case OptionalValue(var _, var content) -> content == null ? null : unknown(path, content);
-            case Items(var _, var items) -> firstUnknown(items.stream().map(item -> unknown(path + "[]", item)));
-            case Entries entries -> firstUnknown(entries.entries().stream()
-                    .map(entry -> unknown(path + "[" + text(entry.key(), 0) + "]", entry.value())));
-            case Fields(var _, var values) -> firstUnknown(values.entrySet().stream()
-                    .map(field -> unknown(join(path, field.getKey()), field.getValue())));
-            default -> null;
-        };
-    }
-
-    private static @Nullable String firstUnknown(Stream<@Nullable String> reasons) {
-        return reasons.filter(Objects::nonNull).findFirst().orElse(null);
-    }
-
-    private static String join(String path, String name) {
-        return path.isEmpty() ? name : path + "." + name;
+        return Stream.of(Optional.ofNullable(base), Optional.ofNullable(target)).flatMap(Optional::stream)
+                .flatMap(value -> ValueSnapshot.omissions("", value, key -> String.valueOf(text(key, 0))))
+                .filter(omission -> omission.value().isUnknown())
+                .map(omission -> (omission.path().isEmpty() ? "" : omission.path() + ": ") + omission.value().reason())
+                .findFirst().orElse(null);
     }
 
     private void compare(String path, ValueSnapshot base, ValueSnapshot target) {
@@ -197,7 +178,7 @@ public final class ValueDifferences {
             case Fields(var type, var values) when target instanceof Fields(var other, var others) && type == other -> {
                 Set<String> names = new LinkedHashSet<>(values.keySet());
                 names.addAll(others.keySet());
-                names.forEach(name -> compareSides(join(path, name), values.get(name), others.get(name)));
+                names.forEach(name -> compareSides(ValueSnapshot.join(path, name), values.get(name), others.get(name)));
             }
             default -> {
                 Leaf leaf = new Leaf(path, base, target);

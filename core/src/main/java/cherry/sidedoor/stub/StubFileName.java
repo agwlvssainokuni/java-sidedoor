@@ -21,7 +21,7 @@ package cherry.sidedoor.stub;
  *
  * @param name スタブの名前。なければ空文字
  */
-record StubFileName(String method, String name) {
+public record StubFileName(String method, String name) {
 
     /** Java の識別子に使えないので、メソッドの指定に現れることはない。 */
     private static final char SEPARATOR = '@';

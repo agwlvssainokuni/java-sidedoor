@@ -20,7 +20,6 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -28,7 +27,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
-import java.util.function.IntFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -50,14 +48,7 @@ import cherry.sidedoor.resolve.MethodResolver;
 import cherry.sidedoor.resolve.MethodSelection;
 import cherry.sidedoor.script.ScriptEvaluator;
 import cherry.sidedoor.script.ValueConverter;
-import cherry.sidedoor.value.ThrownException;
 import cherry.sidedoor.value.ValueSnapshot;
-import cherry.sidedoor.value.ValueSnapshot.Entries;
-import cherry.sidedoor.value.ValueSnapshot.Fields;
-import cherry.sidedoor.value.ValueSnapshot.Items;
-import cherry.sidedoor.value.ValueSnapshot.Omitted;
-import cherry.sidedoor.value.ValueSnapshot.OptionalValue;
-import tools.jackson.databind.exc.UnrecognizedPropertyException;
 
 /**
  * 記録した呼出しと同じ結果になる、スタブのスクリプトを作る。
@@ -97,10 +88,10 @@ public class StubScriptGenerator {
      *
      * @param call {@code record} の中の呼出し
      * @param counterpart 比べた相手。なければ null
-     * @param registered 同じメソッドに、その名前(なければ空文字)で登録済みのスクリプト。なければ null
+     * @param registered 置き換えることになるものがあれば、注意を付けるために調べる
      */
     public ProposedStub propose(RequestRecord record, CallRecord call, @Nullable Counterpart counterpart,
-            Function<String, @Nullable String> registered) {
+            RegisteredScripts registered) {
         StubScript made = generate(record, call, counterpart == null ? null : counterpart.call());
         List<ProposedStub.Form> forms = new ArrayList<>();
         if (made.conditional()) {
@@ -112,7 +103,8 @@ public class StubScriptGenerator {
             } else {
                 warnings.addAll(made.warnings());
             }
-            forms.add(proposed(Kind.CONDITIONAL, made.name(), new Form(made.script(), made.notes()), warnings, registered));
+            forms.add(proposed(Kind.CONDITIONAL, made.name(), new Form(made.script(), made.notes()), warnings,
+                    registered.script(call.target(), made.name())));
         }
         List<String> warnings = new ArrayList<>();
         if (!call.arguments().isEmpty()) {
@@ -120,13 +112,13 @@ public class StubScriptGenerator {
         }
         // 名前なしは最後に動くので、条件に合うときだけ返すほかのスタブを隠さない。
         forms.add(proposed(Kind.UNCONDITIONAL, "", made.unconditional() == null ? new Form(made.script(), made.notes())
-                : made.unconditional(), warnings, registered));
+                : made.unconditional(), warnings, registered.script(call.target(), "")));
         return new ProposedStub(made.className(), made.method(), forms);
     }
 
+    /** @param existing いま同じ名前で登録してあるスクリプト。なければ null */
     private static ProposedStub.Form proposed(Kind kind, String name, Form form, List<String> warnings,
-            Function<String, @Nullable String> registered) {
-        String existing = registered.apply(name);
+            @Nullable String existing) {
         if (existing != null && !existing.strip().equals(form.script().strip())) {
             warnings.add(name.isEmpty() ? "登録すると、いまの名前のないスタブと置き換わります" : "登録すると、いまの同じ名前のスタブと置き換わります");
         }

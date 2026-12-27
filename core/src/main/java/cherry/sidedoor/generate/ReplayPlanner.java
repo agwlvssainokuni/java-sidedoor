@@ -45,24 +45,12 @@ public class ReplayPlanner {
         this.generator = generator;
     }
 
-    /** 登録済みのスタブを調べる。 */
-    @FunctionalInterface
-    public interface Registered {
-
-        /**
-         * スクリプトを得る。登録していなければ null。
-         *
-         * @param name 名前のないものなら空文字
-         */
-        @Nullable String script(CallTarget target, String name);
-    }
-
     /**
      * スタブの組を作る。登録はしない。
      *
      * @param target 比べる、失敗した記録。なければ null
      */
-    public ReplayPlan plan(RequestRecord base, @Nullable RequestRecord target, Registered registered) {
+    public ReplayPlan plan(RequestRecord base, @Nullable RequestRecord target, RegisteredScripts registered) {
         // 1つのスクリプトは、そのリクエストの中の、同じメソッドの呼出しをすべてまとめたものになる。
         Map<CallTarget, List<ReplayCall>> calls = new LinkedHashMap<>();
         ReplayCall.of(base, target)
@@ -75,7 +63,7 @@ public class ReplayPlanner {
             try {
                 ProposedStub proposed = generator.propose(base, call.base(),
                         target == null || counterpart == null ? null : new Counterpart(target, counterpart),
-                        name -> registered.script(callTarget, name));
+                        registered);
                 stubs.add(stub(call, proposed));
             } catch (SidedoorException e) {
                 if (e.code() != ErrorCode.SCRIPT_UNAVAILABLE) {
