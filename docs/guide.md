@@ -16,17 +16,17 @@ Java 25 以上と、Spring Boot 4.2 系に対応します(4.1 系は[下の補�
 
 ### 1.1 ライブラリを用意する
 
-公開リポジトリには置いていないので、sidedoor のリポジトリで次を実行し、手元の Maven リポジトリに入れます。
+**対象アプリに組み込む core** は、公開リポジトリには置いていません。使う版を取り出し、手元の Maven リポジトリに入れます。
 
 ```bash
+git clone --branch v0.0.0 --depth 1 https://github.com/agwlvssainokuni/java-sidedoor.git
+cd java-sidedoor
 ./gradlew :core:publishToMavenLocal
 ```
 
-Web コンソールと CLI の jar も、同じリポジトリで作ります。Node.js(npm)が必要です。
+**Web コンソールと CLI** は、[Releases](https://github.com/agwlvssainokuni/java-sidedoor/releases) から、core と同じ版の `java-sidedoor-webconsole.jar` と `java-sidedoor-cli.jar` を取ります。自分で作るなら、`./gradlew :webconsole:bootJar :cli:jar` を実行します(Node.js が必要です。jar は `webconsole/build/libs` と `cli/build/libs` にできます)。
 
-```bash
-./gradlew :webconsole:bootJar :cli:bootJar
-```
+版ごとの違いは、[変更点](../CHANGELOG.md)にあります。
 
 ### 1.2 依存とアスペクトを加える
 
@@ -43,7 +43,7 @@ repositories {
 if (providers.gradleProperty("sidedoor").isPresent) {
     sourceSets.main { java.srcDir("src/sidedoor/java") }
     dependencies {
-        implementation("cherry.sidedoor:java-sidedoor-core:0.1.0-SNAPSHOT")
+        implementation("cherry.sidedoor:java-sidedoor-core:0.0.0")
         implementation("org.springframework.boot:spring-boot-starter-aspectj")   // スタブと記録に使う
     }
 }
@@ -237,7 +237,7 @@ public class StubLoader implements SmartInitializingSingleton {
 ```bash
 export SIDEDOOR_API_KEY=…                                    # 対象アプリと同じ値
 export SIDEDOOR_CONSOLE_BACKENDURL=http://localhost:8080     # 対象アプリの URL
-java -jar webconsole/build/libs/java-sidedoor-webconsole.jar
+java -jar java-sidedoor-webconsole.jar
 ```
 
 <http://localhost:9090/> を開きます。共有キーは Web コンソールが付けるので、ブラウザで入れる必要はありません。
@@ -396,7 +396,7 @@ export SIDEDOOR_RECORDING_MASK=password,passwd,pwd,passphrase,secret,token
 ```bash
 export SIDEDOOR_API_KEY=…                       # 対象アプリと同じ値
 export SIDEDOOR_URL=http://localhost:8080       # 対象アプリの URL
-alias sidedoor='java -jar cli/build/libs/java-sidedoor-cli.jar'
+alias sidedoor='java -jar /path/to/java-sidedoor-cli.jar'
 ```
 
 `alias` は、シェルスクリプトや CI の中では働きません。そこでは、`java -jar /path/to/java-sidedoor-cli.jar invoke calls` のように、そのまま書いてください。
