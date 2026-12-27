@@ -254,8 +254,11 @@ class DevToolsTest {
     }
 
     private void start(Core core, String mainClass, String... arguments) throws Exception {
+        // 変更に気付くまでの間を縮める(既定は、1秒ごとに見て、0.4秒動きがなければ再起動する)。
         app = AppProcess.start(directory, classpath(core), mainClass, Stream.concat(
-                Stream.of("--spring.devtools.restart.trigger-file=" + TRIGGER), Stream.of(arguments))
+                Stream.of("--spring.devtools.restart.trigger-file=" + TRIGGER,
+                        "--spring.devtools.restart.poll-interval=200ms",
+                        "--spring.devtools.restart.quiet-period=100ms"), Stream.of(arguments))
                 .toArray(String[]::new));
     }
 
