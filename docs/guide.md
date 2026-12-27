@@ -243,6 +243,8 @@ java -jar java-sidedoor-webconsole.jar
 
 <http://localhost:9090/> を開きます。共有キーは Web コンソールが付けるので、ブラウザで入れる必要はありません。
 
+`java -jar java-sidedoor-webconsole.jar --help` で主な設定と既定値を、`--version` で版を表示します(どちらもサーバは起動しません)。
+
 | 設定 | 環境変数 | 既定 | 内容 |
 | :--- | :--- | :--- | :--- |
 | `sidedoor.console.backend-url` | `SIDEDOOR_CONSOLE_BACKENDURL` | `http://localhost:8080` | 対象アプリの URL。コンテキストパスも含める |

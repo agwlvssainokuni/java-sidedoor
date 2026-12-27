@@ -18,7 +18,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '../helpers/fixtures'
-import { root, startStack, type Stack } from '../helpers/stack'
+import { root, runConsole, startStack, type Stack } from '../helpers/stack'
 import { EXPECTED_SECURITY_HEADERS, SAMPLE, register, securityHeaders, selectTarget, setScript } from '../helpers/ui'
 
 /** JDK の jar コマンド(ubuntu・macOS のどちらでも使える)。 */
@@ -65,6 +65,14 @@ test.describe('主要シナリオ', () => {
     await expect(page.getByText(`版: ${version}`)).toBeVisible()
     await listed
     await expect(page.getByText('同じ版にそろえてください。')).toBeHidden()
+  })
+
+  test('Web コンソールの --version と --help は、サーバを起動せずに終わる', async () => {
+    const { version } = await (await stack.demoFetch('/sidedoor/v1/stubs')).json()
+    expect(await runConsole(['--version'])).toEqual({ code: 0, stdout: `java-sidedoor-webconsole ${version}\n`, stderr: '' })
+    const help = await runConsole(['--help'])
+    expect(help.code).toBe(0)
+    expect(help.stdout).toContain('使い方: java -jar java-sidedoor-webconsole.jar')
   })
 
   test('静的・中継のいずれの応答にもセキュリティヘッダがある', async () => {
