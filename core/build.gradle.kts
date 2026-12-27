@@ -49,11 +49,6 @@ tasks.jar {
     }
 }
 
-tasks.test {
-    // Mockito のエージェントの読込みに伴う、クラスデータ共有の警告を抑止する。
-    jvmArgs("-Xshare:off")
-}
-
 // 手元や社内の Maven リポジトリへ入れるため(公開リポジトリへは出さない)。
 publishing {
     publications {

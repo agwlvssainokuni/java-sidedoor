@@ -53,6 +53,4 @@ tasks.bootJar {
 tasks.test {
     // テストが読む例。ここに挙げないと、例だけを直したときにテストが省かれる。
     inputs.files("invoke-samples", "stub-samples", "shop-stubs").withPathSensitivity(PathSensitivity.RELATIVE)
-    // Mockito のエージェントの読込みに伴う、クラスデータ共有の警告を抑止する。
-    jvmArgs("-Xshare:off")
 }
