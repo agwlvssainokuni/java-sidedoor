@@ -1,10 +1,12 @@
-# v で始まるタグを push すると、Web コンソールと CLI の jar を作り、GitHub Releases に出す。
+# v で始まるタグを push すると、Web コンソールと CLI の jar を作り、その jar で e2e を流してから、GitHub Releases に出す。
 # 手順は README の「リリースする」にある。
 name: Release
 
 on:
   push:
     tags: ['v*']
+  # ブランチを選んで手で動かすと、公開の手前までを試せる。
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -34,6 +36,7 @@ jobs:
           cache-disabled: true
 
       - name: 版と変更点の確認
+        if: github.ref_type == 'tag'
         run: |
           .github/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
           printf '\n導入の手順は、[ユーザガイド](%s/%s/blob/%s/docs/guide.md#11-ライブラリを用意する)にあります。\n' \
@@ -43,7 +46,24 @@ jobs:
       - name: ビルドとテスト
         run: ./gradlew build --no-parallel --console=plain
 
+      # main の CI の e2e は、別に作った jar で流している。ここでは、公開する jar そのもので流す。
+      - name: 結合テスト
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm test
+
+      - name: 失敗時の記録の保存
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-test-results
+          path: e2e/test-results/
+          if-no-files-found: ignore
+
       - name: リリースの作成
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

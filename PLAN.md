@@ -198,6 +198,10 @@
   - [x] core と Web コンソールの版を画面に出し、違っていれば知らせる
   - [x] 最初の版(0.0.0)を出す
   - [x] 0.1.0 を出す
+- [ ] リリースと導入で困った所を直す
+  - [x] 公開する jar そのもので e2e を流してから、リリースする
+  - [x] Web コンソールに `--help` と `--version` を付ける
+  - [ ] core を、自分でビルドしなくても組み込めるようにする(Maven リポジトリの形の zip を Releases に置く)
 
 ## 検証の記録
 
@@ -208,7 +212,7 @@
 | core(JUnit) | 1589 |
 | demo(JUnit) | 77 |
 | cli(JUnit) | 79 |
-| webconsole サーバ(JUnit) | 41 |
+| webconsole サーバ(JUnit) | 47 |
 | webconsole 画面(Vitest) | 450 |
 | integration(JUnit) | 111 |
-| e2e(Playwright) | 78 |
+| e2e(Playwright) | 79 |

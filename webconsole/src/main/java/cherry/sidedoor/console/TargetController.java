@@ -31,7 +31,7 @@ class TargetController {
     private final Target target;
 
     TargetController(ConsoleProperties console) {
-        this.target = new Target(console.backendBase(), TargetController.class.getPackage().getImplementationVersion());
+        this.target = new Target(console.backendBase(), ConsoleApplication.version());
     }
 
     /**

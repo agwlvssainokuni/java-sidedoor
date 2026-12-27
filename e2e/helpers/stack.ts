@@ -124,6 +124,32 @@ export interface CliResult {
   stderr: string
 }
 
+/** jar を、終わるまで動かす。60秒で終わらなければ止める(終了コードは null)。 */
+function runJar(name: 'cli' | 'console', args: string[], cwd: string, env: Record<string, string>): Promise<CliResult> {
+  const child = spawn('java', ['-jar', path.join(jarDir(), `${name}.jar`), ...args], {
+    cwd,
+    env: baseEnv(env),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  const proc = new Proc(name, child)
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => child.kill('SIGKILL'), 60_000)
+    let stdout = ''
+    let stderr = ''
+    child.stdout!.on('data', (b) => (stdout += b))
+    child.stderr!.on('data', (b) => (stderr += b))
+    child.on('error', reject)
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      running.delete(proc)
+      resolve({ code, stdout, stderr })
+    })
+  })
+}
+
+/** サーバを起動せずに終わる引数(--help、--version)で、Web コンソールを動かす。 */
+export const runConsole = (args: string[]) => runJar('console', args, path.join(jarDir(), 'work'), {})
+
 export class Stack {
   demo!: Proc
   console?: Proc
@@ -175,26 +201,7 @@ export class Stack {
   /** CLI を実プロセスで実行する(リポジトリのルートで)。 */
   runCli(args: string[], o: { url?: string; key?: string | null } = {}): Promise<CliResult> {
     const key = o.key === undefined ? this.opts.cliKey : (o.key ?? undefined)
-    const env: Record<string, string> = key ? { SIDEDOOR_API_KEY: key } : {}
-    const child = spawn('java', ['-jar', path.join(jarDir(), 'cli.jar'), '--url', o.url ?? this.demoUrl, ...args], {
-      cwd: root,
-      env: baseEnv(env),
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    const proc = new Proc('cli', child)
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => child.kill('SIGKILL'), 60_000)
-      let stdout = ''
-      let stderr = ''
-      child.stdout!.on('data', (b) => (stdout += b))
-      child.stderr!.on('data', (b) => (stderr += b))
-      child.on('error', reject)
-      child.on('close', (code) => {
-        clearTimeout(timer)
-        running.delete(proc)
-        resolve({ code, stdout, stderr })
-      })
-    })
+    return runJar('cli', ['--url', o.url ?? this.demoUrl, ...args], root, key ? { SIDEDOOR_API_KEY: key } : {})
   }
 
   async stopDemo() {

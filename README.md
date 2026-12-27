@@ -70,7 +70,7 @@ Java、`*.gradle.kts`、フロントエンドと e2e の TypeScript・CSS の先
 
 ### リリースする
 
-タグを打つと、GitHub Actions が Web コンソールと CLI の jar を作り、[Releases](https://github.com/agwlvssainokuni/java-sidedoor/releases) に出します。
+タグを打つと、GitHub Actions が Web コンソールと CLI の jar を作り、その jar で結合テスト(e2e)を行ってから、[Releases](https://github.com/agwlvssainokuni/java-sidedoor/releases) に出します。どこかで失敗すれば、何も出しません。
 
 1. 版を決める。使う側に影響する変更があれば2つ目の数字を、なければ3つ目の数字を上げる。
 2. 次の3つを直した pull request を出す。そろっているかは CI が確かめる(手元では `.github/release-notes.sh`)。
@@ -85,6 +85,8 @@ Java、`*.gradle.kts`、フロントエンドと e2e の TypeScript・CSS の先
    ```
 
 4. `gradle.properties` の `version` を、次の版の `-SNAPSHOT` にする。
+
+この仕組みを変えたときは、`gh workflow run release.yml --ref <ブランチ>` で、公開の手前までを試せます。
 
 ## ライセンス
 
