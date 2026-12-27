@@ -266,6 +266,8 @@ class RepositoryStubTest extends AppTest {
         assertThat(client.putStub(OrderService.class, "place", "null").json().has("ineffective")).isFalse();
         assertThat(client.putStub(CustomerController.class, "register", "null").text("/ineffective"))
                 .contains("アスペクトの範囲に入っていません");
+        assertThat(client.putStub(Customer.class, "getName", "null").text("/ineffective"))
+                .contains("このクラスの Bean が見つかりません");
     }
 
     /** within は実装のクラス(Spring Data の SimpleJpaRepository やプロキシ)で判定される。 */

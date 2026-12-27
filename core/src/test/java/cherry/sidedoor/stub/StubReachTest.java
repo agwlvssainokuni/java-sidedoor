@@ -26,8 +26,10 @@ import java.util.function.Supplier;
 
 import org.aopalliance.intercept.MethodInterceptor;
 import org.aspectj.lang.ProceedingJoinPoint;
+import org.aspectj.lang.annotation.After;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
+import org.aspectj.lang.annotation.Before;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -118,10 +120,83 @@ class StubReachTest {
     interface OutMapper extends Named {
     }
 
+    interface OutClient extends Named {
+    }
+
     /** ほかのアスペクトの範囲にだけ入っている。 */
     static class LoggedService {
 
         String name() {
+            return "original";
+        }
+    }
+
+    /** 結果を差し替えないアドバイスの範囲にだけ入っている。 */
+    static class AuditedService {
+
+        String name() {
+            return "original";
+        }
+    }
+
+    /** スタブを動かす、2つ目のアスペクトの範囲に入っている。 */
+    static class SecondService {
+
+        String name() {
+            return "original";
+        }
+    }
+
+    static class DebuggedService {
+
+        String name() {
+            return "original";
+        }
+    }
+
+    interface Declared {
+
+        String name();
+    }
+
+    /** Bean の定義には、インタフェースだけが書いてある。 */
+    static class InDeclared implements Declared {
+
+        @Override
+        public String name() {
+            return "original";
+        }
+    }
+
+    interface Mixed {
+
+        String name();
+    }
+
+    static class OutMixed implements Mixed {
+
+        @Override
+        public String name() {
+            return "original";
+        }
+    }
+
+    static final class OutFinalMixed implements Mixed {
+
+        @Override
+        public String name() {
+            return "original";
+        }
+
+        String other() {
+            return "original";
+        }
+    }
+
+    static class OutFinalMethod implements Mixed {
+
+        @Override
+        public final String name() {
             return "original";
         }
     }
@@ -148,6 +223,15 @@ class StubReachTest {
     }
 
     static class InFactory {
+
+        static int created;
+
+        String name() {
+            return "original";
+        }
+    }
+
+    static class InFactories {
 
         static int created;
 
@@ -202,17 +286,17 @@ class StubReachTest {
         }
     }
 
-    /** 注入された {@link StubInterception} から、スタブを動かすアスペクトだと見分けられないもの。 */
+    /** 2つ目のアスペクト。{@link StubInterception} を使うことが、注入からは分からない。 */
     @Aspect
-    static class UnknownAspect {
+    static class SecondStubAspect {
 
         private final ObjectProvider<StubInterception> stubs;
 
-        UnknownAspect(ObjectProvider<StubInterception> stubs) {
+        SecondStubAspect(ObjectProvider<StubInterception> stubs) {
             this.stubs = stubs;
         }
 
-        @Around("execution(* cherry.sidedoor.stub.StubReachTest.In*.*(..))")
+        @Around("execution(* cherry.sidedoor.stub.StubReachTest.SecondService.*(..))")
         Object around(ProceedingJoinPoint pjp) throws Throwable {
             return stubs.getObject().around(pjp);
         }
@@ -224,6 +308,14 @@ class StubReachTest {
         @Around("execution(* cherry.sidedoor.stub.StubReachTest.LoggedService.*(..))")
         Object around(ProceedingJoinPoint pjp) throws Throwable {
             return pjp.proceed();
+        }
+
+        @Before("execution(* cherry.sidedoor.stub.StubReachTest.AuditedService.*(..))")
+        void before() {
+        }
+
+        @After("execution(* cherry.sidedoor.stub.StubReachTest.AuditedService.*(..))")
+        void after() {
         }
     }
 
@@ -293,9 +385,55 @@ class StubReachTest {
             return () -> "original";
         }
 
+        /** ほかの Bean に注入されているので、中身も作られている。 */
+        @Bean
+        List<OutMapper> outMappers(OutMapper outMapper) {
+            return List.of(outMapper);
+        }
+
         @Bean
         LoggedService loggedService() {
             return new LoggedService();
+        }
+
+        @Bean
+        AuditedService auditedService() {
+            return new AuditedService();
+        }
+
+        @Bean
+        SecondService secondService() {
+            return new SecondService();
+        }
+
+        @Bean
+        Object debugged() {
+            ProxyFactory factory = new ProxyFactory(new DebuggedService());
+            factory.setProxyTargetClass(true);
+            factory.addAdvice(new DebugInterceptor());
+            return factory.getProxy();
+        }
+
+        /** 宣言的な HTTP クライアントのように、実体のないプロキシ。 */
+        @Bean
+        Object client() {
+            return ProxyFactory.getProxy(OutClient.class, (MethodInterceptor) new DebugInterceptor());
+        }
+
+        @Bean
+        Mixed outMixed() {
+            return new OutMixed();
+        }
+
+        @Bean
+        Mixed zFinal() {
+            return new OutFinalMixed();
+        }
+
+        @Bean
+        @Lazy
+        Declared declared() {
+            return new InDeclared();
         }
 
         @Bean
@@ -310,7 +448,7 @@ class StubReachTest {
             return new InPrototype();
         }
 
-        /** {@link FactoryBean} は1つでも、Bean は呼ぶたびに作られる。 */
+        /** だれにも注入されていないので、中身は作られていない。 */
         @Bean
         FactoryBean<InFactory> inFactory() {
             return new FactoryBean<>() {
@@ -325,12 +463,35 @@ class StubReachTest {
                 public Class<?> getObjectType() {
                     return InFactory.class;
                 }
+            };
+        }
+
+        /** {@link FactoryBean} は1つでも、Bean は呼ぶたびに作られる。 */
+        @Bean
+        FactoryBean<InFactories> inFactories() {
+            return new FactoryBean<>() {
+
+                @Override
+                public InFactories getObject() {
+                    InFactories.created++;
+                    return new InFactories();
+                }
+
+                @Override
+                public Class<?> getObjectType() {
+                    return InFactories.class;
+                }
 
                 @Override
                 public boolean isSingleton() {
                     return false;
                 }
             };
+        }
+
+        @Bean
+        List<InFactories> factories(InFactories first) {
+            return List.of(first);
         }
 
         @Bean
@@ -349,6 +510,11 @@ class StubReachTest {
         }
 
         @Bean
+        SecondStubAspect secondStubAspect(ObjectProvider<StubInterception> stubs) {
+            return new SecondStubAspect(stubs);
+        }
+
+        @Bean
         LogAspect logAspect() {
             return new LogAspect();
         }
@@ -359,54 +525,18 @@ class StubReachTest {
     static class JdkConfig extends BaseConfig {
 
         @Bean
+        Mixed outMixed() {
+            return new OutFinalMixed();
+        }
+
+        @Bean
+        Mixed outMethod() {
+            return new OutFinalMethod();
+        }
+
+        @Bean
         StubAspect stubAspect(StubInterception stubs) {
             return new StubAspect(stubs);
-        }
-    }
-
-    @Configuration
-    @EnableAspectJAutoProxy(proxyTargetClass = true)
-    static class UnknownConfig extends BaseConfig {
-
-        @Bean
-        OutService outService() {
-            return new OutService();
-        }
-
-        @Bean
-        LoggedService loggedService() {
-            return new LoggedService();
-        }
-
-        @Bean
-        Object debugged() {
-            ProxyFactory factory = new ProxyFactory(new OutFinalLike());
-            factory.setProxyTargetClass(true);
-            factory.addAdvice(new DebugInterceptor());
-            return factory.getProxy();
-        }
-
-        /** 注入されていても、アスペクトではないもの。 */
-        @Bean
-        List<StubInterception> holder(StubInterception stubs) {
-            return List.of(stubs);
-        }
-
-        @Bean
-        UnknownAspect unknownAspect(ObjectProvider<StubInterception> stubs) {
-            return new UnknownAspect(stubs);
-        }
-
-        @Bean
-        LogAspect logAspect() {
-            return new LogAspect();
-        }
-    }
-
-    static class OutFinalLike {
-
-        String name() {
-            return "original";
         }
     }
 
@@ -442,7 +572,7 @@ class StubReachTest {
 
         @Bean
         Object own() {
-            ProxyFactory factory = new ProxyFactory(new OutFinalLike());
+            ProxyFactory factory = new ProxyFactory(new DebuggedService());
             factory.setProxyTargetClass(true);
             factory.addAdvice((MethodInterceptor) invocation -> "own");
             return factory.getProxy();
@@ -526,8 +656,26 @@ class StubReachTest {
         // JDK プロキシやラムダ式のクラスは final だが、範囲に加えれば効く。
         assertIneffective(app, OutMapper.class, "name", app.getBean(OutMapper.class)::name, RANGE);
         assertThat(reason(app, Supplier.class, "get")).contains(RANGE);
-        // ほかのアスペクトだけが効いている。
-        assertIneffective(app, LoggedService.class, "name", app.getBean(LoggedService.class)::name, RANGE);
+        assertThat(reason(app, OutClient.class, "name")).contains(RANGE);
+        // 掛かっているのが、スタブを動かすはずのないアドバイスだけ。
+        assertIneffective(app, AuditedService.class, "name", app.getBean(AuditedService.class)::name, RANGE);
+        assertIneffective(app, DebuggedService.class, "name", app.getBean(DebuggedService.class)::name, RANGE);
+    }
+
+    /** どれがスタブを動かすアスペクトかは、確実には分からない。ほかのアスペクトかもしれなくても、効かないとは言わない。 */
+    @Test
+    void アスペクトが掛かっていれば理由を返さない() {
+        ConfigurableApplicationContext app = start(CglibConfig.class);
+        assertEffective(app, SecondService.class, "name", app.getBean(SecondService.class)::name);
+        assertThat(reason(app, LoggedService.class, "name")).isNull();
+    }
+
+    /** 範囲に加えれば効くものがあるのに、final だからと諦めさせない。 */
+    @Test
+    void Beanによって理由が違えば範囲の外であることを知らせる() {
+        ConfigurableApplicationContext app = start(CglibConfig.class);
+        assertThat(reason(app, Mixed.class, "name")).contains(RANGE);
+        assertThat(reason(app, OutFinalMixed.class, "name")).contains("final のクラス");
     }
 
     @Test
@@ -571,7 +719,12 @@ class StubReachTest {
         int created = InFactory.created;
         assertThat(reason(app, InFactory.class, "name")).isNull();
         assertThat(InFactory.created).isEqualTo(created);
+        int createdMany = InFactories.created;
+        assertThat(reason(app, InFactories.class, "name")).isNull();
+        assertThat(InFactories.created).isEqualTo(createdMany);
         assertEffective(app, InLazy.class, "name", () -> app.getBean(InLazy.class).name());
+        // 作られるまで、クラスが分からない。
+        assertEffective(app, InDeclared.class, "name", () -> app.getBean(Declared.class).name());
     }
 
     @Test
@@ -590,16 +743,10 @@ class StubReachTest {
         assertEffective(app, Named.class, "name", named::name);
         assertThat(reason(app, InService.class, "callHidden")).contains("インタフェースにない", CALLER);
         assertThat(reason(app, InService.class, "fixed")).contains("final のメソッド");
-    }
-
-    /** どれがスタブを動かすアスペクトかが分からなければ、ほかのアスペクトが効いているだけでも、効かないとは言わない。 */
-    @Test
-    void スタブを動かすアスペクトを見分けられなければ控えめに判定する() {
-        ConfigurableApplicationContext app = start(UnknownConfig.class);
-        assertEffective(app, InService.class, "name", app.getBean(InService.class)::name);
-        assertThat(reason(app, LoggedService.class, "name")).isNull();
-        assertIneffective(app, OutService.class, "name", app.getBean(OutService.class)::name, RANGE);
-        assertIneffective(app, OutFinalLike.class, "name", app.getBean(OutFinalLike.class)::name, RANGE);
+        // JDK プロキシなら、final でも、範囲に加えれば効く。
+        assertThat(reason(app, OutFinalMixed.class, "name")).contains(RANGE);
+        assertThat(reason(app, OutFinalMethod.class, "name")).contains(RANGE);
+        assertThat(reason(app, OutFinalMixed.class, "other")).contains("final のクラス");
     }
 
     @Test
@@ -607,7 +754,7 @@ class StubReachTest {
         ConfigurableApplicationContext app = start(ProxyConfig.class);
         assertThat(reason(app, InService.class, "name")).contains(RANGE);
         assertThat(reason(app, OutService.class, "name")).isNull();
-        assertThat(reason(app, OutFinalLike.class, "name")).isNull();
+        assertThat(reason(app, DebuggedService.class, "name")).isNull();
         assertThat(reason(app, InPrototype.class, "name")).isNull();
         assertThat(reason(app, InLazy.class, "name")).contains(RANGE);
         assertThat(new StubReach(app.getBeanFactory(), new BeanResolver(app) {

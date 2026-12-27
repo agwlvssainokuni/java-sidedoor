@@ -19,11 +19,8 @@ package cherry.sidedoor.stub;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
-import java.util.ArrayDeque;
-import java.util.Deque;
-import java.util.HashSet;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.stream.Stream;
 
 import org.aopalliance.intercept.MethodInterceptor;
@@ -33,11 +30,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.aop.SpringProxy;
 import org.springframework.aop.TargetSource;
 import org.springframework.aop.aspectj.AspectJPrecedenceInformation;
+import org.springframework.aop.config.AopConfigUtils;
 import org.springframework.aop.framework.Advised;
 import org.springframework.aop.framework.DefaultAdvisorChainFactory;
+import org.springframework.aop.framework.ProxyConfig;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
-import org.springframework.core.annotation.MergedAnnotations;
-import org.springframework.core.annotation.MergedAnnotations.SearchStrategy;
+import org.springframework.util.ClassUtils;
 
 import cherry.sidedoor.resolve.BeanCandidate;
 import cherry.sidedoor.resolve.BeanResolver;
@@ -56,7 +54,11 @@ public final class StubReach {
 
     private static final String CALLER = "このメソッドを呼んでいる Bean のメソッドに登録してください";
 
-    private static final String ASPECT = "org.aspectj.lang.annotation.Aspect";
+    private static final String OUT_OF_RANGE = "アスペクトの範囲に入っていません。スタブを動かすアスペクトがあるかと、そのポイントカットを確かめてください";
+
+    /** 入力検証の {@code ConstraintValidator} なども当たる。クラスだけからは、エンティティなどと見分けられない。 */
+    private static final String NO_BEAN = "このクラスの Bean が見つかりません。スタブは、Spring が作ったオブジェクトにだけ効きます。"
+            + "JPA の AttributeConverter のように、フレームワークが Spring に作らせるものには、効くことがあります";
 
     /** AspectJ で織り込まれたクラスに加えられる項目の名前の、始めの部分。 */
     private static final String WOVEN = "ajc$";
@@ -94,26 +96,40 @@ public final class StubReach {
         }
         List<BeanCandidate> beans = beanResolver.candidates(type);
         if (beans.isEmpty()) {
-            return beanFactory.getParentBeanFactory() != null ? null
-                    : "このクラスの Bean が見つかりません。スタブは、Bean のメソッドにだけ効きます";
+            return mayExist(type) ? null : NO_BEAN;
         }
-        Set<String> aspects = aspects();
-        String reason = null;
+        List<String> reasons = new ArrayList<>();
         for (BeanCandidate bean : beans) {
-            // 作られていない Bean は、調べるために作ることはしない。
-            if (!beanFactory.containsSingleton(bean.beanName()) || !beanFactory.isSingleton(bean.beanName())) {
-                return null;
-            }
-            reason = find(beanFactory.getBean(bean.beanName()), method, aspects);
+            String reason = isCreated(bean.beanName()) ? find(beanFactory.getBean(bean.beanName()), method) : null;
             if (reason == null) {
                 return null;
             }
+            reasons.add(reason);
         }
-        return reason;
+        // 範囲に加えれば効く Bean があれば、そのことを知らせる。
+        return reasons.contains(OUT_OF_RANGE) ? OUT_OF_RANGE : reasons.getFirst();
+    }
+
+    /**
+     * Bean がすでに作られているか。調べるために作ることはしない。{@code FactoryBean} の作るものは、ほかの Bean に注入されていれば、
+     * 作られている。
+     */
+    private boolean isCreated(String beanName) {
+        return beanFactory.containsSingleton(beanName) && beanFactory.isSingleton(beanName)
+                && (!beanFactory.isFactoryBean(beanName) || beanFactory.getDependentBeans(beanName).length > 0);
+    }
+
+    /** 候補になくても、Bean があるかもしれないか。作られるまで、宣言の型(インタフェースなど)しか分からない Bean がある。 */
+    private boolean mayExist(Class<?> type) {
+        return beanFactory.getParentBeanFactory() != null
+                || Stream.of(beanFactory.getBeanDefinitionNames()).filter(name -> !isCreated(name)).anyMatch(name -> {
+                    Class<?> declared = beanFactory.getType(name, false);
+                    return declared == null || declared.isAssignableFrom(type);
+                });
     }
 
     /** Bean がプロキシなら、内側のプロキシまで順に調べる。 */
-    private static @Nullable String find(Object bean, Method method, Set<String> aspects) throws Exception {
+    private @Nullable String find(Object bean, Method method) throws Exception {
         Object current = bean;
         boolean bypassed = false;
         while (current instanceof Advised advised) {
@@ -127,11 +143,12 @@ public final class StubReach {
                 bypassed = true;
             } else if (DefaultAdvisorChainFactory.INSTANCE
                     .getInterceptorsAndDynamicInterceptionAdvice(advised, proxied, target == null ? null : target.getClass())
-                    .stream().anyMatch(advice -> mayRunStubs(advice, aspects))) {
+                    .stream().anyMatch(StubReach::mayRunStubs)) {
                 return null;
             }
             if (target == null) {
-                break;
+                // 宣言的な HTTP クライアントのように、実体のないプロキシ。
+                return reason(current.getClass(), method, bypassed);
             }
             current = target;
         }
@@ -143,54 +160,41 @@ public final class StubReach {
     }
 
     /** @param bypassed メソッドが、プロキシを通らないか */
-    private static String reason(Class<?> targetClass, Method method, boolean bypassed) {
+    private String reason(Class<?> targetClass, Method method, boolean bypassed) {
         // JDK プロキシやラムダ式のクラスは final だが、さらにプロキシにできる。
         if (!Proxy.isProxyClass(targetClass) && !targetClass.isHidden()) {
-            int modifiers = MethodSelection.specific(method, targetClass).getModifiers();
-            if (Modifier.isPrivate(modifiers) || Modifier.isFinal(modifiers)) {
-                return "%s のメソッドには効きません。%s".formatted(Modifier.isPrivate(modifiers) ? "private" : "final", CALLER);
-            }
-            if (Modifier.isFinal(targetClass.getModifiers())) {
-                return "final のクラスには効きません。" + CALLER;
+            Method specific = MethodSelection.specific(method, targetClass);
+            int modifiers = specific.getModifiers();
+            boolean isFinal = !isProxiedByInterface(specific, targetClass)
+                    && (Modifier.isFinal(modifiers) || Modifier.isFinal(targetClass.getModifiers()));
+            if (Modifier.isPrivate(modifiers) || isFinal) {
+                return "%sには効きません。%s".formatted(Modifier.isPrivate(modifiers) ? "private のメソッド"
+                        : Modifier.isFinal(modifiers) ? "final のメソッド" : "final のクラス", CALLER);
             }
         }
         return bypassed ? "Bean のプロキシを通らないメソッド(公開していないか、インタフェースにない)には効きません。" + CALLER
-                : "アスペクトの範囲に入っていません。スタブを動かすアスペクトがあるかと、そのポイントカットを確かめてください";
+                : OUT_OF_RANGE;
+    }
+
+    /** アスペクトの範囲に加えれば、インタフェースの JDK プロキシで横取りできるメソッドか。final でもよい。 */
+    private boolean isProxiedByInterface(Method method, Class<?> targetClass) {
+        return beanFactory.containsSingleton(AopConfigUtils.AUTO_PROXY_CREATOR_BEAN_NAME)
+                && beanFactory.getBean(AopConfigUtils.AUTO_PROXY_CREATOR_BEAN_NAME) instanceof ProxyConfig config
+                && !config.isProxyTargetClass()
+                && ClassUtils.getInterfaceMethodIfPossible(method, targetClass).getDeclaringClass().isInterface();
     }
 
     /**
-     * スタブを動かすアドバイスかもしれないか。
-     *
-     * @param aspects スタブを動かすアスペクトの Bean 名。分からなければ空
+     * スタブを動かすアドバイスかもしれないか。どのアスペクトがスタブを動かすのかは、注入の仕方などによって分からないことがあるので、
+     * 結果を差し替えられるアスペクトは、すべて当てはまるものとする。
      */
-    private static boolean mayRunStubs(Object advice, Set<String> aspects) {
+    private static boolean mayRunStubs(Object advice) {
         if (!(advice instanceof MethodInterceptor)) {
             // 引数などを見て、呼び出したときに決まるもの。
             return true;
         }
-        if (aspects.isEmpty()) {
-            return advice instanceof AspectJPrecedenceInformation
-                    || !advice.getClass().getName().startsWith("org.springframework.");
-        }
-        return advice instanceof AspectJPrecedenceInformation aspect && aspects.contains(aspect.getAspectName());
-    }
-
-    /** {@link StubInterception} を、直接か間接に注入されたアスペクトの Bean 名。 */
-    private Set<String> aspects() {
-        Deque<String> pending = new ArrayDeque<>(
-                List.of(beanFactory.getBeanNamesForType(StubInterception.class, true, false)));
-        Set<String> dependents = new HashSet<>();
-        while (!pending.isEmpty()) {
-            Stream.of(beanFactory.getDependentBeans(pending.pop())).filter(dependents::add).forEach(pending::add);
-        }
-        dependents.removeIf(name -> !isAspect(name));
-        return dependents;
-    }
-
-    /** AspectJ がクラスパスにないこともあるので、アノテーションを名前で調べる。 */
-    private boolean isAspect(String beanName) {
-        Class<?> type = beanFactory.containsBean(beanName) ? beanFactory.getType(beanName, false) : null;
-        return type != null && MergedAnnotations.from(type, SearchStrategy.TYPE_HIERARCHY).isPresent(ASPECT);
+        return advice instanceof AspectJPrecedenceInformation aspect ? !aspect.isAfterAdvice()
+                : !advice.getClass().getName().startsWith("org.springframework.");
     }
 
     private static boolean isWoven(Class<?> type) {

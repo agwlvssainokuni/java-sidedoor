@@ -110,8 +110,8 @@ class StubFileLoaderTest {
                 new ScriptEvaluator(context, getClass().getClassLoader()),
                 new StubReach(context.getBeanFactory(), new BeanResolver(context)));
         assertThat(new StubFileLoader(checking).load(root)).allMatch(StubFileResult::succeeded).hasSize(1);
-        assertThat(logs()).contains("スタブは効かない見込みです: " + file
-                + ": このクラスの Bean が見つかりません。スタブは、Bean のメソッドにだけ効きます");
+        assertThat(logs()).anySatisfy(log -> assertThat(log)
+                .startsWith("スタブは効かない見込みです: " + file + ": このクラスの Bean が見つかりません。"));
     }
 
     @Test
