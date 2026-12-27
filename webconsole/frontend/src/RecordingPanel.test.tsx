@@ -79,7 +79,7 @@ const diffPresence = {
 }
 const COMPARISON = {
   base: 12, target: 13, differences: [diffPresence], suggested: 0,
-  rollbackPoints: [{ className: SVC, method: REGISTER, script: ROLLBACK }],
+  rollbackPoints: [{ className: SVC, method: REGISTER, script: ROLLBACK, warnings: ['決済やメールの送信のような、データベースの外への作用は取り消せないので、別に差し替えてください'] }],
 }
 
 const WARN_ALWAYS = '引数によらず、いつもこの結果を返すので、ほかの処理でも、元の処理を行わなくなります'
@@ -874,7 +874,7 @@ describe('記録のタブ: 比較の結果', () => {
     const ORDER = '候補の呼出しを囲むものを、先に並べています。'
     await compare(user)
     expect(inRec().getByRole('region', { name: '更新を取り消す場所' })).not.toHaveTextContent(ORDER)
-    comparison = () => json(200, { ...COMPARISON, rollbackPoints: [...COMPARISON.rollbackPoints, { className: REPO, method: FIND, script: ROLLBACK }] })
+    comparison = () => json(200, { ...COMPARISON, rollbackPoints: [...COMPARISON.rollbackPoints, { className: REPO, method: FIND, script: ROLLBACK, warnings: [] }] })
     await compare(user)
     await waitFor(() => expect(inRec().getByRole('region', { name: '更新を取り消す場所' })).toHaveTextContent(ORDER))
   })
@@ -2418,15 +2418,13 @@ describe('記録のタブ: 更新を取り消した印', () => {
     expect(within(rows[1]!).queryByText(/トランザクションを開始/)).not.toBeInTheDocument()
   })
 
-  it('トランザクションが中で始まる場所では、応答のスクリプトと、外側の1つにまとめる説明を入れる', async () => {
-    comparison = () => json(200, { ...COMPARISON, rollbackPoints: [{ className: SVC, method: REGISTER, transactionInside: true, script: 'outer(proceed)' }] })
+  it('取消しのスタブには、応答のスクリプトと、応答の注意をつなげた説明を入れる', async () => {
+    comparison = () => json(200, { ...COMPARISON, rollbackPoints: [{ className: SVC, method: REGISTER, script: 'outer(proceed)', warnings: ['外側の1つにまとめます', '確定の後の処理は動きません'] }] })
     const user = await openComparison()
     await user.click(inRec().getByRole('button', { name: /^取消しのスタブを用意/ }))
     await waitFor(() => expect(stubEditorText()).toBe('outer(proceed)'))
     expect(screen.getByLabelText('クラス')).toHaveValue(SVC)
-    await waitFor(() => expect(msgOf()).toHaveTextContent('メソッドの中で始まるトランザクションを、外側の1つにまとめて取り消します。'))
-    expect(msgOf()).toHaveTextContent('確定をきっかけに動く処理(監査の記録など)は動きません。')
-    expect(msgOf()).toHaveTextContent('データベースの外への作用は取り消せない')
+    await waitFor(() => expect(msgOf()).toHaveTextContent('更新だけを取り消すスクリプトを入れました。外側の1つにまとめます。確定の後の処理は動きません。「登録」を押すと効きます。'))
     expect(msgOf().querySelector('.notice')).toHaveClass('warn')
   })
 

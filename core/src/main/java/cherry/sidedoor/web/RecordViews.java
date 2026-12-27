@@ -160,13 +160,16 @@ final class RecordViews {
         }
     }
 
-    /** @param script そこに登録する、更新だけを取り消すスクリプト */
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    record RollbackPointView(String className, String method, @Nullable Boolean transactionInside, String script) {
+    /**
+     * @param script そこに登録する、更新だけを取り消すスクリプト
+     * @param warnings 登録する前に知らせること
+     */
+    record RollbackPointView(String className, String method, String script, List<String> warnings) {
 
         static RollbackPointView of(RecordComparison.RollbackPoint point) {
-            return new RollbackPointView(point.target().className(), point.target().method(),
-                    trueOrNull(point.transactionInside()), RollbackScript.of(point.transactionInside()));
+            RollbackScript rollback = RollbackScript.of(point.transactionInside());
+            return new RollbackPointView(point.target().className(), point.target().method(), rollback.script(),
+                    rollback.warnings());
         }
     }
 

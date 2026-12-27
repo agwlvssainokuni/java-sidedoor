@@ -45,6 +45,8 @@ import cherry.sidedoor.web.RecordViews.RecordsView;
 /** 記録の応答のうち、core のテストのクラスパスにないトランザクションの部品が要る項目。ほかは {@link RecordingApiTest} で確かめる。 */
 class RecordViewsTest {
 
+    private static final String OUTSIDE = "決済やメールの送信のような、データベースの外への作用は取り消せないので、別に差し替えてください";
+
     private static final String SUMMARY = "\"id\":1,\"startedAt\":\"2026-01-02T03:04:05.678+09:00\","
             + "\"request\":\"POST /\",\"status\":200,\"callCount\":2,\"stubbed\":true,\"replaced\":false,";
 
@@ -93,7 +95,7 @@ class RecordViewsTest {
     }
 
     @Test
-    void トランザクションが中で始まった呼出しと取消しの場所にtransactionInsideを付ける() {
+    void トランザクションが中で始まった呼出しに印を付け取消しの場所に注意を付ける() {
         CallRecord call = new CallRecord(0, 0, 0, new CallTarget("a.B", "c()"), List.of(), List.of(),
                 RequestInputs.NONE, List.of(), null, null, null,
                 null, false, true, true, false, false, false);
@@ -102,7 +104,9 @@ class RecordViewsTest {
         RequestRecord record = new RequestRecord(1, OffsetDateTime.parse("2026-01-02T03:04:05.678+09:00"), "POST /", 200,
                 null, false, List.of(call), 0, 0);
         assertThat(json.format(ComparisonView.of(record, record))).endsWith("\"rollbackPoints\":[{\"className\":\"a.B\","
-                + "\"method\":\"c()\",\"transactionInside\":true,\"script\":" + json.format(RollbackScript.of(true)) + "}]}");
+                + "\"method\":\"c()\",\"script\":" + json.format(RollbackScript.of(true).script())
+                + ",\"warnings\":[\"メソッドの中で始まるトランザクションを、外側の1つにまとめて取り消します\","
+                + "\"確定をきっかけに動く処理(監査の記録など)は動きません\",\"" + OUTSIDE + "\"]}]}");
     }
 
     /** 要約は同じでも、12件目からが違う並びを返す。 */
@@ -143,7 +147,7 @@ class RecordViewsTest {
     void 取消しになったかどうかは比較の違いにならない() {
         assertThat(json.format(ComparisonView.of(record(true, true), record(false, false)))).isEqualTo(
                 "{\"base\":1,\"target\":1,\"differences\":[],\"rollbackPoints\":[{\"className\":\"a.B\",\"method\":\"c0()\",\"script\":"
-                        + json.format(RollbackScript.of(false)) + "}]}");
+                        + json.format(RollbackScript.of(false).script()) + ",\"warnings\":[\"" + OUTSIDE + "\"]}]}");
     }
 
     /** 指定した値を順に返したリクエスト。 */

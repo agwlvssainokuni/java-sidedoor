@@ -28,7 +28,7 @@ import cherry.sidedoor.record.RecordComparison;
  * 記録したリクエストを何度でも成功させる、スタブの組。名前は API の契約の一部。
  *
  * @param stubs メソッドごとに1つ。呼び出した順
- * @param unavailable スクリプトを作れなかった呼出し。呼び出した順
+ * @param unavailable スクリプトを作れなかった呼出し。呼び出した順。失敗した記録と比べたときは、違いのあるものだけにする
  */
 public record ReplayPlan(List<Stub> stubs, List<Unavailable> unavailable) {
 
@@ -47,8 +47,6 @@ public record ReplayPlan(List<Stub> stubs, List<Unavailable> unavailable) {
     }
 
     /** スクリプトを作れなかった呼出し。 */
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Unavailable(int call, String className, String method, RecordComparison.@Nullable Kind difference,
-            String reason) {
+    public record Unavailable(int call, String className, String method, String reason) {
     }
 }

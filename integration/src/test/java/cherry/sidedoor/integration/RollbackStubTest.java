@@ -64,10 +64,10 @@ class RollbackStubTest {
             """;
 
     /** トランザクションの中で動くときの、更新を取り消すスクリプト。比べた結果に付くものと同じ。 */
-    static final String ROLLBACK = RollbackScript.of(false);
+    static final String ROLLBACK = RollbackScript.of(false).script();
 
     /** トランザクションの外で動くときのもの。 */
-    static final String ROLLBACK_WITH_TEMPLATE = RollbackScript.of(true);
+    static final String ROLLBACK_WITH_TEMPLATE = RollbackScript.of(true).script();
 
     /** 失敗した呼出しの、例外の型。 */
     private static String thrown(Response response) {

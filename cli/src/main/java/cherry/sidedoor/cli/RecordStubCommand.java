@@ -75,17 +75,21 @@ final class RecordStubCommand extends BaseCommand {
      */
     private record Stub(JsonNode target, String name, String form, String script, List<String> warnings) {
 
-        /** 応答の {@code notes} と {@code warnings} を、この順に知らせる。 */
         static Stub of(JsonNode target, JsonNode form) {
             return new Stub(target, form.path("name").asString(), form.path("form").asString(),
-                    form.path("script").asString(), Stream.of("notes", "warnings")
-                            .flatMap(field -> form.path(field).valueStream()).map(JsonNode::asString).toList());
+                    form.path("script").asString(), notices(form));
         }
 
         /** 名前があれば、{@code @名前} を付ける。 */
         String named(String method) {
             return name.isEmpty() ? method : method + "@" + name;
         }
+    }
+
+    /** 応答の {@code notes} と {@code warnings} を、この順に知らせる。 */
+    private static List<String> notices(JsonNode form) {
+        return Stream.of("notes", "warnings").flatMap(field -> form.path(field).valueStream()).map(JsonNode::asString)
+                .toList();
     }
 
     /**
@@ -152,8 +156,8 @@ final class RecordStubCommand extends BaseCommand {
         if (point.isMissingNode()) {
             throw new UnavailableException("更新を取り消す場所がありません。トランザクションを始めたメソッドは、記録した呼出しの中にありません");
         }
-        return new Plan(List.of(new Stub(point, "", "ROLLBACK", point.path("script").asString(),
-                List.of("決済やメールの送信のような、データベースの外への作用は取り消せません。別に差し替えてください"))), List.of(), List.of());
+        return new Plan(List.of(new Stub(point, "", "ROLLBACK", point.path("script").asString(), notices(point))),
+                List.of(), List.of());
     }
 
     /** 失敗の原因と、その先の処理を、成功した記録と同じ結果にそろえる。どれを勧めるかは、対象アプリが決める。 */
@@ -162,8 +166,7 @@ final class RecordStubCommand extends BaseCommand {
                 Map.of("base", comparison.path("base").asString(), "target", comparison.path("target").asString()));
         List<Stub> stubs = made.path("stubs").valueStream().filter(stub -> stub.path("recommended").asBoolean())
                 .map(stub -> Stub.of(stub, stub)).toList();
-        // 結果が同じだった呼出しは、作れなくても困らない。
-        List<JsonNode> unavailable = made.path("unavailable").valueStream().filter(call -> call.has("difference")).toList();
+        List<JsonNode> unavailable = made.path("unavailable").valueStream().toList();
         String rollback = comparison.path("rollbackPoints").isEmpty() ? "" : "。--rollback で、更新を取り消すスタブを作れます";
         if (stubs.isEmpty()) {
             throw new UnavailableException(unavailable.isEmpty() ? String.join("。", Stream.concat(

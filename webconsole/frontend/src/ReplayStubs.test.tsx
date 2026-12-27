@@ -40,8 +40,7 @@ const PLAN: ReplayPlan = {
     stub(7, ORDERS, INSERT, { difference: 'CALL', form: 'UNCONDITIONAL' }),
   ],
   unavailable: [
-    { call: 9, className: 'a.b.Files', method: 'open()', difference: 'CALL', reason: 'InputStream は作れません' },
-    { call: 1, className: 'a.b.Files', method: 'stat()', reason: 'Stat は作れません' },
+    { call: 9, className: 'a.b.Files', method: 'open()', reason: 'InputStream は作れません' },
   ],
 }
 
@@ -177,10 +176,8 @@ describe('比較の結果: まとめてスタブにする', () => {
     const others = inRegion().getByText('差し替えなくてよいと見込んだもの(1件)').closest('details')!
     expect(others).not.toHaveAttribute('open')
     expect(others).toHaveTextContent('結果は同じ')
-    // 失敗した記録と違いのないものは、原因ではないので出さない。
     const unavailable = inRegion().getByRole('list', { name: '作れなかったもの' })
     expect(unavailable).toHaveTextContent('Files#open() InputStream は作れません')
-    expect(unavailable).not.toHaveTextContent('stat')
   })
 
   it('勧めないものを足し、勧めるものを外せる。1つも選んでいなければ登録できない', async () => {
@@ -376,7 +373,7 @@ describe('記録の内容: この記録をまとめてスタブにする', () =>
     expect(recording().queryByRole('region', { name: 'まとめてスタブにする' })).toBeNull()
     plan = () => json(200, {
       stubs: [stub(6, GATEWAY, CHARGE, { name: 'A-1' }), stub(7, ORDERS, INSERT, { recommended: false, form: 'UNCONDITIONAL' })],
-      unavailable: PLAN.unavailable.map(({ difference: _, ...u }) => u),
+      unavailable: PLAN.unavailable,
     })
     await user.click(makeButton()!)
     await recording().findByRole('region', { name: 'まとめてスタブにする' })
@@ -385,8 +382,7 @@ describe('記録の内容: この記録をまとめてスタブにする', () =>
     expect(region()).not.toHaveTextContent('失敗')
     expect(region()).not.toHaveTextContent('結果は同じ') // 比べていないので、違いは書かない
     expect(inRegion().getByText('ほかのリクエストにも同じ結果を返すので、選んでいないもの(1件)')).toBeInTheDocument()
-    // 比べていないので、作れなかったものは、すべて知らせる。
-    expect(within(inRegion().getByRole('list', { name: '作れなかったもの' })).getAllByRole('listitem')).toHaveLength(2)
+    expect(within(inRegion().getByRole('list', { name: '作れなかったもの' })).getAllByRole('listitem')).toHaveLength(1)
     await user.click(registerButton())
     await inRegion().findByText(/^1件のスタブを登録しました。/)
     expect(puts()).toEqual([MADE_ONE])

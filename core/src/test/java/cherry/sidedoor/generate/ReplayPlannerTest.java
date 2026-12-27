@@ -132,14 +132,18 @@ class ReplayPlannerTest {
 
     @Test
     void 作れないものは理由とともに分け残りは作る() {
-        ReplayPlan plan = plan(record(200, call("open", "f", InputStream.nullInputStream()), call("find", "C1", "bob")),
-                record(409, call("find", "C1", new IllegalStateException())), Map.of());
+        RequestRecord base = record(200, call("open", "f", InputStream.nullInputStream()), call("find", "C1", "bob"));
+        ReplayPlan plan = plan(base, record(409, call("find", "C1", new IllegalStateException())), Map.of());
         assertThat(plan.stubs()).extracting(Stub::call).containsExactly(1);
         assertThat(plan.unavailable()).singleElement().satisfies(each -> {
             assertThat(each.call()).isZero();
             assertThat(each.method()).isEqualTo("open(java.lang.String)");
             assertThat(each.reason()).contains("スクリプトを作れません");
         });
+        // 比べた結果に違いがなければ、失敗の原因ではないので知らせない。比べていなければ、すべて知らせる。
+        assertThat(plan(base, record(409, call("open", "f", InputStream.nullInputStream()),
+                call("find", "C1", new IllegalStateException())), Map.of()).unavailable()).isEmpty();
+        assertThat(plan(base, null, Map.of()).unavailable()).hasSize(1);
     }
 
     @Test

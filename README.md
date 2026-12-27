@@ -75,7 +75,7 @@ Java、`*.gradle.kts`、フロントエンドと e2e の TypeScript・CSS の先
 1. 版を決める。使う側に影響する変更があれば2つ目の数字を、なければ3つ目の数字を上げる。
 2. 次の3つを直した pull request を出す。そろっているかは CI が確かめる(手元では `.github/release-notes.sh`)。
    - `gradle.properties` の `version`(`-SNAPSHOT` を外す)
-   - `CHANGELOG.md` に、その版の節
+   - `CHANGELOG.md` の「次の版」の見出しを、その版と日付にする
    - `docs/guide.md` の 1.1 と 1.2 にある版
 3. マージして、`main` の CI が成功したら、そのコミットにタグを打つ。
 

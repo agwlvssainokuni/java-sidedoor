@@ -2,6 +2,14 @@
 
 core、Web コンソール、CLI は、同じ版をそろえて使ってください。1.0.0 までは、版をまたいだ互換を約束しません。使う側に影響する変更は、ここに書きます。
 
+## 次の版
+
+- Web コンソールで、認証が切れたときに、記録の一覧が要求を続けないようにした。別のウィンドウから戻ると、すぐに更新する。
+- CLI の `record stub --rollback` で、トランザクションがメソッドの中で始まるときの注意も出すようにした。
+- HTTP API の変更:
+  - `/comparison` の `rollbackPoints` に、登録する前の注意(`warnings`)を加え、`transactionInside` をなくした。
+  - `/replay` の `unavailable` は、`target` があれば違いのある呼出しだけにし、`difference` をなくした。
+
 ## 0.0.0 (2026-12-27)
 
 最初のリリースです。Java 25 以上と、Spring Boot 4.2 系に対応します。
