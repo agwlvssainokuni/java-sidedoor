@@ -19,7 +19,7 @@ Java 25 以上と、Spring Boot 4.2 系に対応します(4.1 系は[下の補�
 **対象アプリに組み込む core** は、公開リポジトリには置いていません。使う版を取り出し、手元の Maven リポジトリに入れます。
 
 ```bash
-git clone --branch v0.0.0 --depth 1 https://github.com/agwlvssainokuni/java-sidedoor.git
+git clone --branch v0.1.0 --depth 1 https://github.com/agwlvssainokuni/java-sidedoor.git
 cd java-sidedoor
 ./gradlew :core:publishToMavenLocal
 ```
@@ -43,7 +43,7 @@ repositories {
 if (providers.gradleProperty("sidedoor").isPresent) {
     sourceSets.main { java.srcDir("src/sidedoor/java") }
     dependencies {
-        implementation("cherry.sidedoor:java-sidedoor-core:0.0.0")
+        implementation("cherry.sidedoor:java-sidedoor-core:0.1.0")
         implementation("org.springframework.boot:spring-boot-starter-aspectj")   // スタブと記録に使う
     }
 }

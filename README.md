@@ -80,7 +80,8 @@ Java、`*.gradle.kts`、フロントエンドと e2e の TypeScript・CSS の先
 3. マージして、`main` の CI が成功したら、そのコミットにタグを打つ。
 
    ```bash
-   git tag v0.0.0 && git push origin v0.0.0
+   V=v$(sed -n 's/^version=//p' gradle.properties)
+   git tag "$V" && git push origin "$V"
    ```
 
 4. `gradle.properties` の `version` を、次の版の `-SNAPSHOT` にする。
