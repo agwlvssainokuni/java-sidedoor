@@ -144,7 +144,7 @@ export function fetchStubs(signal?: AbortSignal) {
 
 /** 対象アプリの接続先。Web コンソールを起動したときに決まる。 */
 export function fetchConsoleTarget(signal?: AbortSignal) {
-  return request<{ url: string }>('/target', { signal, root: CONSOLE })
+  return request<{ url: string; version?: string }>('/target', { signal, root: CONSOLE })
 }
 
 /** 登録済みのスタブをまとめた ZIP。 */

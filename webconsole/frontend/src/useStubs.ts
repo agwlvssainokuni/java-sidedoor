@@ -40,6 +40,8 @@ export function useStubs(busyRef: RefObject<boolean>) {
   /** 一度でも取得できたか。失敗している間の stubs は、最後に取得できたときのもの。 */
   const [loaded, setLoaded] = useState(false)
   const [failure, setFailure] = useState<Failure | null>(null)
+  /** 対象アプリに組み込んだ core の版。分からないか、まだ取得できていなければ null。 */
+  const [coreVersion, setCoreVersion] = useState<string | null>(null)
   // 登録し直されるまで持つ、対象アプリの再起動で失われたスタブ。
   const [lost, setLost] = useState<StubInfo[]>([])
   // 取得に失敗している間も、前に取得できた起動の時刻と一覧を覚えておく。
@@ -62,6 +64,7 @@ export function useStubs(busyRef: RefObject<boolean>) {
       setLost((p) => [...new Map([...p, ...gone].filter((s) => !kept(data.stubs, s)).map((s) => [keyOf(s), s])).values()])
     }
     startedAt.current = data.startedAt
+    setCoreVersion(data.version ?? null)
     setFailure(null)
     setLoaded(true)
     setStubs((p) => (sameJson(p, data.stubs) ? p : data.stubs))
@@ -138,5 +141,5 @@ export function useStubs(busyRef: RefObject<boolean>) {
     }
   }, [autoOn, autoReq, autoRefresh, dropAuto])
 
-  return { stubs, setStubs, loaded, failure, lost, dropLost, clearLost, reload, dropAuto }
+  return { stubs, setStubs, loaded, failure, coreVersion, lost, dropLost, clearLost, reload, dropAuto }
 }

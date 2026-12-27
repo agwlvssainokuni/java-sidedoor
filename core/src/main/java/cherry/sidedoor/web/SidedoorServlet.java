@@ -123,6 +123,8 @@ public class SidedoorServlet extends HttpServlet {
 
     private final String startedAt = OffsetDateTime.now(ZoneId.systemDefault()).toString();
 
+    private final @Nullable String version = version(SidedoorServlet.class.getPackage());
+
     private final transient ApiJson json;
 
     /** パス、HTTP メソッドごとの処理。 */
@@ -156,8 +158,12 @@ public class SidedoorServlet extends HttpServlet {
         }
     }
 
-    /** @param startedAt 対象アプリが起動した時刻。違っていれば、前に登録したスタブは失われている */
-    record StubsView(String startedAt, List<StubView> stubs) {
+    /**
+     * @param startedAt 対象アプリが起動した時刻。違っていれば、前に登録したスタブは失われている
+     * @param version 組み込んだ core の版。分からなければ null
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record StubsView(String startedAt, @Nullable String version, List<StubView> stubs) {
     }
 
     record RemovedView(int removed) {
@@ -248,7 +254,12 @@ public class SidedoorServlet extends HttpServlet {
     }
 
     private Object listStubs(HttpServletRequest request) {
-        return new StubsView(startedAt, stubRegistry.list(request.getParameter("className")).stream().map(StubView::of).toList());
+        return new StubsView(startedAt, version, stubRegistry.list(request.getParameter("className")).stream().map(StubView::of).toList());
+    }
+
+    /** jar のマニフェストにある版。アプリの jar にまとめ直されていると、アプリの版が書いてあるので使わない。 */
+    static @Nullable String version(Package origin) {
+        return "java-sidedoor-core".equals(origin.getImplementationTitle()) ? origin.getImplementationVersion() : null;
     }
 
     private Object archiveStubs(HttpServletRequest request) throws IOException {

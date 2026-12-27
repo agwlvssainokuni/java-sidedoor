@@ -159,7 +159,7 @@
 | `GET /stub?className=&method=[&name=]` | | スタブ。未登録なら 404 `STUB_NOT_FOUND` |
 | `PUT /stub?className=&method=[&name=]` | `{"script": "..."}`。空白のみは `INVALID_REQUEST`、構文エラーは `SCRIPT_ERROR` | 登録したスタブ |
 | `DELETE /stub?className=&method=[&name=]` | | `{"removed": 1}`。未登録なら `{"removed": 0}` |
-| `GET /stubs[?className=]` | 登録時のクラス名で絞り込める | `{"startedAt": "...", "stubs": [...]}`。`startedAt` は対象アプリが起動した時刻で、前の応答と違えば、それまでに登録したスタブは失われている。クラス名、メソッドの順に並び、同じメソッドのものは動かす順になる |
+| `GET /stubs[?className=]` | 登録時のクラス名で絞り込める | `{"startedAt": "...", "version": "...", "stubs": [...]}`。`startedAt` は対象アプリが起動した時刻で、前の応答と違えば、それまでに登録したスタブは失われている。`version` は組み込んだ core の版で、分からなければ省略する。クラス名、メソッドの順に並び、同じメソッドのものは動かす順になる |
 | `DELETE /stubs[?className=]` | 同上 | `{"removed": <件数>}` |
 | `GET /stub-archive[?className=]` | 同上 | ZIP(`application/zip`)。`<クラス名>/<メソッド>.js`(名前があれば `<メソッド>@<名前>.js`)に、スクリプトをそのまま入れる。なければ、中身のない ZIP |
 

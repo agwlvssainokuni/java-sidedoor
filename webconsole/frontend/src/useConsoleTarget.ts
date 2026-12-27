@@ -28,29 +28,29 @@ export function titleOf(url: string): string | null {
 }
 
 /**
- * このコンソールがつないでいる対象アプリの URL を、画面を開いたときに1回だけ取り、題名にも示す。
- * 取得できなくても、ほかの機能の妨げにならないよう、何も示さない(null)。
+ * このコンソールがつないでいる対象アプリの URL と、このコンソール自身の版を、画面を開いたときに1回だけ取り、URL は題名にも示す。
+ * 取得できなくても、ほかの機能の妨げにならないよう、何も示さない(null)。版が分からなければ version は null。
  */
-export function useConsoleTarget(): string | null {
-  const [url, setUrl] = useState<string | null>(null)
+export function useConsoleTarget(): { url: string; version: string | null } | null {
+  const [target, setTarget] = useState<{ url: string; version: string | null } | null>(null)
 
   useEffect(() => {
     const c = new AbortController()
     void fetchConsoleTarget(c.signal).then((r) => {
-      if (!c.signal.aborted && r.ok) setUrl(r.data.url)
+      if (!c.signal.aborted && r.ok) setTarget({ url: r.data.url, version: r.data.version ?? null })
     })
     return () => c.abort()
   }, [])
 
   useEffect(() => {
-    const title = url === null ? null : titleOf(url)
+    const title = target === null ? null : titleOf(target.url)
     if (title === null) return
     const before = document.title
     document.title = title
     return () => {
       document.title = before
     }
-  }, [url])
+  }, [target])
 
-  return url
+  return target
 }
