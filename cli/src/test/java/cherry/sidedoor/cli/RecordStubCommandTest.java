@@ -50,15 +50,16 @@ class RecordStubCommandTest {
                "target":{"index":7,"className":"a.b.Gateway","method":"%1$s","arguments":[]}},
               {"kind":"CALL","base":{"index":8,"className":"a.b.Repo","method":"insert()","arguments":[]}}],
              "suggested":1,
-             "rollbackPoints":[{"className":"a.b.Orders","method":"place(int)","script":"tx.setRollbackOnly()"},
-                               {"className":"a.b.Audit","method":"write()","script":"x"}]}""".formatted(CHARGE);
+             "rollbackPoints":[{"className":"a.b.Orders","method":"place(int)","script":"tx.setRollbackOnly()",
+                                "warnings":["確定をきっかけに動く処理は動きません","決済やメールは取り消せません"]},
+                               {"className":"a.b.Audit","method":"write()","script":"x","warnings":[]}]}""".formatted(CHARGE);
 
     private static final String SCRIPT = """
             {"className":"a.b.Gateway","method":"%s","forms":[
               {"form":"CONDITIONAL","name":"A-1,800.00","script":"// 注意: x\\n条件つき","notes":["x は含めていません"],"warnings":["条件を絞っています"]},
               {"form":"UNCONDITIONAL","script":"いつも","notes":[],"warnings":["いつも返します"]}]}""".formatted(CHARGE);
 
-    /** 勧めるものが2つ、勧めないものが1つ、作れないものが2つ。 */
+    /** 勧めるものが2つ、勧めないものが1つ、作れないものが1つ。 */
     private static final String REPLAY = """
             {"stubs":[
               {"call":4,"className":"a.b.Stock","method":"find(int)","difference":"VALUE","recommended":false,"name":"1",
@@ -67,8 +68,7 @@ class RecordStubCommandTest {
                "form":"CONDITIONAL","script":"// 注意: x\\n条件つき","notes":["x は含めていません"],"warnings":["ほかにも効きます"]},
               {"call":8,"className":"a.b.Orders","method":"place(int)","difference":"CALL","recommended":true,
                "form":"UNCONDITIONAL","script":"1","notes":[],"warnings":[]}],
-             "unavailable":[{"call":9,"className":"a.b.Files","method":"open()","difference":"CALL","reason":"ストリームです"},
-                            {"call":10,"className":"a.b.Files","method":"same()","reason":"ストリームです"}]}""".formatted(CHARGE);
+             "unavailable":[{"call":9,"className":"a.b.Files","method":"open()","reason":"ストリームです"}]}""".formatted(CHARGE);
 
     private static final String METHODS = """
             {"methods":[{"method":"%s","shortMethod":"charge(String,BigDecimal)"},
@@ -209,7 +209,8 @@ class RecordStubCommandTest {
         assertThat(requests).containsExactly("/comparison", "/methods?className=a.b.Orders");
         assertThat(files()).containsExactly(tmp.resolve("a.b.Orders").resolve("place(int).js"));
         assertThat(files().getFirst()).hasContent("tx.setRollbackOnly()\n");
-        assertThat(run.out()).contains("target: a.b.Orders#place(int)\n", "form: ROLLBACK\n", "warning: 決済やメール");
+        assertThat(run.out()).contains("target: a.b.Orders#place(int)\n", "form: ROLLBACK\n",
+                "warning: 確定をきっかけに動く処理は動きません\n", "warning: 決済やメールは取り消せません\n");
         respond("/comparison", "{\"base\":1,\"target\":2,\"differences\":[],\"rollbackPoints\":[]}");
         assertThat(run(tmp.toString(), "--rollback").err()).contains("更新を取り消す場所がありません");
     }

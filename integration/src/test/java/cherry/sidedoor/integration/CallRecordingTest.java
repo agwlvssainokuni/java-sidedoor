@@ -165,7 +165,7 @@ class CallRecordingTest {
             assertThat(comparison.get("rollbackPoints")).hasSize(1);
             JsonNode point = comparison.at("/rollbackPoints/0");
             assertTarget(point, type, method);
-            assertThat(point.get("transactionInside").booleanValue()).isTrue();
+            assertThat(point.get("warnings").toString()).contains("確定をきっかけに動く処理");
         }
 
         /** 記録や比較の応答に現れた名前のまま、スタブを登録する。 */

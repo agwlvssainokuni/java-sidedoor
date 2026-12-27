@@ -17,7 +17,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { firstCallLabel, formatStarted, isFailedStatus, isReplaced, recordNo } from '../recording'
 import type { OpMessage, ScriptShape } from './OpStatus'
-import type { ApiResult, ListedRecord, NewStub, ProposedForm, RecordDetail, RecordScript, ReplayPlan, ReplayStub, ScriptForm } from '../types'
+import type { ApiResult, ListedRecord, NewStub, ProposedForm, RecordDetail, RecordScript, ReplayPlan, ReplayStub, RollbackPoint, ScriptForm } from '../types'
 import { reveal } from '../reveal'
 import { openId, useRecording } from '../useRecording'
 import { Button } from './Button'
@@ -56,20 +56,11 @@ function scriptMessage(f: ProposedForm): OpMessage {
     : { kind: 'warn', text: `作ったスクリプトには注意があります。${text}先頭のコメントを確かめ、必要なら直してから登録してください。` }
 }
 
-/** 取消しのスタブは、形が1つ(選択は出ない)。 */
-const rollbackShape = (script: string, message: OpMessage): ScriptShape[] => [{ id: 'UNCONDITIONAL', name: '', script, message }]
-
-/** 取消しのスタブを用意したときの説明。外部への作用は取り消せないことを知らせる。 */
-const ROLLBACK_MESSAGE: OpMessage = {
-  kind: 'warn',
-  text: '更新だけを取り消すスクリプトを入れました。決済やメールの送信のような、データベースの外への作用は取り消せないので、別に差し替えてください。「登録」を押すと効きます。',
-}
-
-/** 同じく、トランザクションがメソッドの中で始まるとき。 */
-const ROLLBACK_INSIDE_MESSAGE: OpMessage = {
-  kind: 'warn',
-  text: '更新だけを取り消すスクリプトを入れました。メソッドの中で始まるトランザクションを、外側の1つにまとめて取り消します。確定をきっかけに動く処理(監査の記録など)は動きません。決済やメールの送信のような、データベースの外への作用は取り消せないので、別に差し替えてください。「登録」を押すと効きます。',
-}
+/** 取消しのスタブを用意するときの、スクリプトと説明。形は1つなので、選択は出ない。 */
+const rollbackShape = ({ script, warnings }: RollbackPoint): ScriptShape => ({
+  id: 'UNCONDITIONAL', name: '', script,
+  message: { kind: 'warn', text: `更新だけを取り消すスクリプトを入れました。${warnings.map((w) => `${w}。`).join('')}「登録」を押すと効きます。` },
+})
 
 const shapeOf = (f: ProposedForm): ScriptShape => ({ id: f.form, name: f.name ?? '', script: f.script, message: scriptMessage(f) })
 
@@ -348,9 +339,7 @@ export function RecordingPanel({ active, onPrepareStub, onRegisterStubs, stubBus
               together={together(done.plan, !!done.comparison.outsideCalls)}
               script={script}
               onPrepare={(c, m) => onPrepareStub(c, m)}
-              onPrepareRollback={(p) =>
-                onPrepareStub(p.className, p.method, rollbackShape(p.script, p.transactionInside ? ROLLBACK_INSIDE_MESSAGE : ROLLBACK_MESSAGE))
-              }
+              onPrepareRollback={(p) => onPrepareStub(p.className, p.method, [rollbackShape(p)])}
             />
           )}
         </div>

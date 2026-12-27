@@ -34,6 +34,9 @@ export const deferred = () => {
 /** 実時間で少し待つ。effect が動いたあとに、余分に動かないことまで見るときにも使う。 */
 export const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 25)) })
 
+/** 別のウィンドウから戻る。 */
+export const focusWindow = () => window.dispatchEvent(new Event('focus'))
+
 /** 偽の時間(setTimeout だけ)のもとで、応答の処理を進める。 */
 export const flush = () =>
   act(async () => {

@@ -215,10 +215,10 @@ export interface Difference {
 export interface RollbackPoint {
   className: string
   method: string
-  /** スタブが動く時点では、まだトランザクションが始まっていない。true のときだけ付く。 */
-  transactionInside?: boolean
   /** そこに登録する、更新だけを取り消すスクリプト。 */
   script: string
+  /** 登録する前に知らせること。 */
+  warnings: string[]
 }
 
 export interface Comparison {
@@ -295,6 +295,5 @@ export interface UnavailableCall {
   call: number
   className: string
   method: string
-  difference?: DifferenceKind
   reason: string
 }

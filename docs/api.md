@@ -271,7 +271,7 @@ curl -OJ -H "X-Sidedoor-Api-Key: $SIDEDOOR_API_KEY" http://localhost:8080/sidedo
       "places": [ { "path": "lines[0].stock", "base": "5", "target": "0" } ] } ],
   "suggested": 0,
   "rollbackPoints": [ { "className": "a.b.CustomerService", "method": "register(java.lang.String)",
-                        "script": "const tx = …" } ] }
+                        "script": "const tx = …", "warnings": ["…"] } ] }
 ```
 
 | 項目 | 内容 |
@@ -283,7 +283,7 @@ curl -OJ -H "X-Sidedoor-Api-Key: $SIDEDOOR_API_KEY" http://localhost:8080/sidedo
 | `outsideCalls` | ステータスは違うのに、`EXCEPTION`・`PRESENCE`・`TYPE` の違いも、途中で終わった呼出しもないとき `true`(それ以外は省略)。その後も同じ処理が続く、余分なだけの `CALL` は数えない。トランザクションの確定時など、記録した呼出しの外で失敗した可能性がある。`uncompared` か `truncated` があれば、見落としているかもしれないので付けない |
 | `uncompared` | 違いは見つからなかったが、戻り値の中身に、比べられない部分のある呼出し。`base` の呼出しの `index`、`className`、`method` と、比べられない部分の場所と理由(`reason`。`lines: UnmodifiableRandomAccessList` など)を示す。10件までとし、なければ省略する。エンティティの項目にある遅延読込みのコレクションとプロキシ、コントローラに入る前の呼出しは、いつも並んでしまうので数えない |
 | `truncated` | どちらかの記録が、呼出しが多すぎて途中で終わっているとき `true`(それ以外は省略)。その先の違いは分からない |
-| `rollbackPoints` | `base` の中で、トランザクションを始めたか、中で始まったメソッド。更新を取り消すスタブを登録する場所になる。候補の呼出しを囲むものを先に並べる。読み取り専用のトランザクションと、コントローラに入る前の処理は除く。記録した呼出しの中になければ空。`script` は、そこにそのまま登録できる、更新だけを取り消すスクリプト。`transactionInside` が `true` なら、スタブが動く時点ではまだ始まっていないので、スクリプトの[書き方](architecture.md#更新を取り消して同じリクエストを何度でも実行する)が違う |
+| `rollbackPoints` | `base` の中で、トランザクションを始めたか、中で始まったメソッド。更新を取り消すスタブを登録する場所になる。候補の呼出しを囲むものを先に並べる。読み取り専用のトランザクションと、コントローラに入る前の処理は除く。記録した呼出しの中になければ空。`script` は、そこにそのまま登録できる、更新だけを取り消すスクリプト。スタブが動く時点でトランザクションが始まっているかによって、[書き方](architecture.md#更新を取り消して同じリクエストを何度でも実行する)が違う。`warnings` は、登録する前に利用者に知らせること |
 
 | `kind` | 違い |
 | :--- | :--- |
@@ -346,14 +346,14 @@ curl -OJ -H "X-Sidedoor-Api-Key: $SIDEDOOR_API_KEY" http://localhost:8080/sidedo
       "difference": "EXCEPTION", "recommended": true, "name": "A-1,800.00", "form": "CONDITIONAL",
       "script": "// 記録 #1 の charge(String,BigDecimal) と同じ結果にする\n…", "notes": [], "warnings": [] } ],
   "unavailable": [
-    { "call": 9, "className": "a.b.Files", "method": "open(java.lang.String)", "difference": "CALL",
+    { "call": 9, "className": "a.b.Files", "method": "open(java.lang.String)",
       "reason": "この呼出しの結果からは、スクリプトを作れません: …" } ] }
 ```
 
 | 項目 | 内容 |
 | :--- | :--- |
 | `stubs` | 末端の呼出しを、メソッドごとに1つにまとめたもの。呼び出した順。`name`、`form`、`script`、`notes`、`warnings` は、`/record-script` の勧める形と同じ |
-| `unavailable` | スクリプトを作れなかった呼出しと、その理由(`reason`) |
+| `unavailable` | スクリプトを作れなかった呼出しと、その理由(`reason`)。`target` があれば、違いのある呼出しだけを示す |
 | `call` | 元にした呼出しの、`base` の `calls` での `index` |
 | `difference` | `target` との違い(`kind`)。`CALL` は、`target` では行われなかったことを表す。違いがないか、`target` がなければ省略 |
 | `recommended` | 登録を勧めるか |

@@ -18,7 +18,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { EditorView } from '@codemirror/view'
 import { App } from './App'
 import { type FakeServer, backendDown, installFakeServer } from './testing/fakeServer'
-import { cls, deferred, flush, json, list, meth, panel, resetVisibility, setVisibility, stubEditor, tick, typeClass, useTimers } from './testing/helpers'
+import { cls, deferred, flush, focusWindow, json, list, meth, panel, resetVisibility, setVisibility, stubEditor, tick, typeClass, useTimers } from './testing/helpers'
 
 // スタブ一覧の自動更新。時間は setTimeout だけを偽物にして進める(応答の処理は実時間のまま)。
 const SS = 'app.Svc'
@@ -29,7 +29,6 @@ let listStatus: number
 let deleteFails: boolean
 let putFails: boolean
 let server: FakeServer
-const focusWindow = () => window.dispatchEvent(new Event('focus'))
 
 beforeEach(() => {
   listStatus = 200

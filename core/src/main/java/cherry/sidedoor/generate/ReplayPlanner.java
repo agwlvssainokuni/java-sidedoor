@@ -81,8 +81,11 @@ public class ReplayPlanner {
                 if (e.code() != ErrorCode.SCRIPT_UNAVAILABLE) {
                     throw e;
                 }
-                unavailable.add(new ReplayPlan.Unavailable(call.base().index(), callTarget.className(),
-                        callTarget.method(), call.difference(), String.valueOf(e.getMessage())));
+                // 結果の同じ呼出しは、失敗の原因にならないので、作れなくても困らない。
+                if (target == null || call.difference() != null) {
+                    unavailable.add(new ReplayPlan.Unavailable(call.base().index(), callTarget.className(),
+                            callTarget.method(), String.valueOf(e.getMessage())));
+                }
             }
         });
         return new ReplayPlan(stubs, unavailable);

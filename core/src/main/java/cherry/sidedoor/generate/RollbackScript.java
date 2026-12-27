@@ -16,8 +16,14 @@
 
 package cherry.sidedoor.generate;
 
-/** 元の処理を最後まで動かし、データベースの更新だけを取り消すスタブのスクリプト。 */
-public final class RollbackScript {
+import java.util.List;
+
+/**
+ * 元の処理を最後まで動かし、データベースの更新だけを取り消すスタブのスクリプト。
+ *
+ * @param warnings 登録する前に知らせること
+ */
+public record RollbackScript(String script, List<String> warnings) {
 
     /** スタブが、対象のメソッドのトランザクションの中で動くとき。 */
     private static final String CURRENT = """
@@ -40,15 +46,17 @@ public final class RollbackScript {
             })
             """;
 
-    private RollbackScript() {
-    }
+    private static final String OUTSIDE = "決済やメールの送信のような、データベースの外への作用は取り消せないので、別に差し替えてください";
 
     /**
-     * スクリプトを得る。
+     * トランザクションの始まり方に合うものを得る。
      *
      * @param transactionInside トランザクションが、メソッドの中で始まるか
      */
-    public static String of(boolean transactionInside) {
-        return (transactionInside ? SURROUNDING : CURRENT).strip();
+    public static RollbackScript of(boolean transactionInside) {
+        return transactionInside
+                ? new RollbackScript(SURROUNDING.strip(), List.of("メソッドの中で始まるトランザクションを、外側の1つにまとめて取り消します",
+                        "確定をきっかけに動く処理(監査の記録など)は動きません", OUTSIDE))
+                : new RollbackScript(CURRENT.strip(), List.of(OUTSIDE));
     }
 }

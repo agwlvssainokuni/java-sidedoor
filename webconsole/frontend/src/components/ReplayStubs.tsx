@@ -125,8 +125,6 @@ export function ReplayStubs({ plan, compared, stale, busy, onRegister, onEdit }:
   const othersLabel = compared
     ? `差し替えなくてよいと見込んだもの(${others.length}件)`
     : `ほかのリクエストにも同じ結果を返すので、選んでいないもの(${others.length}件)`
-  // 比べたときは、結果の違うものだけが、失敗の原因になりうる。
-  const unavailable = plan.unavailable.filter((u) => !compared || u.difference !== undefined)
   // 見えている順(勧めるもの、ほかのもの)に登録する。
   const targets = [...recommended, ...others].filter((s) => chosen.has(s))
 
@@ -146,11 +144,11 @@ export function ReplayStubs({ plan, compared, stale, busy, onRegister, onEdit }:
           {items(others, othersLabel)}
         </details>
       )}
-      {unavailable.length > 0 && (
+      {plan.unavailable.length > 0 && (
         <div className="notice warn">
           <strong>作れなかったもの</strong>
           <ul className="plain" aria-label="作れなかったもの">
-            {unavailable.map((u) => (
+            {plan.unavailable.map((u) => (
               <li key={u.call}>
                 <span className="mono wrap">{shortName(u.className, u.method)}</span> <span className="wrap">{u.reason}</span>
               </li>

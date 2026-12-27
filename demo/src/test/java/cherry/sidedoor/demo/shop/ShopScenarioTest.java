@@ -897,7 +897,7 @@ class ShopScenarioTest {
         assertThat(comparison.get("rollbackPoints")).hasSize(1).singleElement().satisfies(p -> {
             assertThat(p.get("className").stringValue()).isEqualTo(PACKAGE + "service.CancellationService");
             assertThat(p.get("method").stringValue()).isEqualTo("cancel(java.lang.String)");
-            assertThat(p.get("transactionInside").booleanValue()).isTrue();
+            assertThat(p.get("warnings").toString()).contains("確定をきっかけに動く処理");
         });
     }
 

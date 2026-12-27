@@ -21,7 +21,7 @@ import { sameJson } from './sameJson'
 import { stubKey } from './targets'
 import type { Failure, NewStub, StubInfo, StubList } from './types'
 import { useLatest } from './useLatest'
-import { useVisible } from './useVisible'
+import { usePolling } from './usePolling'
 
 /** スタブ一覧を自動で取り直す間隔(ミリ秒)。前の応答が終わってから数える。 */
 export const STUBS_REFRESH_MS = 5000
@@ -51,10 +51,6 @@ export function useStubs(busyRef: RefObject<boolean>) {
     known.current = stubs
   }, [stubs])
   const manualReq = useLatest()
-  const autoReq = useLatest()
-  // 直前に取得した直後は、すぐには取り直さない(最初の取得や、手動の取得と二重に要求しないため)。
-  const fresh = useRef(true)
-  const visible = useVisible()
 
   const show = useCallback((data: StubList) => {
     // 最初の取得では、比べる前の時刻がないので、再起動とはみなさない。
@@ -74,72 +70,34 @@ export function useStubs(busyRef: RefObject<boolean>) {
   const clearLost = useCallback(() => setLost((p) => (p.length > 0 ? [] : p)), [])
   const fail = useCallback((f: Failure) => setFailure((p) => (p !== null && sameJson(p, f) ? p : f)), [])
 
+  // 失敗しても前の一覧を残し、「読込み中…」に戻さない。
+  const polling = usePolling({
+    failure,
+    intervalMs: STUBS_REFRESH_MS,
+    busy: () => busyRef.current || manualReq.running,
+    send: api.fetchStubs,
+    show: (r) => (r.ok ? show(r.data) : fail(r.failure)),
+  })
+
   /**
    * 手動の取得。自動の取得は捨てる。成功すれば、401 で止まっていた自動の取得も再開する。
    *
    * @return 取得できたら true。失敗したか、後の取得に取って代わられたら false
    */
   const reload = useCallback(async () => {
-    autoReq.cancel()
+    polling.cancel()
     const r = await manualReq.run(api.fetchStubs)
     if (!r) return false
     if (r.ok) {
       show(r.data)
-      fresh.current = true
+      polling.loaded()
     } else fail(r.failure)
     return r.ok
-  }, [manualReq, autoReq, show, fail])
-
-  /** 自動の取得。失敗しても前の一覧を残し、「読込み中…」に戻さない。 */
-  const autoRefresh = useCallback(async () => {
-    if (busyRef.current || manualReq.running || autoReq.running) return
-    const r = await autoReq.run(api.fetchStubs)
-    if (!r) return
-    if (r.ok) show(r.data)
-    else fail(r.failure)
-  }, [busyRef, manualReq, autoReq, show, fail])
-
-  /** 進行中の自動の取得を捨てる。操作より前に出した取得の応答で、操作の結果を上書きしない。 */
-  const dropAuto = useCallback(() => autoReq.cancel(), [autoReq])
+  }, [manualReq, polling, show, fail])
 
   useEffect(() => {
     void reload()
   }, [reload])
 
-  // 隠れたら、戻ったときはすぐ取り直す。
-  useEffect(() => {
-    if (!visible) fresh.current = false
-  }, [visible])
-
-  // 401 では、取り直すたびにブラウザが認証を求めるので止める。手動の取得が成功すれば再開する。
-  const autoOn = visible && failure?.type !== 'unauthorized'
-
-  useEffect(() => {
-    if (!autoOn) return
-    let stopped = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let latest = 0
-    const tick = async () => {
-      clearTimeout(timer)
-      fresh.current = false
-      const mine = ++latest
-      await autoRefresh()
-      if (!stopped && mine === latest) timer = setTimeout(() => void tick(), STUBS_REFRESH_MS)
-    }
-    // フォーカスを得たらすぐ取り直し、間隔を数え直す。取得の最中なら、その応答を待つ。
-    const onFocus = () => {
-      if (!autoReq.running) void tick()
-    }
-    window.addEventListener('focus', onFocus)
-    if (fresh.current) timer = setTimeout(() => void tick(), STUBS_REFRESH_MS)
-    else void tick()
-    return () => {
-      stopped = true
-      clearTimeout(timer)
-      window.removeEventListener('focus', onFocus)
-      dropAuto()
-    }
-  }, [autoOn, autoReq, autoRefresh, dropAuto])
-
-  return { stubs, setStubs, loaded, failure, coreVersion, lost, dropLost, clearLost, reload, dropAuto }
+  return { stubs, setStubs, loaded, failure, coreVersion, lost, dropLost, clearLost, reload, dropAuto: polling.cancel }
 }
