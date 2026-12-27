@@ -168,6 +168,10 @@ class ProposedStubTest {
         assertThat(forms(record, order("A-1", "find", "A-1", "t2")).getFirst().warnings()).isEmpty();
         // 内容が違っても、この呼出しの引数が同じなら、何も外れない。
         assertThat(forms(record, order("B-2", "find", "A-1", "t")).getFirst().warnings()).isEmpty();
+        // 引数にリクエストを見分ける値がないことは、重ねて知らせない。
+        assertThat(forms(request("placeAll", new Object[] { "A-1", "C1", "P1", 1 }, "decrease", "P1", 1),
+                request("placeAll", new Object[] { "B-2", "C1", "P1", 2 }, "decrease", "P1", 2)).getFirst().warnings())
+                .singleElement().asString().startsWith(WIDENED);
     }
 
     /** コントローラから呼んだ処理の中で、指定した呼出しを行ったリクエスト。 */
