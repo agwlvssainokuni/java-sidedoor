@@ -41,7 +41,11 @@ dependencies {
 
 tasks.jar {
     manifest {
-        attributes("Automatic-Module-Name" to "cherry.sidedoor.core")
+        attributes(
+            "Automatic-Module-Name" to "cherry.sidedoor.core",
+            // API が答える版を、アプリの jar にまとめ直されたときの、アプリの版と取り違えないため。
+            "Implementation-Title" to "java-sidedoor-core",
+        )
     }
 }
 

@@ -61,7 +61,7 @@ export function useStubEditor(target: TargetState) {
   // ---- スタブ一覧 ----
   const busyRef = useRef(false)
   const [busy, setBusy] = useState(false)
-  const { stubs, setStubs, loaded, failure, lost, dropLost, clearLost, reload, dropAuto } = useStubs(busyRef)
+  const { stubs, setStubs, loaded, failure, coreVersion, lost, dropLost, clearLost, reload, dropAuto } = useStubs(busyRef)
   const findStub = (key: string) => stubs.find((s) => keyOf(s) === key)
   /** 登録されているスクリプト。未登録なら null。 */
   const scriptOf = (key: string) => findStub(key)?.script ?? null
@@ -321,7 +321,7 @@ export function useStubEditor(target: TargetState) {
     prepare,
     /** スタブ一覧。 */
     list: {
-      stubs, loaded, failure, message: listMessage, select, remove: removeFromList, clear: clearAll,
+      stubs, loaded, failure, coreVersion, message: listMessage, select, remove: removeFromList, clear: clearAll,
       /** 再起動で失われたスタブ。 */
       lost,
       dismissLost: clearLost,

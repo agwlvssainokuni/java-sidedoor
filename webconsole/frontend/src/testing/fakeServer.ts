@@ -48,6 +48,8 @@ export interface FakeServer {
   stubs: Stub[]
   /** 対象アプリが起動した時刻。GET /stubs に付く。restart で変わる。 */
   startedAt: string
+  /** 対象アプリに組み込んだ core の版。GET /stubs に付く。なければ付けない(版が分からない)。 */
+  coreVersion?: string
   /** 対象アプリの起動し直し。起動の時刻が変わり、登録済みのスタブはなくなる。 */
   restart: () => void
   /**
@@ -98,7 +100,7 @@ export function installFakeServer(): FakeServer {
           method: x, shortMethod: x, returnType: 'int', declaringClass: c.params.get('className'),
         })),
       }),
-      'GET /stubs': () => json(200, { startedAt: server.startedAt, stubs: server.stubs.map(stubView) }),
+      'GET /stubs': () => json(200, { startedAt: server.startedAt, ...(server.coreVersion ? { version: server.coreVersion } : {}), stubs: server.stubs.map(stubView) }),
       // Web コンソール自身の API('/console')。対象アプリの API ではない。
       'GET /console/target': () => json(200, { url: 'http://localhost:8080' }),
       'PUT /stub': (c) => {

@@ -57,6 +57,18 @@ for (const keyed of [false, true]) {
       expect(await proxied.json()).toEqual(body)
     })
 
+    test('画面: core と Web コンソールの版が同じで、注意は出ない', async ({ page }) => {
+      const { version } = await (await stack.demoFetch('/sidedoor/v1/stubs')).json()
+      // 版は jar のマニフェストから取る。決め打ちにしないが、分かってはいる。
+      expect(version).toBeTruthy()
+      // 注意は、スタブ一覧の応答から求めるので、その応答が届いてから確かめる。
+      const listed = page.waitForResponse((r) => r.url().includes('/sidedoor/v1/stubs') && r.ok())
+      await page.goto(stack.consoleUrl)
+      await expect(page.getByText(`版: ${version}`)).toBeVisible()
+      await listed
+      await expect(page.getByText('同じ版にそろえてください。')).toBeHidden()
+    })
+
     test('静的・中継のいずれの応答にもセキュリティヘッダがある', async () => {
       for (const p of ['/', `/sidedoor/v1/beans?className=${SAMPLE}`]) {
         const r = await viaConsole(p)

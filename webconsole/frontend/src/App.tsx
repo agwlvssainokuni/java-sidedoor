@@ -45,6 +45,8 @@ export function App() {
   const invocation = useInvocation(target, tab === 'invoke')
   const stub = useStubEditor(target)
   const { committed, method } = target
+  // どちらかの版が分からなければ、何も言わない。
+  const mismatch = connection?.version != null && stub.list.coreVersion !== null && connection.version !== stub.list.coreVersion
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     // エディタ内の Ctrl/Cmd+Enter はエディタ側で処理済み。
@@ -68,8 +70,14 @@ export function App() {
       <header className="app-header">
         <h1>sidedoor コンソール</h1>
         <p className="muted">対象アプリのメソッドを呼び出し、スタブを登録します。</p>
-        {connection && <p className="muted wrap">接続先: {connection}</p>}
+        {connection && <p className="muted wrap">接続先: {connection.url}</p>}
+        {connection?.version != null && <p className="muted">版: {connection.version}</p>}
       </header>
+      {mismatch && (
+        <p className="notice warn">
+          対象アプリの core は {stub.list.coreVersion}、この Web コンソールは {connection.version} です。同じ版にそろえてください。
+        </p>
+      )}
 
       <div className="layout">
         <main className="main">

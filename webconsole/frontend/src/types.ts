@@ -76,6 +76,8 @@ export interface StubInfo {
 export interface StubList {
   /** 対象アプリが起動した時刻。起動し直すまで変わらない。 */
   startedAt: string
+  /** 組み込んだ core の版。分からなければ省かれる。 */
+  version?: string
   stubs: StubInfo[]
 }
 

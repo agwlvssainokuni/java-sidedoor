@@ -38,6 +38,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.SpringApplication;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -270,10 +271,19 @@ class SidedoorApiTest {
     /** スタブの一覧の応答。対象アプリを起動した時刻は、確かめてから除く。 */
     private String stubs(String path) {
         String body = client.get(path).body();
-        assertThat(body).startsWith("{\"startedAt\":\"20").contains("\",\"stubs\":[");
+        // テストはクラスのディレクトリから動くので、版は分からず、項目が省かれる。
+        assertThat(body).startsWith("{\"startedAt\":\"20").contains("\",\"stubs\":[").doesNotContain("version");
         assertThat(client.get(path).json().get("startedAt")).as("起動し直すまで変わらない")
                 .isEqualTo(client.get("/stubs").json().get("startedAt"));
         return body.replaceFirst("\"startedAt\":\"[^\"]*\",", "");
+    }
+
+    /** アプリの jar にまとめ直されていると、マニフェストにはアプリの版が書いてある。 */
+    @Test
+    void ほかのjarの版をcoreの版と取り違えない() {
+        Package other = SpringApplication.class.getPackage();
+        assertThat(other.getImplementationVersion()).isNotNull();
+        assertThat(SidedoorServlet.version(other)).isNull();
     }
 
     @Test

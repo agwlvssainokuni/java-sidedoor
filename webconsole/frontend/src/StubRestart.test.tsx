@@ -298,3 +298,63 @@ describe('接続先', () => {
     expect(within(list()).getByText(`a()`)).toBeInTheDocument()
   })
 })
+
+describe('core と Web コンソールの版', () => {
+  const notice = () => screen.queryByText(/同じ版にそろえてください/)
+  const serve = (core?: string, console?: string) => {
+    server.coreVersion = core
+    server.handlers['GET /console/target'] = () => json(200, { url: 'http://localhost:8080', ...(console ? { version: console } : {}) })
+  }
+
+  it('Web コンソールの版を、接続先の並びに示す。同じ版なら注意は出さない', async () => {
+    serve('0.0.1', '0.0.1')
+    await open()
+    expect(screen.getByText('接続先: http://localhost:8080')).toBeInTheDocument()
+    expect(screen.getByText('版: 0.0.1')).toBeInTheDocument()
+    expect(notice()).toBeNull()
+  })
+
+  it('版が違えば、見出しの下に注意を出す', async () => {
+    serve('0.0.0', '0.0.1')
+    await open()
+    const n = screen.getByText('対象アプリの core は 0.0.0、この Web コンソールは 0.0.1 です。同じ版にそろえてください。')
+    expect(n).toHaveClass('notice', 'warn')
+    expect(n.previousElementSibling).toBe(screen.getByRole('banner'))
+  })
+
+  it('core の版が分からなければ、何も言わない', async () => {
+    serve(undefined, '0.0.1')
+    await open()
+    expect(screen.getByText('版: 0.0.1')).toBeInTheDocument()
+    expect(notice()).toBeNull()
+  })
+
+  it('Web コンソールの版が分からなければ、版を示さず、何も言わない', async () => {
+    serve('0.0.0')
+    await open()
+    expect(screen.getByText('接続先: http://localhost:8080')).toBeInTheDocument()
+    expect(screen.queryByText(/版:/)).toBeNull()
+    expect(notice()).toBeNull()
+  })
+
+  it('対象アプリを入れ替えて版が変われば、次の取得で注意が出たり消えたりする', async () => {
+    serve('0.0.1', '0.0.1')
+    await open()
+    expect(notice()).toBeNull()
+    server.coreVersion = '0.0.0'
+    await tick(5000)
+    expect(screen.getByText('対象アプリの core は 0.0.0、この Web コンソールは 0.0.1 です。同じ版にそろえてください。')).toBeInTheDocument()
+    server.coreVersion = '0.0.1'
+    await tick(5000)
+    expect(notice()).toBeNull()
+  })
+
+  it('入れ替えた対象アプリの core の版が分からなくなれば、前の版のまま注意を出し続けない', async () => {
+    serve('0.0.0', '0.0.1')
+    await open()
+    expect(notice()).toBeInTheDocument()
+    server.coreVersion = undefined
+    await tick(5000)
+    expect(notice()).toBeNull()
+  })
+})
