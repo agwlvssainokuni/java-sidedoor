@@ -54,8 +54,9 @@ jobs:
         run: grep -q -- '-SNAPSHOT$' gradle.properties || .github/release-notes.sh
 
       # JUnit・Vitest・Spotless(ライセンスヘッダ)・NullAway(Error Prone)を含む。
+      # CI では、モジュールを並べて動かさない。画面のテストが2〜3倍遅くなり、時間切れで失敗することがある。全体の時間も縮まない。
       - name: ビルドとテスト
-        run: ./gradlew build --console=plain
+        run: ./gradlew build --no-parallel --console=plain
 
       # テストの結果と報告。失敗したときも残す。
       - name: 報告の保存

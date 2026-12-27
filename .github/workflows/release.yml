@@ -39,8 +39,9 @@ jobs:
           printf '\n導入の手順は、[ユーザガイド](%s/%s/blob/%s/docs/guide.md#11-ライブラリを用意する)にあります。\n' \
             "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> "$RUNNER_TEMP/notes.md"
 
+      # 並べて動かさない理由は ci.yml にある。
       - name: ビルドとテスト
-        run: ./gradlew build --console=plain
+        run: ./gradlew build --no-parallel --console=plain
 
       - name: リリースの作成
         env:
