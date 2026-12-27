@@ -20,7 +20,7 @@ import { undo } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
 import { App } from './App'
 import { type FakeServer, installFakeServer } from './testing/fakeServer'
-import { type User, deferred, flush, json, settle, tick, useTimers } from './testing/helpers'
+import { type User, deferred, flush, focusWindow, json, settle, tick, useTimers } from './testing/helpers'
 import { reveal } from './reveal'
 import type { ListedRecord, SuggestedPair } from './types'
 
@@ -1674,6 +1674,50 @@ describe('記録のタブ: 一覧の自動更新', () => {
     await tick(2000)
     expect(inRec().queryByText(/対象アプリに届きません/)).not.toBeInTheDocument()
     expect(inRec().getByText('GET /api/new')).toBeInTheDocument()
+  })
+
+  it('401 では自動の取得を止める(フォーカスでも取り直さない)。手動の再読込みが成功すれば再開する', async () => {
+    const user = await open()
+    recordsResponse = () => json(401, { code: 'UNAUTHORIZED', message: 'no' })
+    await tick(2000)
+    expect(inRec().getByText('認証が必要です(401)')).toBeInTheDocument()
+    expect(server.count('GET /records')).toBe(2)
+    await tick(30000)
+    act(() => focusWindow())
+    await flush()
+    expect(server.count('GET /records')).toBe(2)
+
+    // 手動の取得が失敗する間は止まったまま
+    await user.click(inRec().getByRole('button', { name: '再読込み' }))
+    await tick(30000)
+    expect(server.count('GET /records')).toBe(3)
+
+    recordsResponse = null
+    await user.click(inRec().getByRole('button', { name: '再読込み' }))
+    await flush()
+    expect(inRec().queryByText('認証が必要です(401)')).not.toBeInTheDocument()
+    expect(server.count('GET /records')).toBe(4)
+    await tick(2000)
+    expect(server.count('GET /records')).toBe(5)
+  })
+
+  it('別のウィンドウから戻るとすぐ取り直し、間隔を数え直す。記録していなければ取り直さない', async () => {
+    const user = await open()
+    await tick(1000)
+    act(() => focusWindow())
+    await flush()
+    expect(server.count('GET /records')).toBe(2)
+    await tick(1999)
+    expect(server.count('GET /records')).toBe(2)
+    await tick(1)
+    expect(server.count('GET /records')).toBe(3)
+
+    await user.click(inRec().getByRole('button', { name: '記録を止める' }))
+    await flush()
+    const n = server.count('GET /records')
+    act(() => focusWindow())
+    await flush()
+    expect(server.count('GET /records')).toBe(n)
   })
 
   it('状態の取得の失敗は無視し、「記録中」の表示を保つ', async () => {

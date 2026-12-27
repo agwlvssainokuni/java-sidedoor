@@ -87,7 +87,7 @@ export function useRecording(active: boolean) {
   const planReq = useLatest()
   // 自動の取り直しの要求。手動の一覧の要求(listReq)とは別に持ち、手動の要求を中断しない。
   const autoReq = useLatest()
-  // 最初にタブを開いたときの読込みの直後は、すぐには取り直さない(二重に要求しないため)。
+  // 最初にタブを開いたときと、手動の読込みの直後は、すぐには取り直さない(二重に要求しないため)。
   const justLoaded = useRef(false)
   // 最後に反映した一覧。次の一覧と比べて、記録が入れ替わったことに気付くために持つ。
   const latest = useRef<ListedRecord[]>([])
@@ -145,8 +145,10 @@ export function useRecording(active: boolean) {
     autoReq.cancel() // 自動の取得が、あとから手動の取得の結果を上書きしない
     const r = await listReq.run(api.fetchRecords)
     if (!r) return
-    if (r.ok) reflectList(r.data)
-    else setListFailure(r.failure)
+    if (r.ok) {
+      reflectList(r.data)
+      justLoaded.current = true
+    } else setListFailure(r.failure)
   }, [autoReq, listReq, reflectList])
 
   const loadStatus = useCallback(async () => {
@@ -196,7 +198,8 @@ export function useRecording(active: boolean) {
   }, [autoReq, listReq, reflectList])
 
   const polling = status.kind === 'ready' && status.enabled
-  const autoOn = active && polling && visible && auto
+  // 401 では、取り直すたびにブラウザが認証を求めるので止める。手動の取得が成功すれば再開する。
+  const autoOn = active && polling && visible && auto && listFailure?.type !== 'unauthorized'
 
   // 条件が外れたら、最初の読込みの直後という扱いは終える(戻ったときはすぐ取り直す)。
   useEffect(() => {
@@ -208,16 +211,25 @@ export function useRecording(active: boolean) {
     if (!autoOn) return
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined
+    let latest = 0
     const tick = async () => {
+      clearTimeout(timer)
       justLoaded.current = false
+      const mine = ++latest
       await autoRefresh()
-      if (!stopped) timer = setTimeout(() => void tick(), AUTO_REFRESH_MS)
+      if (!stopped && mine === latest) timer = setTimeout(() => void tick(), AUTO_REFRESH_MS)
     }
+    // フォーカスを得たらすぐ取り直し、間隔を数え直す。取得の最中なら、その応答を待つ。
+    const onFocus = () => {
+      if (!autoReq.running) void tick()
+    }
+    window.addEventListener('focus', onFocus)
     if (justLoaded.current) timer = setTimeout(() => void tick(), AUTO_REFRESH_MS)
     else void tick()
     return () => {
       stopped = true
       clearTimeout(timer)
+      window.removeEventListener('focus', onFocus)
       autoReq.cancel()
     }
   }, [autoOn, autoReq, autoRefresh])
