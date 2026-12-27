@@ -130,7 +130,7 @@ subprojects {
         options.encoding = "UTF-8"
         // -parameters: Spring がパラメータ名を実行時に使うため。
         options.compilerArgs.addAll(listOf("-parameters", "-Xlint:all,-processing,-classfile", "-Werror"))
-        options.errorprone.error("NullAway")
+        options.errorprone.error("NullAway", "RemoveUnusedImports")
         options.errorprone.option("NullAway:OnlyNullMarked", "true")
         options.errorprone.option("NullAway:JSpecifyMode", "true")
     }
