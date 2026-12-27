@@ -19,7 +19,7 @@ Java 25 以上と、Spring Boot 4.2 系に対応します(4.1 系は[下の補�
 **対象アプリに組み込む core** は、公開リポジトリには置いていません。[Releases](https://github.com/agwlvssainokuni/java-sidedoor/releases) の zip を、手元の Maven リポジトリに展開します。Gradle からも Maven からも使えます。
 
 ```bash
-curl -fLO https://github.com/agwlvssainokuni/java-sidedoor/releases/download/v0.1.0/java-sidedoor-core-maven.zip
+curl -fLO https://github.com/agwlvssainokuni/java-sidedoor/releases/download/v0.1.1/java-sidedoor-core-maven.zip
 mkdir -p ~/.m2/repository
 unzip java-sidedoor-core-maven.zip -d ~/.m2/repository
 ```
@@ -29,7 +29,7 @@ unzip java-sidedoor-core-maven.zip -d ~/.m2/repository
 自分でビルドするなら、次のようにします。`~/.m2/repository` に入ります。
 
 ```bash
-git clone --branch v0.1.0 --depth 1 https://github.com/agwlvssainokuni/java-sidedoor.git
+git clone --branch v0.1.1 --depth 1 https://github.com/agwlvssainokuni/java-sidedoor.git
 cd java-sidedoor
 ./gradlew :core:publishToMavenLocal
 ```
@@ -53,7 +53,7 @@ repositories {
 if (providers.gradleProperty("sidedoor").isPresent) {
     sourceSets.main { java.srcDir("src/sidedoor/java") }
     dependencies {
-        implementation("cherry.sidedoor:java-sidedoor-core:0.1.0")
+        implementation("cherry.sidedoor:java-sidedoor-core:0.1.1")
         implementation("org.springframework.boot:spring-boot-starter-aspectj")   // スタブと記録に使う
     }
 }
