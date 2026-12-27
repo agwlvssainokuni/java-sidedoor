@@ -32,9 +32,11 @@ java -jar webconsole/build/libs/java-sidedoor-webconsole.jar
 
 Java 25 以上、Spring Boot 4.2 系に対応します。次の3つで組み込めます。
 
-1. 依存に `cherry.sidedoor:java-sidedoor-core` と `spring-boot-starter-aspectj` を加える。
+1. 依存に `cherry.sidedoor:java-sidedoor-core` と `spring-boot-starter-aspectj` を加える。core は、手元の Maven リポジトリに入れて使う。
 2. 差し替えと記録を許す範囲を示すアスペクトを1つ置く。
 3. 対象アプリ、Web コンソール、CLI に、同じ共有キー(`SIDEDOOR_API_KEY`)を設定する。
+
+Web コンソールと CLI の jar は、[Releases](https://github.com/agwlvssainokuni/java-sidedoor/releases) にあります。版ごとの違いは、[変更点](CHANGELOG.md)を見てください。
 
 手順、本番用の jar に入れない方法、Spring Security の設定、Web コンソールと CLI の使い方、困ったときの対処は、**[ユーザガイド](docs/guide.md)** にあります。
 
@@ -65,6 +67,23 @@ Java 25 以上、Spring Boot 4.2 系に対応します。次の3つで組み込�
 
 Java、`*.gradle.kts`、フロントエンドと e2e の TypeScript・CSS の先頭には Apache License 2.0 のヘッダが必要です。`./gradlew build` の `spotlessCheck` が検査します(コードの整形は検査しません)。
 ヘッダのないファイルは `./gradlew spotlessApply` で付けられます。ヘッダの文面はルートの `build.gradle.kts` に1か所だけあります。
+
+### リリースする
+
+タグを打つと、GitHub Actions が Web コンソールと CLI の jar を作り、[Releases](https://github.com/agwlvssainokuni/java-sidedoor/releases) に出します。
+
+1. 版を決める。使う側に影響する変更があれば2つ目の数字を、なければ3つ目の数字を上げる。
+2. 次の3つを直した pull request を出す。そろっているかは CI が確かめる(手元では `.github/release-notes.sh`)。
+   - `gradle.properties` の `version`(`-SNAPSHOT` を外す)
+   - `CHANGELOG.md` に、その版の節
+   - `docs/guide.md` の 1.1 と 1.2 にある版
+3. マージして、`main` の CI が成功したら、そのコミットにタグを打つ。
+
+   ```bash
+   git tag v0.0.0 && git push origin v0.0.0
+   ```
+
+4. `gradle.properties` の `version` を、次の版の `-SNAPSHOT` にする。
 
 ## ライセンス
 

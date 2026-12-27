@@ -1,0 +1,51 @@
+# v で始まるタグを push すると、Web コンソールと CLI の jar を作り、GitHub Releases に出す。
+# 手順は README の「リリースする」にある。
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # ビルドで動く npm の依存に、書込みのできるトークンを渡さない。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      # 配る jar に、ほかの実行が残したキャッシュを混ぜない。
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-disabled: true
+
+      - name: 版と変更点の確認
+        run: |
+          .github/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          printf '\n導入の手順は、[ユーザガイド](%s/%s/blob/%s/docs/guide.md#11-ライブラリを用意する)にあります。\n' \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> "$RUNNER_TEMP/notes.md"
+
+      - name: ビルドとテスト
+        run: ./gradlew build --console=plain
+
+      - name: リリースの作成
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
+            webconsole/build/libs/java-sidedoor-webconsole.jar \
+            cli/build/libs/java-sidedoor-cli.jar

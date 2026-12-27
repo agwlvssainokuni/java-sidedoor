@@ -20,7 +20,11 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   plugins: [react()],
-  build: { chunkSizeWarningLimit: 900 },
+  build: {
+    chunkSizeWarningLimit: 900,
+    // 同梱するライブラリの著作権表示。まとめるとコメントが消えるので、別のファイルに出す。
+    license: { fileName: 'licenses.md' },
+  },
   server: {
     proxy: {
       // 開発時は起動済みの Web コンソール(サーバ側)へ中継する。

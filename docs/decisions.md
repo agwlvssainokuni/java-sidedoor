@@ -126,12 +126,13 @@
 | T-TEC-3 | 結果の直列化 | ライブラリ専用に設定した Jackson 3 | 対象アプリの JSON 設定に左右されない |
 | T-TEC-4 | Web コンソール | Spring Boot + Spring Security。中継は JDK の `HttpClient` による小さな実装。画面は React + TypeScript + Vite と自前の CSS | 中継の対象が1つなので、ゲートウェイ製品は要らない |
 | T-TEC-5 | CLI | Picocli + JDK の `HttpClient` + Jackson。Spring は使わず、単独で動く jar として配布する | 起動が速い |
-| T-TEC-6 | 配布 | 公開リポジトリへは出さない。`core` は手元や社内の Maven リポジトリへ入れ、`cli` と `webconsole` はビルドした jar を使う | 本番へ混入する機会を減らす |
+| T-TEC-6 | 配布 | `core` は公開リポジトリへは出さず、タグの版を取り出して、手元や社内の Maven リポジトリへ入れる。`cli` と `webconsole` の jar は GitHub Releases に置く。2026-12-27 に、Releases に置くようにした | `core` を公開リポジトリに置かないのは、本番へ混入する機会を減らすため。`cli` と `webconsole` は対象アプリに入らない。`webconsole` は、自分で作ると Node.js が要る |
 | T-TEC-7 | null 安全性の検査 | 全モジュールの全パッケージに JSpecify の `@NullMarked` を付け、NullAway(Error Prone)で検査する。違反と警告はコンパイルエラーとする。テストは null の検査の対象外とする | 注釈と実装の食い違いをビルドで検出する。テストは異常系で意図して null を扱う |
 | T-TEC-8 | ライセンスヘッダの検査 | Spotless で、Java・`*.gradle.kts`・フロントエンドと e2e の TypeScript・CSS のヘッダだけを検査し、`check` に含める。コードの整形規則は入れない | ヘッダの付け忘れをビルドで検出する |
 | T-TEC-9 | CI | GitHub Actions で、main への push と pull request のたびに、Linux・macOS・Windows で `./gradlew build` を行い、Linux では jar から結合テスト(e2e)も行う。2 つの job は並行して動かす | OS ごとの差(改行、パス、シンボリックリンクなど)を早く見つける。結合テストは実ブラウザを要するので Linux だけにする |
 | T-TEC-10 | 組込みの確認 | Spring Security・Spring Data JPA・DevTools をすべて使うアプリへの組込みを、テスト専用のモジュール `integration` で確かめ、`./gradlew build` に含める。DevTools は実プロセスで動かす | 依存の更新で組込みが壊れたことを CI で見つける。DevTools の再起動はテストの中では働かない |
 | T-TEC-11 | core のパッケージ | 役割ごとに分け、依存の向きを [architecture.md §3](architecture.md#3-core) の表のとおりとする。値の残し方は `value` に閉じ込め、記録からは `ValueCapture` だけを通して使う。決定日: 2026-12-26 | 記録、値の写し、スクリプト作りは、それぞれ別の理由で変わる。1つのパッケージに置くと、どこまで影響するかが分かりにくい |
+| T-TEC-12 | 版 | 0.0.0 から始め、`v` に版を続けたタグでリリースする。すべてのモジュールを同じ版にし、`gradle.properties` に1か所だけ書く。1.0.0 までは版をまたいだ互換を約束せず、使う側に影響する変更を `CHANGELOG.md` に書く。古い版は直さない。決定日: 2026-12-27 | 「同じ版で使う」(T-UI-19)と案内しても、版が動かなければ確かめられない。互換を約束すると、過去の版のための分岐が要る(T-UI-19) |
 
 ## 8. 組込み
 
