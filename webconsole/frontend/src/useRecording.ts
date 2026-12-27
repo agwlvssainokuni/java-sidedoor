@@ -21,7 +21,7 @@ import { AUTO_REFRESH_MS, recordsReset, selectPair } from './recording'
 import type { PairIds } from './recording'
 import { sameJson } from './sameJson'
 import { useLatest } from './useLatest'
-import { useVisible } from './useVisible'
+import { usePolling } from './usePolling'
 import type { ApiResult, CallRef, Comparison, Failure, ListedRecord, RecordDetail, RecordingState, RecordList, RecordScript, ReplayPlan } from './types'
 
 export type RecordingStatus =
@@ -75,7 +75,6 @@ export function useRecording(active: boolean) {
   const [script, setScript] = useState<ScriptState>({ kind: 'idle' })
   const [plan, setPlan] = useState<PlanState>({ kind: 'idle' })
   const [auto, setAuto] = useState(true)
-  const visible = useVisible()
 
   const started = useRef(false)
   const busyRef = useRef(false)
@@ -85,10 +84,6 @@ export function useRecording(active: boolean) {
   const detailReq = useLatest()
   const scriptReq = useLatest()
   const planReq = useLatest()
-  // 自動の取り直しの要求。手動の一覧の要求(listReq)とは別に持ち、手動の要求を中断しない。
-  const autoReq = useLatest()
-  // 最初にタブを開いたときと、手動の読込みの直後は、すぐには取り直さない(二重に要求しないため)。
-  const justLoaded = useRef(false)
   // 最後に反映した一覧。次の一覧と比べて、記録が入れ替わったことに気付くために持つ。
   const latest = useRef<ListedRecord[]>([])
   // 比較の結果か記録の内容を出しているか(待っている間を含む)。
@@ -141,15 +136,37 @@ export function useRecording(active: boolean) {
     })
   }, [dropRecords])
 
+  // 結果の文言・選択・比較・開いた内容・スクリプトの作成には触れず、失敗しても「読込み中…」に戻さない。
+  const polling = usePolling({
+    watching: active && auto,
+    enabled: status.kind === 'ready' && status.enabled,
+    failure: listFailure,
+    intervalMs: AUTO_REFRESH_MS,
+    busy: () => busyRef.current || listReq.running,
+    send: (signal) => Promise.all([api.fetchRecording(signal), api.fetchRecords(signal)]),
+    show: ([st, ls]) => {
+      // 状態の取得の失敗は無視する(一覧の失敗を示す)。
+      if (st.ok) {
+        const next: RecordingStatus = { kind: 'ready', ...st.data }
+        setStatus((p) => (sameJson(p, next) ? p : next))
+      }
+      if (ls.ok) reflectList(ls.data)
+      else {
+        const f = ls.failure
+        setListFailure((p) => (p !== null && sameJson(p, f) ? p : f))
+      }
+    },
+  })
+
   const reloadList = useCallback(async () => {
-    autoReq.cancel() // 自動の取得が、あとから手動の取得の結果を上書きしない
+    polling.cancel()
     const r = await listReq.run(api.fetchRecords)
     if (!r) return
     if (r.ok) {
       reflectList(r.data)
-      justLoaded.current = true
+      polling.loaded()
     } else setListFailure(r.failure)
-  }, [autoReq, listReq, reflectList])
+  }, [polling, listReq, reflectList])
 
   const loadStatus = useCallback(async () => {
     setStatus({ kind: 'loading' })
@@ -163,11 +180,11 @@ export function useRecording(active: boolean) {
   useEffect(() => {
     if (active && !started.current) {
       started.current = true
-      justLoaded.current = true
+      polling.loaded()
       void loadStatus()
       void reloadList()
     }
-  }, [active, loadStatus, reloadList])
+  }, [active, loadStatus, reloadList, polling])
 
   // 別のタブへ移ったら、待っているスクリプトの作成は捨てる。
   useEffect(() => {
@@ -175,64 +192,6 @@ export function useRecording(active: boolean) {
   }, [active, resetScript])
 
   useEffect(() => () => { started.current = false }, [])
-
-  /**
-   * 状態と一覧を取り直す。結果の文言・選択・比較・開いた内容・スクリプトの作成には触れず、
-   * 失敗しても「読込み中…」に戻さない。進行中の手動の取得や、記録の操作の間は飛ばす。
-   */
-  const autoRefresh = useCallback(async () => {
-    if (busyRef.current || listReq.running) return
-    const r = await autoReq.run((signal) => Promise.all([api.fetchRecording(signal), api.fetchRecords(signal)]))
-    if (!r) return
-    const [st, ls] = r
-    // 状態の取得の失敗は無視する(一覧の失敗を示す)。
-    if (st.ok) {
-      const next: RecordingStatus = { kind: 'ready', ...st.data }
-      setStatus((p) => (sameJson(p, next) ? p : next))
-    }
-    if (ls.ok) reflectList(ls.data)
-    else {
-      const f = ls.failure
-      setListFailure((p) => (p !== null && sameJson(p, f) ? p : f))
-    }
-  }, [autoReq, listReq, reflectList])
-
-  const polling = status.kind === 'ready' && status.enabled
-  // 401 では、取り直すたびにブラウザが認証を求めるので止める。手動の取得が成功すれば再開する。
-  const autoOn = active && polling && visible && auto && listFailure?.type !== 'unauthorized'
-
-  // 条件が外れたら、最初の読込みの直後という扱いは終える(戻ったときはすぐ取り直す)。
-  useEffect(() => {
-    if (!active || !visible || !auto) justLoaded.current = false
-  }, [active, visible, auto])
-
-  // 条件がそろっている間、前の応答が終わってから間隔をあけて取り直す。条件が外れたら止める。
-  useEffect(() => {
-    if (!autoOn) return
-    let stopped = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let latest = 0
-    const tick = async () => {
-      clearTimeout(timer)
-      justLoaded.current = false
-      const mine = ++latest
-      await autoRefresh()
-      if (!stopped && mine === latest) timer = setTimeout(() => void tick(), AUTO_REFRESH_MS)
-    }
-    // フォーカスを得たらすぐ取り直し、間隔を数え直す。取得の最中なら、その応答を待つ。
-    const onFocus = () => {
-      if (!autoReq.running) void tick()
-    }
-    window.addEventListener('focus', onFocus)
-    if (justLoaded.current) timer = setTimeout(() => void tick(), AUTO_REFRESH_MS)
-    else void tick()
-    return () => {
-      stopped = true
-      clearTimeout(timer)
-      window.removeEventListener('focus', onFocus)
-      autoReq.cancel()
-    }
-  }, [autoOn, autoReq, autoRefresh])
 
   /** 状態の取得が失敗したときの取り直し。 */
   const retry = useCallback(() => {
@@ -245,7 +204,7 @@ export function useRecording(active: boolean) {
     if (busyRef.current) return
     busyRef.current = true
     setBusy(true)
-    autoReq.cancel() // 操作より前に出した取得の応答で、操作の結果を上書きしない
+    polling.cancel() // 操作より前に出した取得の応答で、操作の結果を上書きしない
     setMsg({ kind: 'busy', text })
     try {
       await op()

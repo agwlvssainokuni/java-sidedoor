@@ -1532,7 +1532,7 @@ describe('記録のタブ: 一覧の自動更新', () => {
     expect(server.count('GET /records')).toBe(3)
   })
 
-  it('取り直しの応答待ちに条件が外れたら、進行中の要求を捨てる', async () => {
+  it('取り直しの応答待ちに条件が外れたら、進行中の要求を捨て、それ以降は取り直さない', async () => {
     const user = await open()
     server.ignoreAbort = true
     const g = deferred()
@@ -1544,6 +1544,8 @@ describe('記録のタブ: 一覧の自動更新', () => {
     await flush()
     expect(inRec().queryByText('GET /api/new')).not.toBeInTheDocument()
     expect(inRec().getAllByRole('listitem')).toHaveLength(3)
+    await tick(10000)
+    expect(server.count('GET /records')).toBe(2)
   })
 
   it('対象アプリが再起動して記録が止まり一覧が空になったら、そのとおりに表示する', async () => {
@@ -1699,6 +1701,20 @@ describe('記録のタブ: 一覧の自動更新', () => {
     expect(server.count('GET /records')).toBe(4)
     await tick(2000)
     expect(server.count('GET /records')).toBe(5)
+  })
+
+  it('取り直しの応答待ちに別のウィンドウから戻っても、その応答を待つ', async () => {
+    await open()
+    const g = deferred()
+    server.gate['GET /records'] = g.p
+    records = [NEW, ...RECORDS]
+    await tick(2000)
+    act(() => focusWindow())
+    await flush()
+    expect(server.count('GET /records')).toBe(2)
+    g.release()
+    await flush()
+    expect(inRec().getByText('GET /api/new')).toBeInTheDocument()
   })
 
   it('別のウィンドウから戻るとすぐ取り直し、間隔を数え直す。記録していなければ取り直さない', async () => {
