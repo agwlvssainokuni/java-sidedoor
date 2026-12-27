@@ -52,58 +52,12 @@ class RecordCommandTest {
         return FakeServer.Res.json(200, body);
     }
 
-    private static final String RECORDING = """
-            {"enabled":true,"masked":["password","passwd","pwd","passphrase","secret"]}""";
-
-    private static final String LIST = """
-            {"records":[
-              {"id":179828753400003,"startedAt":"2026-12-26T21:35:33.751+09:00","request":"POST /api/orders",
-               "status":409,"callCount":8,
-               "firstCall":{"className":"a.b.OrderService","method":"place(java.lang.String,java.lang.String,java.lang.String,int)",
-                            "arguments":["\\"A-1\\"","\\"C001\\"","\\"P002\\"","1"]}},
-              {"id":179828753400001,"startedAt":"2026-12-26T21:35:33.654+09:00","request":"POST /api/orders",
-               "status":201,"callCount":11,"replaced":true,"rolledBack":true,
-               "firstCall":{"className":"a.b.OrderService","method":"place(java.lang.String,java.lang.String,java.lang.String,int)",
-                            "arguments":["\\"A-1\\"","\\"C001\\"","\\"P002\\"","1"]}}],
-             "suggested":{"base":179828753400001,"target":179828753400003}}""";
-
-    private static final String SHOW = """
-            {"id":179828753400003,"startedAt":"2026-12-26T21:35:33.751+09:00","request":"POST /api/orders",
-             "status":409,"callCount":2,
-             "calls":[
-              {"index":0,"depth":0,"className":"a.b.OrderService","method":"place(java.lang.String,int)",
-               "arguments":["\\"A-1\\"","1"],"outcome":"THREW",
-               "exception":{"type":"a.b.DuplicateException","message":"注文番号が重複しています"},
-               "transaction":"a.b.OrderService.place"},
-              {"index":1,"depth":1,"className":"a.b.OrderRepository","method":"find(java.lang.String)",
-               "arguments":["\\"A-1\\""],"outcome":"RETURNED","result":"Optional[Order{no=\\"A-1\\"}]"}]}""";
-
-    private static final String COMPARISON = """
-            {"base":179828753400001,"target":179828753400003,"argumentsDiffer":true,"outsideCalls":true,
-             "differences":[
-              {"kind":"VALUE",
-               "base":{"index":1,"className":"a.b.StockRepository","method":"findByProductCode(java.lang.String)",
-                       "arguments":["\\"P002\\""],"outcome":"RETURNED","result":"Optional[Stock{quantity=99}]"},
-               "target":{"index":1,"className":"a.b.StockRepository","method":"findByProductCode(java.lang.String)",
-                         "arguments":["\\"P002\\""],"outcome":"RETURNED","result":"Optional[Stock{quantity=98}]"},
-               "places":[{"path":"quantity","base":"99","target":"98"},{"path":"","base":"x"}],"morePlaces":3},
-              {"kind":"EXCEPTION",
-               "base":{"index":2,"className":"a.b.PaymentGateway","method":"charge(java.lang.String,java.math.BigDecimal)",
-                       "arguments":["\\"A-1\\"","800.00"],"outcome":"RETURNED","result":"PaymentReceipt{paymentNo=\\"PAY-A-1\\"}"},
-               "target":{"index":2,"className":"a.b.PaymentGateway","method":"charge(java.lang.String,java.math.BigDecimal)",
-                         "arguments":["\\"A-1\\"","800.00"],"outcome":"THREW",
-                         "exception":{"type":"a.b.DuplicatePaymentException","message":"決済を受け付け済みです"}}},
-              {"kind":"CALL",
-               "base":{"index":3,"className":"a.b.A","method":"x()","arguments":[],"outcome":"RETURNED"},"baseOnly":4}],
-             "suggested":1,
-             "rollbackPoints":[{"className":"a.b.OrderService","method":"place(java.lang.String,int)"}]}""";
-
     @Test
     void startとstopは本文を付けてPUTし_statusはGETする() throws Exception {
-        try (FakeServer s = new FakeServer(r -> ok(RECORDING))) {
+        try (FakeServer s = FakeServer.serving(200, "recording")) {
             Run start = run("record", "start", "--url", s.url());
             assertThat(start.code()).isZero();
-            assertThat(start.out()).isEqualTo("recording=true\nmasked=password,passwd,pwd,passphrase,secret\n");
+            assertThat(start.out()).isEqualTo("recording=true\nmasked=password,secret\n");
             assertThat(run("record", "stop", "--url", s.url()).code()).isZero();
             Run status = run("record", "status", "--url", s.url());
             assertThat(status.out()).startsWith("recording=true");
@@ -119,14 +73,14 @@ class RecordCommandTest {
 
     @Test
     void listは新しい順に番号つきで出す() throws Exception {
-        try (FakeServer s = new FakeServer(r -> ok(LIST))) {
+        try (FakeServer s = FakeServer.serving(200, "records")) {
             Run r = run("record", "list", "--url", s.url());
             assertThat(r.code()).isZero();
             assertThat(r.out()).isEqualTo("""
-                    #3 409 POST /api/orders startedAt=2026-12-26T21:35:33.751+09:00 calls=8
-                      first: a.b.OrderService#place("A-1", "C001", "P002", 1)
+                    #3 500 POST /api/orders startedAt=2026-12-26T21:35:33.751+09:00 calls=1000
+                      first: a.b.OrderService#place("A-1", 1)
                     #1 201 POST /api/orders startedAt=2026-12-26T21:35:33.654+09:00 calls=11
-                      first: a.b.OrderService#place("A-1", "C001", "P002", 1)
+                      first: a.b.OrderService#place("A-1", 1)
                       marks: replaced, rolledBack
                     total=2
                     suggested: base=#1 target=#3
@@ -145,47 +99,44 @@ class RecordCommandTest {
 
     @Test
     void showは呼出しを深さだけ字下げして出す() throws Exception {
-        try (FakeServer s = new FakeServer(r -> ok(SHOW))) {
+        try (FakeServer s = FakeServer.serving(200, "record")) {
             Run r = run("record", "show", "3", "--url", s.url());
             assertThat(r.code()).isZero();
             assertThat(r.out()).isEqualTo("""
-                    #3 409 POST /api/orders startedAt=2026-12-26T21:35:33.751+09:00 calls=2
+                    #3 500 POST /api/orders startedAt=2026-12-26T21:35:33.751+09:00 calls=3
+                      marks: replaced, rolledBack
+                      exception: a.b.DuplicatePaymentException: 決済を受け付け済みです
+                      truncated: 呼出しが多すぎるので、途中から記録していません
+                      a.b.AuditService#write()
+                        returned: (戻り値なし)
+                        marks: rolledBack
                       a.b.OrderService#place(java.lang.String,int)
                         arguments: "A-1", 1
-                        threw: a.b.DuplicateException: 注文番号が重複しています
+                        threw: a.b.DuplicatePaymentException: 決済を受け付け済みです
                         transaction: a.b.OrderService.place
-                        a.b.OrderRepository#find(java.lang.String)
-                          arguments: "A-1"
-                          returned: Optional[Order{no="A-1"}]
+                        a.b.StockRepository#find(java.lang.String)
+                          arguments: "P-2"
+                          returned: Stock{quantity=98}
+                          marks: replaced
+                          transaction: a.b.OrderService.place
                     """);
             assertThat(s.requests.get(0).uri()).isEqualTo("/sidedoor/v1/record?id=3");
         }
     }
 
     @Test
-    void showの戻り値なしと記録の印() throws Exception {
-        String body = """
-                {"id":5,"startedAt":"t","request":"GET /x","status":500,"callCount":1,"truncated":true,
-                 "exception":{"type":"java.lang.IllegalStateException","message":"a\\nb"},"replaced":true,
-                 "calls":[{"index":0,"depth":0,"className":"a.C","method":"m()","arguments":[],"outcome":"RETURNED",
-                           "rolledBack":true}]}""";
+    void 改行のある例外のメッセージは続きを字下げする() throws Exception {
+        String body = FakeServer.sample("record").toString().replace("決済を受け付け済みです", "a\\nb");
         try (FakeServer s = new FakeServer(r -> ok(body))) {
-            assertThat(run("record", "show", "5", "--url", s.url()).out()).isEqualTo("""
-                    #5 500 GET /x startedAt=t calls=1
-                      marks: replaced
-                      exception: java.lang.IllegalStateException: a
-                        b
-                      truncated: 呼出しが多すぎるので、途中から記録していません
-                      a.C#m()
-                        returned: (戻り値なし)
-                        marks: rolledBack
-                    """);
+            assertThat(run("record", "show", "3", "--url", s.url()).out()).contains(
+                    "\n  exception: a.b.DuplicatePaymentException: a\n    b\n",
+                    "\n    threw: a.b.DuplicatePaymentException: a\n      b\n");
         }
     }
 
     @Test
     void idの書き方() throws Exception {
-        try (FakeServer s = new FakeServer(r -> ok(SHOW))) {
+        try (FakeServer s = FakeServer.serving(200, "record")) {
             assertThat(run("record", "show", "#12", "--url", s.url()).code()).isZero();
             assertThat(run("record", "show", "179828753400012", "--url", s.url()).code()).isZero();
             assertThat(s.requests.get(0).uri()).isEqualTo("/sidedoor/v1/record?id=12");
@@ -203,9 +154,9 @@ class RecordCommandTest {
 
     @Test
     void clearはDELETEする() throws Exception {
-        try (FakeServer s = new FakeServer(r -> ok("{\"removed\":4}"))) {
+        try (FakeServer s = FakeServer.serving(200, "removed")) {
             Run r = run("record", "clear", "--url", s.url());
-            assertThat(r.out()).isEqualTo("removed=4\n");
+            assertThat(r.out()).isEqualTo("removed=3\n");
             assertThat(s.requests.get(0).method()).isEqualTo("DELETE");
             assertThat(s.requests.get(0).uri()).isEqualTo("/sidedoor/v1/records");
         }
@@ -213,28 +164,33 @@ class RecordCommandTest {
 
     @Test
     void compareは違いを並べ最後に要点を出す() throws Exception {
-        try (FakeServer s = new FakeServer(r -> ok(COMPARISON))) {
+        try (FakeServer s = FakeServer.serving(200, "comparison")) {
             Run r = run("record", "compare", "--url", s.url());
             assertThat(r.code()).isZero();
             assertThat(r.out()).isEqualTo("""
                     base=#1 target=#3
-                    [1] VALUE a.b.StockRepository#findByProductCode(java.lang.String)
-                      base: ("P002") -> Optional[Stock{quantity=99}]
-                      target: ("P002") -> Optional[Stock{quantity=98}]
+                    [1] VALUE a.b.StockRepository#find(java.lang.String)
+                      base: ("P-2") -> Stock{quantity=99}
+                      target: ("P-2") -> Stock{quantity=98}
                       place: quantity: 99 -> 98
-                      place: 戻り値: x -> (なし)
-                      place: ほか 3 か所
+                      place: lines[1]: Line{no=2} -> (なし)
+                      place: ほか 7 か所
                     [2] EXCEPTION a.b.PaymentGateway#charge(java.lang.String,java.math.BigDecimal)
-                      base: ("A-1", 800.00) -> PaymentReceipt{paymentNo="PAY-A-1"}
+                      base: ("A-1", 800.00) -> Receipt{no="PAY-1"}
                       target: ("A-1", 800.00) -> threw a.b.DuplicatePaymentException: 決済を受け付け済みです
-                    [3] CALL a.b.A#x()
-                      base: a.b.A#x() -> (戻り値なし)
+                    [3] CALL a.b.Coupons#use(int)
+                      base: a.b.Coupons#use(1) -> threw a.b.DuplicatePaymentException: 決済を受け付け済みです
                       target: (なし)
-                      calls: base=4 target=0(最初のものだけを示しています)
-                    differences=3
+                    [4] CALL a.b.ErrorService#report()
+                      base: a.b.AuditService#write() -> (戻り値なし)
+                      target: a.b.ErrorService#report() -> (戻り値なし)
+                      calls: base=4 target=2(最初のものだけを示しています)
+                    differences=4
                     warning: 引数の値が違うリクエストどうしです
-                    warning: 記録した呼出しの外で失敗した可能性があります。rollback のメソッドに、更新を取り消すスタブを試してください
+                    warning: 中身を比べられなかった呼出しがあります: a.b.Files#open()
+                    warning: 呼出しが多すぎて、途中から記録していません
                     rollback: a.b.OrderService#place(java.lang.String,int)
+                    rollback: a.b.AuditService#write()
                     candidate: [2] EXCEPTION a.b.PaymentGateway#charge(java.lang.String,java.math.BigDecimal)
                     """);
             assertThat(s.requests.get(0).uri()).isEqualTo("/sidedoor/v1/comparison");
@@ -243,7 +199,7 @@ class RecordCommandTest {
 
     @Test
     void compareのクエリは指定したものだけ付ける() throws Exception {
-        try (FakeServer s = new FakeServer(r -> ok(COMPARISON))) {
+        try (FakeServer s = FakeServer.serving(200, "comparison")) {
             run("record", "compare", "--base", "#1", "--url", s.url());
             run("record", "compare", "--target", "3", "--url", s.url());
             run("record", "compare", "--base", "12", "--target", "179828753400013", "--url", s.url());
@@ -254,7 +210,15 @@ class RecordCommandTest {
     }
 
     @Test
-    void 更新を取り消す場所がなければ取消しのスタブを勧めない() throws Exception {
+    void 記録の外で失敗した可能性を知らせ更新を取り消す場所があれば取消しのスタブを勧める() throws Exception {
+        try (FakeServer s = FakeServer.serving(200, "comparison-outside")) {
+            assertThat(run("record", "compare", "--url", s.url()).out()).isEqualTo("""
+                    base=#1 target=#3
+                    differences=0
+                    warning: 記録した呼出しの外で失敗した可能性があります。rollback のメソッドに、更新を取り消すスタブを試してください
+                    rollback: a.b.OrderService#place(java.lang.String,int)
+                    """);
+        }
         String body = "{\"base\":100001,\"target\":100002,\"differences\":[],\"outsideCalls\":true,\"rollbackPoints\":[]}";
         try (FakeServer s = new FakeServer(r -> FakeServer.Res.json(200, body))) {
             assertThat(run("record", "compare", "--url", s.url()).out()).isEqualTo(
@@ -263,19 +227,10 @@ class RecordCommandTest {
     }
 
     @Test
-    void 比べられなかった呼出しと途中から記録していないことを知らせる() throws Exception {
-        String body = """
-                {"base":1,"target":2,"differences":[],
-                 "uncompared":[{"index":0,"className":"a.b.Items","method":"all()","reason":"PersistentBag"},
-                               {"index":3,"className":"a.b.Stocks","method":"find(int)","reason":"大きすぎます"}],
-                 "truncated":true,"rollbackPoints":[]}""";
+    void 戻り値そのものが違う場所は戻り値と示す() throws Exception {
+        String body = FakeServer.sample("comparison").toString().replace("\"path\":\"quantity\"", "\"path\":\"\"");
         try (FakeServer s = new FakeServer(r -> ok(body))) {
-            assertThat(run("record", "compare", "--url", s.url()).out()).isEqualTo("""
-                    base=#1 target=#2
-                    differences=0
-                    warning: 中身を比べられなかった呼出しがあります: a.b.Items#all(), a.b.Stocks#find(int)
-                    warning: 呼出しが多すぎて、途中から記録していません
-                    """);
+            assertThat(run("record", "compare", "--url", s.url()).out()).contains("  place: 戻り値: 99 -> 98\n");
         }
     }
 
@@ -289,11 +244,10 @@ class RecordCommandTest {
 
     @Test
     void json出力は応答の本文をそのまま出す() throws Exception {
-        try (FakeServer s = new FakeServer(r -> ok(LIST))) {
+        try (FakeServer s = FakeServer.serving(200, "records")) {
             Run r = run("record", "list", "--format", "json", "--url", s.url());
             assertThat(r.code()).isZero();
-            assertThat(r.json().get("records").get(0).get("id").asLong()).isEqualTo(179828753400003L);
-            assertThat(r.json().get("suggested").get("base").asLong()).isEqualTo(179828753400001L);
+            assertThat(r.json()).isEqualTo(FakeServer.sample("records"));
         }
     }
 

@@ -26,6 +26,11 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
+// 応答の見本。core のテストで本物と同じことを確かめたものを、ここでは偽のサーバの応答に使う。
+tasks.processTestResources {
+    from(rootProject.layout.projectDirectory.dir("core/src/test/resources/api")) { into("api") }
+}
+
 // 依存を含む、単独で実行できる jar にする。
 tasks.jar {
     manifest {

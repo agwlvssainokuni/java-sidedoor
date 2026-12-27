@@ -1,0 +1,12 @@
+{
+  "base" : 179828753400001,
+  "target" : 179828753400003,
+  "differences" : [ ],
+  "outsideCalls" : true,
+  "rollbackPoints" : [ {
+    "className" : "a.b.OrderService",
+    "method" : "place(java.lang.String,int)",
+    "script" : "tx.setRollbackOnly()",
+    "warnings" : [ "確定をきっかけに動く処理は動きません", "決済やメールは取り消せません" ]
+  } ]
+}

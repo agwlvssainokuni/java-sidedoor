@@ -148,17 +148,30 @@ class CliTest {
     @Test
     void THREWは失敗で例外の連鎖を出す() throws Exception {
         script("a.Svc/m.js", "1");
-        String threw = """
-                {"outcome":"THREW","className":"a.Svc","method":"m()","exception":{"type":"java.lang.IllegalStateException",
-                "message":"boom","stackTrace":["a.Svc.m(Svc.java:1)","a.B.c(B.java:2)","x1","x2","x3","x4","x5"],
-                "cause":{"type":"java.io.IOException","message":"io"}}}""";
-        try (FakeServer s = new FakeServer(r -> ok(threw))) {
+        try (FakeServer s = FakeServer.serving(200, "invocation-threw")) {
             Run r = run("invoke", tmp.toString(), "--url", s.url());
             assertThat(r.code()).isEqualTo(1);
-            assertThat(r.out()).contains("NG ").contains("target: a.Svc#m()")
-                    .contains("exception: java.lang.IllegalStateException: boom").contains("at a.Svc.m(Svc.java:1)")
-                    .contains("caused by: java.io.IOException: io").contains("... (2 more)")
+            assertThat(r.out()).contains("NG ").contains("target: a.Svc#load()")
+                    .contains("exception: java.lang.IllegalStateException: 接続できません").contains("at a.b.Pool.get(Pool.java:1)")
+                    .contains("caused by: java.net.ConnectException: 拒否されました").contains("... (1 more)")
                     .contains("total=1 ok=0 ng=1");
+        }
+    }
+
+    @Test
+    void jsonにできない戻り値は型と文字列とその理由を出す() throws Exception {
+        script("a.Svc/m.js", "1");
+        try (FakeServer s = FakeServer.serving(200, "invocation-returned")) {
+            Run r = run("invoke", tmp.toString(), "--url", s.url());
+            assertThat(r.code()).isZero();
+            assertThat(r.out().replace("\r\n", "\n")).contains("""
+                      target: a.Svc#load()
+                      type: a.b.Report
+                      text: a.b.Report@1a2b3c
+                      serializationError: java.lang.IllegalStateException: 接続できません
+                      caused by: java.net.ConnectException: 拒否されました
+                    total=1 ok=1 ng=0
+                    """);
         }
     }
 
@@ -167,14 +180,14 @@ class CliTest {
         script("a.Svc/m1.js", "1");
         script("a.Svc/m2.js", "1");
         script("a.Svc/m3.js", "1");
-        try (FakeServer s = new FakeServer(r -> r.body().contains("\"m2\"")
-                ? FakeServer.Res.json(409, "{\"code\":\"METHOD_AMBIGUOUS\",\"message\":\"多い\",\"candidates\":[\"m2(int)\",\"m2(long)\"]}")
-                : ok(RETURNED))) {
+        JsonNode ambiguous = FakeServer.sample("error-candidates");
+        try (FakeServer s = new FakeServer(
+                r -> r.body().contains("\"m2\"") ? FakeServer.Res.json(409, ambiguous) : ok(RETURNED))) {
             Run r = run("invoke", tmp.toString(), "--url", s.url());
             assertThat(r.code()).isEqualTo(1);
             assertThat(s.requests).hasSize(3);
-            assertThat(r.out()).contains("METHOD_AMBIGUOUS (HTTP 409): 多い").contains("candidates: m2(int), m2(long)")
-                    .contains("total=3 ok=2 ng=1");
+            assertThat(r.out()).contains("METHOD_AMBIGUOUS (HTTP 409): メソッドが1つに決まりません")
+                    .contains("candidates: find(int), find(long)").contains("total=3 ok=2 ng=1");
         }
     }
 
@@ -218,11 +231,11 @@ class CliTest {
             assertThat(r.out()).contains("UTF-8 として読み込めません").contains("total=2 ok=1 ng=1");
             assertThat(s.requests).hasSize(1);
         }
-        try (FakeServer s = new FakeServer(r -> ok("{\"removed\":1}"))) {
+        try (FakeServer s = FakeServer.serving(200, "removed")) {
             Run r = run("stub", "remove", tmp.toString(), "--url", s.url());
             assertThat(r.code()).isZero();
             assertThat(s.requests).hasSize(2).allMatch(q -> q.method().equals("DELETE") && q.body().isEmpty());
-            assertThat(r.out()).contains("removed: 1");
+            assertThat(r.out()).contains("removed: 3");
         }
     }
 
@@ -276,13 +289,26 @@ class CliTest {
 
     @Test
     void stubのlistとclear() throws Exception {
-        String list = "{\"stubs\":[{\"className\":\"a.Svc\",\"method\":\"m()\",\"script\":\"1\\n2\"}]}";
-        try (FakeServer s = new FakeServer(r -> r.method().equals("GET") ? ok(list) : ok("{\"removed\":3}"))) {
+        JsonNode list = FakeServer.sample("stubs");
+        JsonNode removed = FakeServer.sample("removed");
+        try (FakeServer s = new FakeServer(r -> FakeServer.Res.json(200, r.method().equals("GET") ? list : removed))) {
             Run l = run("stub", "list", "--class", "a.Svc", "--url", s.url());
             assertThat(l.code()).isZero();
-            assertThat(l.out()).contains("a.Svc#m()").contains("total=1");
+            assertThat(l.out().replace("\r\n", "\n")).isEqualTo("""
+                    a.b.PaymentGateway#charge(java.lang.String,java.math.BigDecimal)@A-1,800.00
+                      runs=6 replaced=3 failed=2 skipped=5
+                      failure: ReferenceError: receipt is not defined
+                        1行目
+                      receipt()
+                        // 2行目
+                    a.b.StockRepository#find(java.lang.String)
+                      runs=0 replaced=0 failed=0 skipped=0
+                      ineffective: final のメソッドには効きません
+                      null
+                    total=2
+                    """);
             assertThat(s.requests.get(0).uri()).isEqualTo("/sidedoor/v1/stubs?className=a.Svc");
-            assertThat(run("stub", "list", "--format", "json", "--url", s.url()).json().get("stubs").size()).isEqualTo(1);
+            assertThat(run("stub", "list", "--format", "json", "--url", s.url()).json()).isEqualTo(list);
             Run c = run("stub", "clear", "--url", s.url());
             assertThat(c.out()).contains("removed=3");
             assertThat(s.requests.get(2).method()).isEqualTo("DELETE");
@@ -291,50 +317,22 @@ class CliTest {
     }
 
     @Test
-    void stubのlistは回数と最後の失敗の理由を見出しの下に出す() throws Exception {
-        String list = "{\"stubs\":[{\"className\":\"a.Svc\",\"method\":\"m()\",\"runs\":5,\"replaced\":2,\"failed\":1,\"skipped\":0,"
-                + "\"failure\":\"x\\ny\",\"script\":\"1\"},"
-                + "{\"className\":\"a.Svc\",\"method\":\"n()\",\"runs\":0,\"replaced\":0,\"failed\":0,\"skipped\":3,\"script\":\"2\"}]}";
-        try (FakeServer s = new FakeServer(r -> ok(list))) {
-            String out = run("stub", "list", "--url", s.url()).out().replace("\r\n", "\n");
-            assertThat(out).contains("a.Svc#m()\n  runs=5 replaced=2 failed=1 skipped=0\n  failure: x\n    y\n  1\n")
-                    .contains("a.Svc#n()\n  runs=0 replaced=0 failed=0 skipped=3\n  2\n")
-                    .doesNotContain("failure: \n");
-        }
-    }
-
-    @Test
-    void stubのlistは効かない見込みの理由を回数の次に出す() throws Exception {
-        String list = "{\"stubs\":[{\"className\":\"a.Svc\",\"method\":\"m()\",\"runs\":0,\"replaced\":0,\"failed\":0,\"skipped\":0,"
-                + "\"ineffective\":\"final です\\n別の行\",\"script\":\"1\"},"
-                + "{\"className\":\"a.Svc\",\"method\":\"n()\",\"runs\":0,\"replaced\":0,\"failed\":0,\"skipped\":0,\"script\":\"2\"}]}";
-        try (FakeServer s = new FakeServer(r -> ok(list))) {
-            Run run = run("stub", "list", "--url", s.url());
-            assertThat(run.code()).isZero();
-            String out = run.out().replace("\r\n", "\n");
-            assertThat(out).contains("a.Svc#m()\n  runs=0 replaced=0 failed=0 skipped=0\n  ineffective: final です\n    別の行\n  1\n")
-                    .contains("a.Svc#n()\n  runs=0 replaced=0 failed=0 skipped=0\n  2\n");
-            assertThat(out.split("ineffective")).hasSize(2);
-            assertThat(run("stub", "list", "--url", s.url(), "--format", "json").json().at("/stubs/0/ineffective").asString())
-                    .isEqualTo("final です\n別の行");
-        }
-    }
-
-    @Test
     void stubのputとshowは効かない見込みの理由をスクリプトの前に出し_終了コードは変えない() throws Exception {
         script("a.Svc/m.js", "9999");
+        JsonNode stubs = FakeServer.sample("stubs").path("stubs");
         String reason = "final のメソッドには効きません";
-        String[] body = { "{\"className\":\"a.Svc\",\"method\":\"m(int)\",\"ineffective\":\"" + reason + "\",\"script\":\"9999\"}" };
-        try (FakeServer s = new FakeServer(r -> ok(body[0]))) {
+        JsonNode[] body = { stubs.path(1) };
+        try (FakeServer s = new FakeServer(r -> FakeServer.Res.json(200, body[0]))) {
             for (String command : List.of("put", "show")) {
                 Run run = run("stub", command, tmp.toString(), "--url", s.url());
                 assertThat(run.code()).isZero();
-                assertThat(run.out().replace("\r\n", "\n")).contains("target: a.Svc#m(int)\n  ineffective: " + reason + "\n  script: 9999")
+                assertThat(run.out().replace("\r\n", "\n"))
+                        .contains("target: a.Svc#find(java.lang.String)\n  ineffective: " + reason + "\n  script: null")
                         .endsWith("total=1 ok=1 ng=0 ineffective=1\n");
                 assertThat(run("stub", command, tmp.toString(), "--url", s.url(), "--format", "json").json()
                         .at("/results/0/response/ineffective").asString()).isEqualTo(reason);
             }
-            body[0] = "{\"className\":\"a.Svc\",\"method\":\"m(int)\",\"script\":\"9999\"}";
+            body[0] = stubs.path(0);
             for (String command : List.of("put", "show")) {
                 assertThat(run("stub", command, tmp.toString(), "--url", s.url()).out()).doesNotContain("ineffective");
             }
@@ -343,13 +341,14 @@ class CliTest {
 
     @Test
     void listとclearの失敗は終了コード1() throws Exception {
-        try (FakeServer s = new FakeServer(r -> FakeServer.Res.json(401, "{\"code\":\"UNAUTHORIZED\",\"message\":\"no\"}"))) {
+        try (FakeServer s = FakeServer.serving(500, "error-exception")) {
             Run r = run("stub", "list", "--url", s.url());
             assertThat(r.code()).isEqualTo(1);
-            assertThat(r.err()).contains("UNAUTHORIZED");
+            assertThat(r.err()).contains("INTERNAL_ERROR (HTTP 500): 想定外の例外が発生しました",
+                    "exception: java.lang.IllegalStateException: 接続できません");
             Run j = run("stub", "clear", "--url", s.url(), "--format", "json");
             assertThat(j.code()).isEqualTo(1);
-            assertThat(j.json().get("code").asString()).isEqualTo("UNAUTHORIZED");
+            assertThat(j.json()).isEqualTo(FakeServer.sample("error-exception"));
         }
         Run r = run("stub", "list", "--url", "http://127.0.0.1:1", "--format", "json");
         assertThat(r.code()).isEqualTo(1);

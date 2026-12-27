@@ -17,7 +17,7 @@
 import type { ReactNode } from 'react'
 import { isReplaced, kindLabel, recordNo, stubTarget } from '../recording'
 import { shortName } from '../targets'
-import type { Comparison, Difference, DifferenceKind, DifferencePlace, RollbackPoint } from '../types'
+import type { Comparison, Difference, DifferencePlace, RollbackPoint } from '../types'
 import { Button } from './Button'
 import { SideView } from './RecordCalls'
 import { ScriptButton } from './ScriptButton'
@@ -35,17 +35,13 @@ interface Props {
 }
 
 function PrepareButton({ diff, onPrepare }: { diff: Difference; onPrepare: Props['onPrepare'] }) {
-  const t = stubTarget(diff.base, diff.target)
-  if (!t) return null
+  const t = stubTarget(diff)
   return (
     <Button className="small" onClick={() => onPrepare(t.className, t.method)} aria-label={`スタブを用意: ${shortName(t.className, t.method)}`}>
       スタブを用意
     </Button>
   )
 }
-
-/** 基準と同じ結果にそろえれば解決しうる違い。片方だけの呼出し(CALL)は含めない。 */
-const ALIGNABLE = new Set<DifferenceKind>(['EXCEPTION', 'PRESENCE', 'TYPE', 'VALUE'])
 
 function PlaceValue({ value }: { value?: string }) {
   return value === undefined ? <span className="muted">なし</span> : <span className="mono wrap">{value}</span>
@@ -67,7 +63,7 @@ function PlaceItem({ place }: { place: DifferencePlace }) {
 
 /** 戻り値の中で、どこの値が違うか。要約の文字列では見分けがつかない違いを補う。 */
 function DiffPlaces({ places, more }: { places?: DifferencePlace[]; more?: number }) {
-  if (!places || places.length === 0) return null
+  if (!places) return null
   return (
     <div className="diff-places">
       <div className="side-title">違うところ</div>
@@ -105,28 +101,28 @@ function DiffBody({
   scriptKey: string
   primary?: boolean
 }) {
-  const base = ALIGNABLE.has(diff.kind) ? diff.base : undefined
-  // 同じメソッドの呼出しのときだけ、相手の引数と比べて、値の違う引数を条件から外せる。
-  const t = diff.target
-  const sameMethod = base && t && t.method === base.method && t.className === base.className
   return (
     <>
       <div className="diff-sides">
         <SideView title="基準(1回目)" side={diff.base} />
         <SideView title="比較先(2回目)" side={diff.target} />
       </div>
-      <DiffPlaces places={diff.places} more={diff.morePlaces} />
-      <OneSidedCalls base={diff.baseOnly ?? 0} target={diff.targetOnly ?? 0} />
+      {diff.kind === 'CALL' ? (
+        <OneSidedCalls base={diff.baseOnly ?? 0} target={diff.targetOnly ?? 0} />
+      ) : (
+        <DiffPlaces places={diff.places} more={diff.morePlaces} />
+      )}
       <div className="actions bar">
-        {base && (
+        {/* 片方だけの呼出しは、基準と同じ結果にそろえられない。 */}
+        {diff.kind !== 'CALL' && (
           <ScriptButton
             ops={script}
             scriptKey={scriptKey}
             id={baseId}
-            call={base.index}
-            target={sameMethod ? { id: targetId, call: t.index } : undefined}
+            call={diff.base.index}
+            target={{ id: targetId, call: diff.target.index }}
             label="基準と同じ結果のスタブを用意"
-            name={shortName(base.className, base.method)}
+            name={shortName(diff.base.className, diff.base.method)}
             primary={primary}
           />
         )}
@@ -137,11 +133,11 @@ function DiffBody({
 }
 
 function DiffTitle({ diff }: { diff: Difference }) {
-  const side = diff.target ?? diff.base
+  const side = stubTarget(diff)
   return (
     <>
       <span className="badge ng">{kindLabel(diff.kind)}</span>{' '}
-      {side && <span className="mono wrap">{shortName(side.className, side.method)}</span>}
+      <span className="mono wrap">{shortName(side.className, side.method)}</span>
       {diff.target && isReplaced(diff.target) && <> <span className="badge warn">スタブで差し替え</span></>}
     </>
   )

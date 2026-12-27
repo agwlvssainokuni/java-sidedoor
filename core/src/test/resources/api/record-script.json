@@ -1,0 +1,16 @@
+{
+  "className" : "a.b.PaymentGateway",
+  "method" : "charge(java.lang.String,java.math.BigDecimal)",
+  "forms" : [ {
+    "form" : "CONDITIONAL",
+    "name" : "A-1,800.00",
+    "script" : "// 注意: paidAt は含めていません\n条件つき",
+    "notes" : [ "paidAt は含めていません" ],
+    "warnings" : [ "条件を絞っています" ]
+  }, {
+    "form" : "UNCONDITIONAL",
+    "script" : "いつも",
+    "notes" : [ ],
+    "warnings" : [ "いつも返します" ]
+  } ]
+}

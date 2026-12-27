@@ -1,0 +1,24 @@
+{
+  "startedAt" : "2026-12-26T21:30:00.123456+09:00",
+  "version" : "1.2.3",
+  "stubs" : [ {
+    "className" : "a.b.PaymentGateway",
+    "method" : "charge(java.lang.String,java.math.BigDecimal)",
+    "name" : "A-1,800.00",
+    "script" : "receipt()\n// 2行目",
+    "runs" : 6,
+    "replaced" : 3,
+    "failed" : 2,
+    "failure" : "ReferenceError: receipt is not defined\n1行目",
+    "skipped" : 5
+  }, {
+    "className" : "a.b.StockRepository",
+    "method" : "find(java.lang.String)",
+    "script" : "null",
+    "runs" : 0,
+    "replaced" : 0,
+    "failed" : 0,
+    "skipped" : 0,
+    "ineffective" : "final のメソッドには効きません"
+  } ]
+}

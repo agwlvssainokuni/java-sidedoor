@@ -187,8 +187,6 @@ export interface RecordDetail extends RecordSummary {
   calls: RecordCall[]
 }
 
-export type DifferenceKind = 'EXCEPTION' | 'PRESENCE' | 'TYPE' | 'VALUE' | 'CALL'
-
 /** 戻り値の中で値が違う場所。 */
 export interface DifferencePlace {
   /** 戻り値の中の場所。戻り値そのものなら空文字列。 */
@@ -198,19 +196,30 @@ export interface DifferencePlace {
   target?: string
 }
 
-export interface Difference {
-  kind: DifferenceKind
-  /** 比較の結果の片側。calls の要素と同じ形。 */
-  base?: RecordCall
-  target?: RecordCall
+/** 同じメソッドの呼出しの、結果の違い。両側は calls の要素と同じ形。 */
+export interface ResultDifference {
+  kind: 'EXCEPTION' | 'PRESENCE' | 'TYPE' | 'VALUE'
+  base: RecordCall
+  target: RecordCall
   /** 違う場所。最大10件。1つもなければ省略。 */
   places?: DifferencePlace[]
   /** places に収まらなかった数。なければ省略。 */
   morePlaces?: number
-  /** CALL で、続けて行った片方だけの呼出しの数。base と target は、それぞれの最初のもの。なければ省略。 */
+}
+
+/** 続けて行った、片方だけの呼出し。base と target は、それぞれの最初のもので、少なくともどちらかがある。 */
+export interface CallDifference {
+  kind: 'CALL'
+  base?: RecordCall
+  target?: RecordCall
+  /** 呼出しの数。なければ省略。 */
   baseOnly?: number
   targetOnly?: number
 }
+
+export type Difference = ResultDifference | CallDifference
+
+export type DifferenceKind = Difference['kind']
 
 export interface RollbackPoint {
   className: string

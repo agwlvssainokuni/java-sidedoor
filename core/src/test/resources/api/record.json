@@ -1,0 +1,55 @@
+{
+  "id" : 179828753400003,
+  "startedAt" : "2026-12-26T21:35:33.751+09:00",
+  "request" : "POST /api/orders",
+  "status" : 500,
+  "exception" : {
+    "type" : "a.b.DuplicatePaymentException",
+    "message" : "決済を受け付け済みです"
+  },
+  "truncated" : true,
+  "callCount" : 3,
+  "stubbed" : true,
+  "replaced" : true,
+  "rolledBack" : true,
+  "firstCall" : {
+    "className" : "a.b.OrderService",
+    "method" : "place(java.lang.String,int)",
+    "arguments" : [ "\"A-1\"", "1" ]
+  },
+  "calls" : [ {
+    "index" : 0,
+    "depth" : 0,
+    "className" : "a.b.AuditService",
+    "method" : "write()",
+    "arguments" : [ ],
+    "outcome" : "RETURNED",
+    "transactionInside" : true,
+    "stubbed" : true,
+    "replaced" : false,
+    "rolledBack" : true
+  }, {
+    "index" : 1,
+    "depth" : 0,
+    "className" : "a.b.OrderService",
+    "method" : "place(java.lang.String,int)",
+    "arguments" : [ "\"A-1\"", "1" ],
+    "outcome" : "THREW",
+    "exception" : {
+      "type" : "a.b.DuplicatePaymentException",
+      "message" : "決済を受け付け済みです"
+    },
+    "transaction" : "a.b.OrderService.place"
+  }, {
+    "index" : 2,
+    "depth" : 1,
+    "className" : "a.b.StockRepository",
+    "method" : "find(java.lang.String)",
+    "arguments" : [ "\"P-2\"" ],
+    "outcome" : "RETURNED",
+    "result" : "Stock{quantity=98}",
+    "transaction" : "a.b.OrderService.place",
+    "stubbed" : true,
+    "replaced" : true
+  } ]
+}

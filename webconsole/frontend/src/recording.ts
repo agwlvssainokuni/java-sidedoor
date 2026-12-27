@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { DifferenceKind, ListedRecord, RecordCall, RecordFirstCall, RecordSummary, SuggestedPair } from './types'
+import type { Difference, DifferenceKind, ListedRecord, RecordCall, RecordFirstCall, RecordSummary, SuggestedPair } from './types'
 
 /** 記録中に、一覧と状態を自動で取り直す間隔(ミリ秒)。前の応答が終わってから数える。 */
 export const AUTO_REFRESH_MS = 2000
@@ -102,14 +102,8 @@ export function startedTransaction(call: Pick<RecordCall, 'className' | 'method'
   return call.transaction === `${call.className}.${name}`
 }
 
-/** スタブの対象にする呼出し。両側があれば比較先、なければ基準。 */
-export function stubTarget(
-  base: RecordCall | undefined,
-  target: RecordCall | undefined,
-): { className: string; method: string } | null {
-  const side = target ?? base
-  return side ? { className: side.className, method: side.method } : null
-}
+/** 見出しに出し、スタブの対象にする呼出し。両側があれば比較先、なければ基準。 */
+export const stubTarget = (diff: Difference): RecordCall => (diff.target ?? diff.base)!
 
 /** 例外のメッセージを畳む閾値。文字数(コードポイント)か行数のどちらかを超えたら畳む。 */
 export const MESSAGE_MAX_CHARS = 200

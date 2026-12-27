@@ -1,0 +1,39 @@
+{
+  "records" : [ {
+    "id" : 179828753400003,
+    "startedAt" : "2026-12-26T21:35:33.751+09:00",
+    "request" : "POST /api/orders",
+    "status" : 500,
+    "exception" : {
+      "type" : "a.b.DuplicatePaymentException",
+      "message" : "決済を受け付け済みです"
+    },
+    "truncated" : true,
+    "callCount" : 1000,
+    "firstCall" : {
+      "className" : "a.b.OrderService",
+      "method" : "place(java.lang.String,int)",
+      "arguments" : [ "\"A-1\"", "1" ]
+    },
+    "suggestedBase" : 179828753400001
+  }, {
+    "id" : 179828753400001,
+    "startedAt" : "2026-12-26T21:35:33.654+09:00",
+    "request" : "POST /api/orders",
+    "status" : 201,
+    "callCount" : 11,
+    "stubbed" : true,
+    "replaced" : true,
+    "rolledBack" : true,
+    "firstCall" : {
+      "className" : "a.b.OrderService",
+      "method" : "place(java.lang.String,int)",
+      "arguments" : [ "\"A-1\"", "1" ]
+    },
+    "suggestedTarget" : 179828753400003
+  } ],
+  "suggested" : {
+    "base" : 179828753400001,
+    "target" : 179828753400003
+  }
+}
