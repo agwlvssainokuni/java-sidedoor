@@ -1,6 +1,9 @@
 # java-sidedoor
 
 [![CI](https://github.com/agwlvssainokuni/java-sidedoor/actions/workflows/ci.yml/badge.svg)](https://github.com/agwlvssainokuni/java-sidedoor/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/agwlvssainokuni/java-sidedoor)](https://github.com/agwlvssainokuni/java-sidedoor/releases/latest)
+[![License](https://img.shields.io/github/license/agwlvssainokuni/java-sidedoor)](LICENSE)
+[![Java 25+](https://img.shields.io/badge/Java-25%2B-blue)](#自分のアプリで使う)
 
 稼働中の Spring Boot アプリケーションの内部へ勝手口(side door)から入り、Bean のメソッドを直接呼んだり、メソッドの戻り値をスクリプトで差し替えたりする、開発・テスト支援ツールです。
 
