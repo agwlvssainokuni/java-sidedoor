@@ -62,7 +62,7 @@ publishing {
 // 配布用の zip。展開した所が、そのまま Maven リポジトリになる。
 // 版の一覧(maven-metadata)は入れない。~/.m2/repository に展開したとき、そこにある一覧を上書きしてしまうため。
 val corePublication = publishing.publications.getByName<MavenPublication>("core")
-val mavenZip by tasks.registering(Zip::class) {
+val mavenZip = tasks.register<Zip>("mavenZip") {
     description = "core を、Maven リポジトリの形の zip にする。"
     archiveFileName = "java-sidedoor-core-maven.zip"
     destinationDirectory = layout.buildDirectory.dir("libs")
