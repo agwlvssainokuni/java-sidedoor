@@ -28,6 +28,7 @@ sidedoor stub list                           # なければ java -jar java-sided
 | 同じリクエストの成功と失敗の違いを調べる。何度でも成功させる | [記録して比べる](#記録して比べる) |
 | メソッドを1つ動かして、結果を見る | [メソッドを呼ぶ](#メソッドを呼ぶ) |
 | 戻り値や例外を、条件を決めて差し替える | [スタブを書く](#スタブを書く) |
+| 本物の処理を最後まで動かし、データベースには残さない | [更新だけを取り消す](#更新だけを取り消す) |
 
 ## 記録して比べる
 
@@ -50,7 +51,7 @@ sidedoor record stop
 - `warning` は、必ず読む。「ほかのリクエストにもこの結果を返します」とあれば、そのメソッドの引数では、リクエストを見分けられない。それで困るなら、見分けられる引数(注文番号など)を受け取る外側のメソッドに当てる。`record compare` の一覧に `[5]` のように出ていれば、`sidedoor record stub stubs --difference 5` で、その1件だけを作れる。使わないファイルは、登録する前に消す。
 - 外側に当てるほど、本物の処理は動かなくなる。何が動かなくなるか(在庫、決済、登録、通知など)を、利用者に伝える。
 - まだ失敗するときは、`record compare` からやり直す。
-- 本物の処理を最後まで動かし、データベースの更新だけを取り消したいときは、`sidedoor record stub stubs --rollback` を使う。`record compare` の `rollback:` の行に出るメソッドに当てるスタブができる。決済やメールなど、データベースの外への作用は取り消せない。
+- 本物の処理を最後まで動かし、データベースの更新だけを取り消したいときは、`sidedoor record stub stubs --rollback` を使う。`record compare` の `rollback:` の行に出るメソッドに当てるスタブができる。1回目の成功はデータベースに残るので、それも困るなら、記録から作らずに[手で書く](#更新だけを取り消す)。
 - 自動で選ばれた組が違うときは、`sidedoor record list` で番号を見て、`--base 1 --target 3` で選ぶ。`sidedoor record show 3` で、呼出しの全体を見られる。
 - 呼出しが多いと、出力も長い。`--format json` を付けて `jq` で絞る。
 
@@ -139,8 +140,38 @@ sidedoor stub list           # runs、replaced、failed、skipped の回数を�
 | `stub list` の回数 | 意味 |
 | :--- | :--- |
 | `runs=0` | 呼ばれていない。横取りするアスペクトの範囲の外か、同じ Bean の中の `this.method()`。`skipped` が 1 以上なら、先に動くスタブが `proceed()` を呼んでいない |
-| `runs` が 1 以上で `replaced=0` | 条件に合っていない。括弧の忘れと、`String(…)` の忘れを疑う |
+| `runs` が 1 以上で `replaced=0` | `proceed()` の結果を、いつもそのまま返している。更新だけを取り消すスタブなら、これで正常。差し替えるつもりなら、条件に合っていないので、括弧の忘れと、`String(…)` の忘れを疑う |
 | `failed` が 1 以上 | スクリプトの誤り。理由が一緒に出る |
+
+### 更新だけを取り消す
+
+サービスのコードも SQL も本物を動かし、データベースの更新だけを取り消す。**最も外側の `@Transactional` のメソッド**に登録する。内側に当てると、外側の確定が `UnexpectedRollbackException` で失敗する。
+
+```javascript
+const tx = Java.type("org.springframework.transaction.interceptor.TransactionAspectSupport").currentTransactionStatus()
+const result = proceed()
+tx.flush()            // JPA で、まだ送っていない SQL を送る
+tx.setRollbackOnly()  // 更新だけを取り消す
+result
+```
+
+- **`const tx = …` は、`proceed()` より先に書く。** トランザクションの外で動いていれば、本物を動かす前に `NoTransactionException` で止まる。後に書くと、更新が確定してから止まる。
+- `tx.flush()` を省くと、JPA では SQL を送らずに終わることがあり、重複キーなどの失敗を見落とす。
+- **データベースの外への作用は取り消せない。** 決済、メール、メモリに持つ状態などは、ソースで確かめ、先に別のスタブで差し替える。
+- **本番の内容を送る前に、スタブが効くことを確かめる。** 効いていなければ、更新がそのまま確定する。残っても差し支えない内容で1回送り、更新が残っていないことを見る(記録していれば、`sidedoor record list` に `marks: rolledBack` と出る)。1件も残せないなら、先に例外を投げるだけのスタブを同じメソッドに当てて送り、そのとおりに失敗することを確かめてから、上のものに置き換える。
+
+`@Transactional` を使わず、メソッドの中で `TransactionTemplate` を使っているときと、上の形が `NoTransactionException` になるときは、外側にトランザクションを作る。
+
+```javascript
+const manager = appctx.getBean(Java.type("org.springframework.transaction.PlatformTransactionManager").class)
+const Template = Java.type("org.springframework.transaction.support.TransactionTemplate")
+new Template(manager).execute(tx => {
+    const result = proceed()
+    tx.flush()
+    tx.setRollbackOnly()
+    return result
+})
+```
 
 ## 終わるとき
 
