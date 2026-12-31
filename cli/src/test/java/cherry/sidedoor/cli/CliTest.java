@@ -416,7 +416,8 @@ class CliTest {
         args.add("--help");
         Run r = run(args.toArray(String[]::new));
         assertThat(r.code()).isZero();
-        return r.out();
+        // 環境(Windows の CI など)によっては色が付くので、桁数に入らない制御文字を除く。
+        return r.out().replaceAll("\u001B\\[[0-9;]*m", "");
     }
 
     /** 端末での桁数。ASCII と {@code …} は1桁、この使い方に現れるほかの文字は全角で2桁。 */
