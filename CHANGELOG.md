@@ -5,6 +5,7 @@ core、Web コンソール、CLI は、同じ版をそろえて使ってくだ�
 ## 次の版
 
 - **CLI**: `invoke` と `stub put`、`stub remove`、`stub show` の `--help` に、ファイルの置き方を加えました。`invoke` には引数の書き方、`stub put` には戻り値の書き方と使える変数・関数も出します。
+- **AI エージェント向けの手順書(Skill)**: Claude Code などに、CLI と HTTP API での進め方を伝える `skills/sidedoor/SKILL.md` を加えました。入れ方は、ユーザガイドの 3.5 にあります。
 - **CLI**: スクリプトファイルが1件もないときは、標準エラーに案内を出すようにしました。終了コードは 0 のままです。
 
 ## 0.1.1 (2026-12-27)
