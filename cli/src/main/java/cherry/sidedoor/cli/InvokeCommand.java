@@ -25,8 +25,16 @@ import picocli.CommandLine.Command;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
-@Command(name = "invoke", description = "ファイルごとにメソッドを呼び出す", mixinStandardHelpOptions = false)
+@Command(name = "invoke", description = "ファイルごとにメソッドを呼び出す", mixinStandardHelpOptions = false,
+        footer = { "", FileCommand.LAYOUT, "", InvokeCommand.CONTENT })
 final class InvokeCommand extends FileCommand {
+
+    static final String CONTENT = """
+            中身: 引数を並べた配列を書く(JavaScript)。引数のないメソッドなら、空でよい
+              ["P001", 3]              引数が2つ
+              [{id: 1, name: "bob"}]   record や POJO を1つ
+              [[1, 2, 3]]              List を1つ
+            同じ型の Bean が複数あるときは、先頭に「// @bean: 名前」と書いて選ぶ""";
 
     @Override
     Api.Reply send(Api api, ScriptFile file) throws IOException {
