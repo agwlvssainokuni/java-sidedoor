@@ -210,16 +210,17 @@
   - [x] CLI と HTTP API を使う手順書(Skill)の下書きを作り、demo で試す
   - [x] CLI の `--help` に、ファイルの置き方とスクリプトの書き方を載せ、ファイルが1件もないときに理由を出す(試したときにつまずいた所)
   - [x] Skill に、更新だけを取り消すスタブの書き方を足し、ユーザガイドに入れ方を書く
+- [ ] 0.1.2 を出す
 
 ## 検証の記録
 
-2026-12-30、`./gradlew clean build` と e2e を実行し、すべて成功した。
+2026-12-31、`./gradlew clean build` と e2e を実行し、すべて成功した。
 
 | 対象 | 件数 |
 | :--- | ---: |
 | core(JUnit) | 1589 |
 | demo(JUnit) | 77 |
-| cli(JUnit) | 79 |
+| cli(JUnit) | 82 |
 | webconsole サーバ(JUnit) | 47 |
 | webconsole 画面(Vitest) | 450 |
 | integration(JUnit) | 111 |
