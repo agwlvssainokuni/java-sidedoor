@@ -32,6 +32,15 @@ import tools.jackson.databind.node.ObjectNode;
 /** DIR 以下のファイルごとに API を1回呼ぶコマンド。1件の失敗で止めず、全件を処理する。 */
 abstract class FileCommand extends BaseCommand {
 
+    /** 子のコマンドの {@code --help} に共通の、ファイルの置き方。footer は書式文字列なので、{@code %} は {@code %%} と書く。 */
+    static final String LAYOUT = """
+            ファイルの置き方: DIR/<完全修飾のクラス名>/<メソッド>.js
+              com.example.PriceService/calculate.js
+              com.example.PriceService/find(String,int).js
+                オーバーロードは、引数の型で区別する
+              com.example.PriceService/find(String,int)@A-001.js
+                同じメソッドの2つ目からは、@ の後に名前を付ける""";
+
     /** 1つ以上が必須なので、picocli が実行前に必ず入れる。 */
     @SuppressWarnings("NullAway.Init")
     @Parameters(arity = "1..*", paramLabel = "DIR", description = "スクリプトファイルのルートのディレクトリ(複数指定可)")
@@ -95,6 +104,10 @@ abstract class FileCommand extends BaseCommand {
                 results.add(process(api, f));
             }
             removal = removeOthers(api, results);
+        }
+        // 置き方の誤りに気付けるようにする。外さなかった理由を出すときは、それが案内を兼ねる。
+        if (files.isEmpty() && (removal == null || removal.errors().isEmpty())) {
+            root().err().println("注意: スクリプトファイル(.js)が1件もありません。DIR/<クラス名>/<メソッド>.js の形で置いてください");
         }
         long ng = results.stream().filter(r -> !r.ok()).count();
         if (settings.json()) {

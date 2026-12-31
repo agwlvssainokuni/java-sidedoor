@@ -60,7 +60,7 @@ final class RecordStubCommand extends BaseCommand {
     @ArgGroup
     final Source source = new Source();
 
-    @Option(names = "--always", description = "--difference と一緒に使い、引数によらず、いつも同じ結果を返す形にする")
+    @Option(names = "--always", description = "--difference と一緒に使い、引数によらず、いつも同じ結果を返す形にする。付けなければ、できるだけ記録と同じ引数のときだけ返す形になる")
     boolean always;
 
     @Option(names = "--force", description = "同じ名前のファイルがあれば、置き換える")

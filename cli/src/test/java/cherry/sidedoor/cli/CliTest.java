@@ -26,6 +26,7 @@ import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -395,6 +396,66 @@ class CliTest {
         Run r = run("invoke", tmp.toString(), "--url", "http://127.0.0.1:1");
         assertThat(r.code()).isZero();
         assertThat(r.out()).contains("total=0 ok=0 ng=0");
+    }
+
+    @Test
+    void ファイルを指定するコマンドのhelpは置き方を示し_invokeとstub_putは中身の書き方も示す() {
+        String invoke = help("invoke");
+        String put = help("stub", "put");
+        for (String out : List.of(invoke, put, help("stub", "remove"), help("stub", "show"))) {
+            // 例の行が折り返されると写せないので、定数の各行が、そのまま出ることを確かめる。
+            assertThat(out.lines()).containsSubsequence(FileCommand.LAYOUT.lines().toList());
+            assertThat(out.lines()).allSatisfy(line -> assertThat(columns(line)).as(line).isLessThanOrEqualTo(80));
+        }
+        assertThat(invoke.lines()).containsSubsequence(InvokeCommand.CONTENT.lines().toList());
+        assertThat(put.lines()).containsSubsequence(StubCommand.Put.CONTENT.lines().toList());
+    }
+
+    private String help(String... command) {
+        List<String> args = new ArrayList<>(List.of(command));
+        args.add("--help");
+        Run r = run(args.toArray(String[]::new));
+        assertThat(r.code()).isZero();
+        // 環境(Windows の CI など)によっては色が付くので、桁数に入らない制御文字を除く。
+        return r.out().replaceAll("\u001B\\[[0-9;]*m", "");
+    }
+
+    /** 端末での桁数。ASCII と {@code …} は1桁、この使い方に現れるほかの文字は全角で2桁。 */
+    private static int columns(String line) {
+        return line.chars().map(c -> c < 0x80 || c == '…' ? 1 : 2).sum();
+    }
+
+    @Test
+    void ファイルが0件なら標準エラーに案内を出す() throws Exception {
+        String notice = "注意: スクリプトファイル(.js)が1件もありません。DIR/<クラス名>/<メソッド>.js の形で置いてください";
+        try (FakeServer s = new FakeServer(r -> ok("{\"stubs\":[]}"))) {
+            String[][] commands = { { "invoke" }, { "stub", "put" }, { "stub", "remove" }, { "stub", "show" } };
+            for (String[] command : commands) {
+                List<String> args = new ArrayList<>(List.of(command));
+                args.addAll(List.of(tmp.toString(), "--url", s.url()));
+                Run text = run(args.toArray(String[]::new));
+                assertThat(text.code()).isZero();
+                assertThat(text.out().strip()).isEqualTo("total=0 ok=0 ng=0");
+                assertThat(text.err().strip()).isEqualTo(notice);
+                args.addAll(List.of("--format", "json"));
+                Run json = run(args.toArray(String[]::new));
+                assertThat(json.code()).isZero();
+                assertThat(json.json().get("total").asInt()).isZero();
+                assertThat(json.err().strip()).isEqualTo(notice);
+            }
+            assertThat(s.requests).isEmpty();
+        }
+    }
+
+    @Test
+    void ファイルが1件でもあれば案内を出さない() throws Exception {
+        script("a.Svc/m.js", "1");
+        Path empty = Files.createDirectory(tmp.resolve("empty"));
+        try (FakeServer s = new FakeServer(r -> ok(RETURNED))) {
+            Run r = run("invoke", empty.toString(), tmp.toString(), "--url", s.url());
+            assertThat(r.code()).isZero();
+            assertThat(r.err()).isEmpty();
+        }
     }
 
     @Test

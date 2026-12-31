@@ -50,8 +50,24 @@ final class StubCommand {
         return lines;
     }
 
-    @Command(name = "put", description = "ファイルごとにスタブを登録する")
+    @Command(name = "put", description = "ファイルごとにスタブを登録する", footer = { "", FileCommand.LAYOUT, "", Put.CONTENT })
     static final class Put extends FileCommand {
+
+        static final String CONTENT = """
+                中身: 戻り値を書く(JavaScript)。最後の式の値が、戻り値の型へ変換される
+                  arg0 === "A-001" ? {id: 1, name: "bob"} : proceed()
+                  copy(proceed(), {quantity: 5})
+                  throw new (Java.type("java.lang.IllegalStateException"))("異常系の確認")
+                使える変数と関数:
+                  arg0、arg1、…、args   元の引数。項目は、record なら arg0.id()、
+                                        ほかは arg0.getId() と読む
+                  proceed()             次のスタブか、なければ元の処理を動かし、
+                                        その戻り値を返す
+                  copy(値, {…})         一部の項目だけを変えた、新しいオブジェクトを作る
+                  make("a.b.C", {…})    クラスを指定して、オブジェクトを作る
+                  appctx                Spring の ApplicationContext
+                条件に合わないときは、proceed() を返す。
+                値がないまま終わると、void のメソッドでなければ、失敗になる""";
 
         @Option(names = "--replace", description = "すべて登録できたら、ファイルにないスタブを、対象アプリからすべて外す")
         boolean replace;
@@ -120,7 +136,8 @@ final class StubCommand {
         }
     }
 
-    @Command(name = "remove", description = "ファイルに対応するスタブを解除する(未登録でも成功)")
+    @Command(name = "remove", description = "ファイルに対応するスタブを解除する(未登録でも成功)",
+            footer = { "", FileCommand.LAYOUT })
     static final class Remove extends FileCommand {
         @Override
         Api.Reply send(Api api, ScriptFile file) {
@@ -133,7 +150,8 @@ final class StubCommand {
         }
     }
 
-    @Command(name = "show", description = "ファイルに対応するスタブの登録内容を表示する")
+    @Command(name = "show", description = "ファイルに対応するスタブの登録内容を表示する",
+            footer = { "", FileCommand.LAYOUT })
     static final class Show extends FileCommand {
         @Override
         Api.Reply send(Api api, ScriptFile file) {
